@@ -70,6 +70,8 @@ type Config struct {
 	UpdateKey  string
 	// UpdateAPI 是发布信息的来源，为空时用 GitHub（测试时指向本机的假发布页）。
 	UpdateAPI string
+	// ManagedBy 是管理这个实例的部署工具（LUMIBOX_MANAGED_BY）；设了就不自己升级。
+	ManagedBy string
 }
 
 // OpenDB 打开数据目录里的数据库。
@@ -152,7 +154,7 @@ func Run(cfg Config, static fs.FS) error {
 	// 检查更新和升级：新版本就位后优雅停下服务，再原地切换到数据目录里的新版本。
 	restartTo := make(chan string, 1)
 	updater := update.New(update.Config{
-		Version: cfg.Version, Repo: cfg.UpdateRepo, PubKey: cfg.UpdateKey, API: cfg.UpdateAPI, DataDir: cfg.DataDir, Dev: cfg.Dev, Log: log,
+		Version: cfg.Version, Repo: cfg.UpdateRepo, PubKey: cfg.UpdateKey, API: cfg.UpdateAPI, DataDir: cfg.DataDir, Dev: cfg.Dev, Log: log, ManagedBy: cfg.ManagedBy,
 		Auto: func() bool { return st.Update().Auto },
 		Restart: func(path string) {
 			select {

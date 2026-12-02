@@ -1355,6 +1355,8 @@ export default {
   "Windows 上不支持自动升级，请手动替换程序": "Updating isn't supported on Windows; replace the program manually",
   "这个构建没有编译进发布公钥，无法校验新版本（自己编译的版本需要自己升级）": "This build has no release public key compiled in, so new versions can't be verified (update self-built versions yourself)",
   "开发版本不参与升级": "Development builds don't update",
+  "这个实例由 Hostower 管理：在 Hostower 的“应用 → 已安装”里更新，这里只检查新版本。": "This instance is managed by Hostower: update it under Apps → Installed in Hostower. Here it only checks for new versions.",
+  "这个实例由部署工具管理：请在部署它的地方更新，这里只检查新版本。": "This instance is managed by a deployment tool: update it where it was deployed. Here it only checks for new versions.",
   "更新来源必须是 https 地址": "The update source must be an https URL",
   "发布公钥不合法": "Invalid release public key",
   "正在检查或升级，请稍等": "A check or update is already running; please wait",

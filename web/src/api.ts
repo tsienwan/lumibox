@@ -95,7 +95,7 @@ export interface IndexSettings { auto_sync: boolean }
 /** 检查更新和升级的状态。state：idle 空闲 | checking 检查中 | downloading 下载校验中 | restarting 正在切换到新版本。 */
 export interface UpdateStatus {
   current: string; latest?: string; url?: string; newer: boolean; checked_at?: number;
-  can_apply: boolean; reason?: string; dev: boolean; auto: boolean;
+  can_apply: boolean; reason?: string; managed?: boolean; dev: boolean; auto: boolean;
   state: "idle" | "checking" | "downloading" | "restarting"; error?: string; notice?: string;
 }
 export interface OIDCProvider { id: string; name: string; issuer: string; client_id: string; client_secret: string; auto_register: boolean; default_group: number }

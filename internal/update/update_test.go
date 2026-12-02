@@ -84,6 +84,25 @@ func TestCannotApply(t *testing.T) {
 	}
 }
 
+// 由部署工具管理的实例只检查新版本，不自己升级。
+func TestManaged(t *testing.T) {
+	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	key := base64.StdEncoding.EncodeToString(pub)
+	for by, want := range map[string]string{"hostower": "这个实例由 Hostower 管理：在 Hostower 的“应用 → 已安装”里更新，这里只检查新版本。", "other-tool": "这个实例由部署工具管理：请在部署它的地方更新，这里只检查新版本。"} {
+		u := New(Config{Version: "v1.0.0", PubKey: key, DataDir: t.TempDir(), ManagedBy: by})
+		st := u.Status()
+		if st.CanApply || !st.Managed || st.Reason != want {
+			t.Errorf("%s：%+v", by, st)
+		}
+		if u.Apply(context.Background()) == nil {
+			t.Errorf("%s：升级应该失败", by)
+		}
+	}
+	if st := New(Config{Version: "v1.0.0", PubKey: key, DataDir: t.TempDir()}).Status(); st.Managed || !st.CanApply {
+		t.Errorf("没设时照常能升级：%+v", st)
+	}
+}
+
 // fakeRelease 是一个假的发布页：最新版本 tag，本平台的程序 bin 和签名 sig。
 func fakeRelease(t *testing.T, tag string, bin []byte, sig string) *httptest.Server {
 	t.Helper()

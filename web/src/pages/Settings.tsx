@@ -623,8 +623,9 @@ function UpdateSection() {
           </div>
         )}
         {!busy && !st.error && !st.newer && st.latest && <div className="note ok" role="status"><CircleCheck /><span>{t("已是最新版本")}</span></div>}
+        {st.managed && st.reason && <div className="note"><CircleAlert /><span>{t(st.reason)}</span></div>}
       </Card>
-      <Card title={t("升级方式")}>
+      {!st.managed && <Card title={t("升级方式")}>
         <Pills label={t("升级方式")} value={st.auto ? "auto" : "manual"} onChange={(v) => { if (!saving) setAuto(v === "auto"); }}
           options={[{ v: "manual", label: t("手动升级") }, { v: "auto", label: t("自动升级") }]} />
         <p className="dim" style={{ margin: 0 }}>{st.auto
@@ -633,7 +634,7 @@ function UpdateSection() {
         <p className="dim" style={{ margin: 0 }}>{t("新版本必须通过发布签名校验才会使用；切换后如果新版本没能启动，下次启动时自动退回原来的版本。")}</p>
         {!st.can_apply && st.reason && <div className="note warn"><CircleAlert /><span>{t(st.reason)}</span></div>}
         {st.dev && <div className="note"><CircleAlert /><span>{t("开发模式下只会下载和校验新版本，不会替换正在运行的程序。")}</span></div>}
-      </Card>
+      </Card>}
       {confirming && <Confirm title={t("立即升级")} action={t("升级")} onClose={() => setConfirming(false)}
         onConfirm={async () => { setSt(await api.applyUpdate()); }}>
         <p>{t("将下载 {v}，校验签名后切换过去。切换时服务会短暂重启，正在进行的上传、下载和任务会中断。", { v: st.latest ?? "" })}</p>

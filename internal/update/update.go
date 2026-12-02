@@ -58,6 +58,9 @@ type Config struct {
 	Log  *slog.Logger
 	// Restart 在新版本就位后调用：优雅停下服务，再切换到 path。开发模式下不会调用。
 	Restart func(path string)
+	// ManagedBy 是部署工具的名字（环境变量 LUMIBOX_MANAGED_BY，比如 Hostower 装的实例是 hostower）。
+	// 设了就只检查新版本、不自己升级：版本由部署工具换镜像来更新，两边记的版本才不会对不上。
+	ManagedBy string
 }
 
 // Status 是给设置页看的状态。
@@ -70,7 +73,9 @@ type Status struct {
 	// CanApply 为假时 Reason 说明为什么这个构建不能自动升级（仍然可以检查更新）。
 	CanApply bool   `json:"can_apply"`
 	Reason   string `json:"reason,omitempty"`
-	Dev      bool   `json:"dev"`
+	// Managed 表示这个实例由部署工具管理（见 Config.ManagedBy），页面上不显示升级方式。
+	Managed bool `json:"managed,omitempty"`
+	Dev     bool `json:"dev"`
 	// State：idle | checking | downloading | restarting
 	State string `json:"state"`
 	Error string `json:"error,omitempty"`
@@ -118,8 +123,20 @@ func New(cfg Config) *Updater {
 	if !allowedURL(cfg.API) {
 		u.reason = "更新来源必须是 https 地址"
 	}
-	u.st = Status{Current: cfg.Version, CanApply: u.reason == "", Reason: u.reason, Dev: cfg.Dev, State: "idle"}
+	managed := strings.TrimSpace(cfg.ManagedBy) != ""
+	if managed {
+		u.reason = ManagedReason(cfg.ManagedBy)
+	}
+	u.st = Status{Current: cfg.Version, CanApply: u.reason == "", Reason: u.reason, Managed: managed, Dev: cfg.Dev, State: "idle"}
 	return u
+}
+
+// ManagedReason 是由部署工具管理时页面上的说明。
+func ManagedReason(by string) string {
+	if strings.EqualFold(strings.TrimSpace(by), "hostower") {
+		return "这个实例由 Hostower 管理：在 Hostower 的“应用 → 已安装”里更新，这里只检查新版本。"
+	}
+	return "这个实例由部署工具管理：请在部署它的地方更新，这里只检查新版本。"
 }
 
 // allowedURL：发布信息和下载只能走 https；明文只允许指向本机（测试用）。

@@ -89,6 +89,7 @@ chmod +x lumibox_linux_amd64
 | `-data` | `LUMIBOX_DATA` | 数据目录，默认 `data` |
 | `-public-url` | `LUMIBOX_PUBLIC_URL` | 对外地址，例如 `https://files.example.com`，用于来源校验和安全 Cookie |
 | `-trusted-proxies` | `LUMIBOX_TRUSTED_PROXIES` | 信任的反向代理地址或网段，逗号分隔；只采信它们的 `X-Forwarded-For` |
+| | `LUMIBOX_MANAGED_BY` | 管理这个实例的部署工具（Hostower 装的是 `hostower`）。设了以后 Lumibox 只检查新版本，升级交给部署工具 |
 | | `LUMIBOX_MASTER_KEY_FILE` | 凭据库主密钥文件。不设置时自动生成在数据目录里，建议移到别处 |
 
 发布页上的 `SHA256SUMS` 列出了每个文件的校验值。忘了密码：`lumibox admin -data ./data reset-password <用户名>`。

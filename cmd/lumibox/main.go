@@ -54,6 +54,7 @@ func main() {
 	cfg.MasterKeyFile = os.Getenv("LUMIBOX_MASTER_KEY_FILE")
 	cfg.Version = version
 	cfg.UpdateRepo, cfg.UpdateKey, cfg.UpdateAPI = updateRepo, updateKey, os.Getenv("LUMIBOX_UPDATE_API")
+	cfg.ManagedBy = os.Getenv("LUMIBOX_MANAGED_BY")
 	handoff(cfg)
 	if err := app.Run(cfg, web.FS()); err != nil {
 		fmt.Fprintln(os.Stderr, "lumibox:", err)
@@ -65,6 +66,11 @@ func main() {
 // 上一次切换没有成功启动（标记还在）时丢掉新版本，继续用自己（回滚）。开发模式不接力。
 func handoff(cfg app.Config) {
 	if cfg.Dev || os.Getenv(update.HandoffEnv) != "" {
+		return
+	}
+	// 由部署工具管理时只跑镜像里的这一版；以前自己下载的版本丢掉，免得和部署工具记的版本对不上。
+	if strings.TrimSpace(cfg.ManagedBy) != "" {
+		update.Discard(cfg.DataDir)
 		return
 	}
 	path, v, ok := update.Staged(cfg.DataDir, version, updateKey)
