@@ -417,14 +417,6 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 .auth-pane { position: relative; display: flex; align-items: center; justify-content: center; padding: 48px 24px; overflow: auto; background: var(--glass-strong); }
 .auth-card { width: min(380px, 100%); display: flex; flex-direction: column; gap: 18px; }
 .auth-card h1 { font-size: 26px; font-weight: 680; }
-/* 初始化页：没带令牌时的找链接步骤 */
-.setup-steps { margin: 0; padding-left: 20px; list-style: decimal; display: flex; flex-direction: column; gap: 12px; font-size: 13.5px; color: var(--text-2); }
-.setup-steps > li::marker { color: var(--accent); font-weight: 650; }
-.setup-steps > li > * { display: block; margin-top: 5px; }
-.setup-steps > li > b:first-child { margin-top: 0; color: var(--text); font-weight: 620; }
-.setup-steps ul { padding-left: 16px; list-style: disc; }
-.setup-steps ul li + li { margin-top: 4px; }
-.setup-steps code { font-family: var(--mono); font-size: 12px; padding: 1px 5px; border-radius: 5px; background: var(--hover); border: 1px solid var(--border); white-space: nowrap; }
 .auth-corner { position: absolute; top: 16px; right: 16px; display: flex; gap: 6px; }
 @media (max-width: 860px) {
   .auth-split { grid-template-columns: 1fr; overflow: auto; }

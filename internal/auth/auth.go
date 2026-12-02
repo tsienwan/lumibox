@@ -34,7 +34,7 @@ var (
 	ErrNameTaken = errors.New("这个用户名已经有人用了")
 	ErrBadName   = errors.New("用户名只能包含字母、数字、点、下划线和连字符，长度 2～32")
 	ErrSetupDone = errors.New("已经初始化过了")
-	ErrBadSetup  = errors.New("初始化链接无效或已经用过")
+	ErrBadSetup  = errors.New("初始化令牌不对或已经用过")
 )
 
 var userNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{1,31}$`)

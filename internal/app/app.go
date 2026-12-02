@@ -189,13 +189,9 @@ func Run(cfg Config, static fs.FS) error {
 	if err != nil {
 		return err
 	}
-	base := cfg.PublicURL
-	if base == "" {
-		base = "http://" + displayAddr(ln.Addr().String())
-	}
 	if au.NeedsSetup() {
 		tok := au.NewSetupToken()
-		fmt.Fprintf(os.Stderr, "\n  还没有管理员账号。打开下面的链接完成初始化（只能用一次，重启后失效）：\n\n    %s/@setup#%s\n\n", strings.TrimSuffix(base, "/"), tok)
+		fmt.Fprintf(os.Stderr, "\n  还没有管理员账号。打开网页，用下面的令牌创建管理员（只能用一次，重启后失效）：\n\n    初始化令牌：%s\n\n", tok)
 	}
 	// 能走到这里说明这个版本起得来：上一次切换算成功。
 	update.MarkHealthy(cfg.DataDir)
@@ -227,17 +223,6 @@ func Run(cfg Config, static fs.FS) error {
 	default:
 	}
 	return nil
-}
-
-func displayAddr(a string) string {
-	host, port, err := net.SplitHostPort(a)
-	if err != nil {
-		return a
-	}
-	if host == "::" || host == "0.0.0.0" || host == "" {
-		host = "localhost"
-	}
-	return net.JoinHostPort(host, port)
 }
 
 // loopbackOnly 确保开发模式只在回环地址上监听。
