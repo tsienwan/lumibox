@@ -550,14 +550,12 @@ func (s *Server) serveIndex(w http.ResponseWriter, r *http.Request) {
 	page := s.index
 	link := `<link rel="stylesheet" href="/theme.css?v=` + strconv.FormatInt(s.Settings.Revision(), 36) + `">`
 	page = bytes.Replace(page, []byte("</head>"), []byte(link+"</head>"), 1)
-	title := site.Title
-	if title == "" {
-		title = "​" // 空标题时浏览器会显示地址；放一个零宽字符，标签页上什么都不露
+	if site.Title != "" {
+		page = bytes.Replace(page, []byte("<title>Lumibox</title>"), []byte("<title>"+html.EscapeString(site.Title)+"</title>"), 1)
 	}
-	page = bytes.Replace(page, []byte("<title>Lumibox</title>"), []byte("<title>"+html.EscapeString(title)+"</title>"), 1)
 	// 设了站点标志就用它做浏览器标签的图标。
 	if v := s.Settings.LogoVersion(); v > 0 {
-		page = bytes.Replace(page, []byte(`<link rel="icon" type="image/svg+xml" href="/blank.svg" />`),
+		page = bytes.Replace(page, []byte(`<link rel="icon" type="image/svg+xml" href="/favicon.svg" />`),
 			[]byte(`<link rel="icon" type="image/png" href="/api/v1/site/logo?v=`+strconv.FormatInt(v, 36)+`" />`), 1)
 	}
 	w.Header().Set("Cache-Control", "no-cache")

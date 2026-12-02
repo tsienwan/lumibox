@@ -20,7 +20,7 @@ Current version: **v0.1.3** (see [CHANGELOG.en.md](CHANGELOG.en.md)). It is a yo
 | File management | List and grid views, select all, right-click menu with details, folder drag-and-drop upload, resumable chunked uploads, copy and move across storages as background tasks (cut or copy and paste, or drag onto a folder or the path bar), batch rename, extraction, search, offline downloads (aria2, qBittorrent, Transmission, built-in) |
 | Sharing | Passwords, expiry, access limits, download and preview switches |
 | Permissions | Users and groups, path rules (longest prefix wins, deny wins ties), storages limited to chosen groups, folder passwords, hide rules and readmes with per-field inheritance, guest access |
-| Sign-in | Two-step verification (TOTP, recovery codes), passkeys, OIDC single sign-on; WebDAV only accepts app passwords, so it can't bypass two-step verification. The sign-in page reveals neither the program's name nor its logo |
+| Sign-in | Two-step verification (TOTP, recovery codes), passkeys, OIDC single sign-on; WebDAV only accepts app passwords, so it can't bypass two-step verification. |
 | AI clients (MCP) | A built-in MCP server: with a separate token, AI assistants can browse, search, read, write and organize files and manage shares and tasks |
 | Downloads | Signed links (separate keys, expiring by default, revocable at once), redirect or proxy, a WebDAV server |
 | Operations | Backup and restore (credentials re-encrypted with a backup passphrase), signed self-update (automatic or manual), custom site name and logo, custom CSS, gzip-compressed assets, dark and light themes, English and Simplified Chinese |

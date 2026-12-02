@@ -24,25 +24,21 @@ export function App() {
   const [fatal, setFatal] = useState("");
   const reload = useCallback(() => api.boot().then(setBoot).catch((e) => setFatal(e.message)), []);
   useEffect(() => { reload(); }, [reload]);
-  // 标签页标题：设了站点名就用站点名；没设时登录后显示 Lumibox，登录前什么都不露（服务器给的是零宽字符）。
+  // 标签页标题：设了站点名就用站点名，没设时是 Lumibox。
   useEffect(() => {
     if (!boot) return;
-    document.title = boot.site.title || (boot.user ? "Lumibox" : "​");
-    // 浏览器标签的图标：设了站点标志就用它；没设时登录后用 Lumibox 图标，登录前是空白（不露程序的标识）。
+    document.title = boot.site.title || "Lumibox";
+    // 浏览器标签的图标：设了站点标志就用它，没设时是 Lumibox 图标。
     // 换了站点标志后也跟着换（页面外壳里的链接是服务器按当时的标志写的）。
     const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
     if (icon) {
-      const want = boot.site.logo ? logoURL(boot.site.logo) : boot.user ? "/favicon.svg" : "/blank.svg";
+      const want = boot.site.logo ? logoURL(boot.site.logo) : "/favicon.svg";
       if (icon.getAttribute("href") !== want) { icon.type = boot.site.logo ? "image/png" : "image/svg+xml"; icon.href = want; }
     }
-    // 添加到主屏幕用的图标同理，只在登录后放。
-    let touch = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
-    const touchWant = boot.site.logo ? logoURL(boot.site.logo) : boot.user ? "/apple-touch-icon.png" : "";
-    if (!touchWant) touch?.remove();
-    else {
-      if (!touch) { touch = document.createElement("link"); touch.rel = "apple-touch-icon"; document.head.appendChild(touch); }
-      if (touch.getAttribute("href") !== touchWant) touch.href = touchWant;
-    }
+    // 添加到主屏幕用的图标同理。
+    const touch = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
+    const touchWant = boot.site.logo ? logoURL(boot.site.logo) : "/apple-touch-icon.png";
+    if (touch && touch.getAttribute("href") !== touchWant) touch.href = touchWant;
   }, [boot]);
 
   if (fatal) return <><Backdrop /><div className="lb-empty" style={{ position: "relative", height: "100%" }}><b>{fatal}</b></div></>;
