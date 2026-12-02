@@ -4,6 +4,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.1
+
+- **Security**: upgraded three dependencies with known vulnerabilities. The SMB driver now uses the maintained go-smb2 fork (the old library could read out of bounds and crash on a malicious directory listing); brotli (excessive memory use when decompressing brotli data in 7z archives) and klauspost/compress (crafted data could cause a crash) are on their fixed versions. Usage and configuration are unchanged.
+
 ## v0.1.0
 
 The first release.
