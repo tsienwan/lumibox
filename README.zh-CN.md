@@ -8,7 +8,7 @@
 
 名字来自 lumi（光）和 box（盒子）：一只发光的盒子。
 
-当前版本：**v0.1.3**（见 [CHANGELOG.md](CHANGELOG.md)）。项目还很年轻，在通过外部安全审查之前，请放在 HTTPS 后面使用，并定期备份数据目录。
+当前版本：**v0.1.4**（见 [CHANGELOG.md](CHANGELOG.md)）。项目还很年轻，在通过外部安全审查之前，请放在 HTTPS 后面使用，并定期备份数据目录。
 
 ## 功能
 
@@ -41,7 +41,7 @@
 
 ## 快速开始（Docker）
 
-官方镜像发布在 GitHub Container Registry，支持 linux/amd64 和 linux/arm64：`ghcr.io/tsienwan/lumibox:0.1.3`。`0` 和 `latest` 两个标签总是指向最新版本；想手动控制升级，就在生产环境里写死具体版本。
+官方镜像发布在 GitHub Container Registry，支持 linux/amd64 和 linux/arm64：`ghcr.io/tsienwan/lumibox:0.1.4`。`0` 和 `latest` 两个标签总是指向最新版本；想手动控制升级，就在生产环境里写死具体版本。
 
 ```bash
 mkdir -p ~/lumibox && cd ~/lumibox

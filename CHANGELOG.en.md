@@ -4,6 +4,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.4
+
+- **Browser tab shows the name and icon**: pages before sign-in (including the create-administrator page) now show Lumibox and its icon in the browser tab instead of a blank one. A site name and logo, when set, are still used instead.
+
 ## v0.1.3
 
 - **Setup uses a token**: on first start the log prints only a setup token (the line starting with `初始化令牌：`) instead of a link with an address. Open the web page and enter the token, a username and a password in the create-administrator form; the address no longer matters. The setup page no longer carries instructions.
