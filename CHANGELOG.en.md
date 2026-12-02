@@ -4,6 +4,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.2
+
+- **Easier first setup**: opening the setup page without a token now explains where to find the setup link (with Hostower, Docker Compose, docker run or the binary), and you can paste the whole link from the log straight in, even if it starts with localhost. The create-administrator form lets you switch to a different link.
+- **Fixed**: pasting the setup link into a tab that already had the setup page open (so only the part after # changed) left the page without the token, still asking for the link from the log.
+
 ## v0.1.1
 
 - **Security**: upgraded three dependencies with known vulnerabilities. The SMB driver now uses the maintained go-smb2 fork (the old library could read out of bounds and crash on a malicious directory listing); brotli (excessive memory use when decompressing brotli data in 7z archives) and klauspost/compress (crafted data could cause a crash) are on their fixed versions. Usage and configuration are unchanged.
