@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hirochachacha/go-smb2"
+	"github.com/cloudsoda/go-smb2"
 
 	"github.com/tsienwan/lumibox/internal/driver"
 )
@@ -138,7 +138,7 @@ func (s *SMB) dial(ctx context.Context) (*conn, error) {
 		return nil, fmt.Errorf("连接服务器失败：%w", err)
 	}
 	dialer := &smb2.Dialer{Initiator: &smb2.NTLMInitiator{User: s.cfg.Username, Password: s.cfg.Password, Domain: s.cfg.Domain}}
-	sess, err := dialer.DialContext(ctx, nc)
+	sess, err := dialer.DialConn(ctx, nc, s.addr)
 	if err != nil {
 		nc.Close()
 		return nil, loginErr(err)
