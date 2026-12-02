@@ -8,7 +8,7 @@
 
 名字来自 lumi（光）和 box（盒子）：一只发光的盒子。
 
-当前版本：**v0.1.2**（见 [CHANGELOG.md](CHANGELOG.md)）。项目还很年轻，在通过外部安全审查之前，请放在 HTTPS 后面使用，并定期备份数据目录。
+当前版本：**v0.1.3**（见 [CHANGELOG.md](CHANGELOG.md)）。项目还很年轻，在通过外部安全审查之前，请放在 HTTPS 后面使用，并定期备份数据目录。
 
 ## 功能
 
@@ -41,7 +41,7 @@
 
 ## 快速开始（Docker）
 
-官方镜像发布在 GitHub Container Registry，支持 linux/amd64 和 linux/arm64：`ghcr.io/tsienwan/lumibox:0.1.2`。`0` 和 `latest` 两个标签总是指向最新版本；想手动控制升级，就在生产环境里写死具体版本。
+官方镜像发布在 GitHub Container Registry，支持 linux/amd64 和 linux/arm64：`ghcr.io/tsienwan/lumibox:0.1.3`。`0` 和 `latest` 两个标签总是指向最新版本；想手动控制升级，就在生产环境里写死具体版本。
 
 ```bash
 mkdir -p ~/lumibox && cd ~/lumibox
@@ -50,7 +50,7 @@ docker compose up -d
 docker compose logs lumibox
 ```
 
-日志里会打印一次性的初始化链接（`http://…/@setup#…`），打开它创建管理员。链接只能用一次，服务重启后失效，重启一下就会打印新的。然后在“存储”里添加存储。
+日志里会打印一次性的初始化令牌（`初始化令牌：` 开头的那一行）。打开网页，填入令牌创建管理员。令牌只能用一次，服务重启后失效，重启一下就会打印新的。然后在“存储”里添加存储。从 Hostower 应用市场安装的，上手指南里会直接显示令牌。
 
 - 这份 compose 文件把数据放在 `lumibox-data` 卷里，只监听 `127.0.0.1:8650`。服务器在远端时，先开一条 SSH 隧道：`ssh -L 8650:127.0.0.1:8650 user@your-server`。
 - 要访问宿主机上的目录，把它挂进容器（例如 `/srv/files:/mnt/files`），再在“存储”里添加“本地目录”，目录填 `/mnt/files`。

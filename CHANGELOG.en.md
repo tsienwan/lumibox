@@ -4,6 +4,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.3
+
+- **Setup uses a token**: on first start the log prints only a setup token (the line starting with `初始化令牌：`) instead of a link with an address. Open the web page and enter the token, a username and a password in the create-administrator form; the address no longer matters. The setup page no longer carries instructions.
+
 ## v0.1.2
 
 - **Easier first setup**: opening the setup page without a token now explains where to find the setup link (with Hostower, Docker Compose, docker run or the binary), and you can paste the whole link from the log straight in, even if it starts with localhost. The create-administrator form lets you switch to a different link.

@@ -8,7 +8,7 @@
 
 The name is lumi (light) + box: a box that glows.
 
-Current version: **v0.1.2** (see [CHANGELOG.en.md](CHANGELOG.en.md)). It is a young project: until it has had an external security review, run it behind HTTPS and keep regular backups of the data directory.
+Current version: **v0.1.3** (see [CHANGELOG.en.md](CHANGELOG.en.md)). It is a young project: until it has had an external security review, run it behind HTTPS and keep regular backups of the data directory.
 
 ## Features
 
@@ -41,7 +41,7 @@ Screenshots are taken from a demo instance.
 
 ## Quick start (Docker)
 
-Official images are published to GitHub Container Registry for linux/amd64 and linux/arm64: `ghcr.io/tsienwan/lumibox:0.1.2`. The tags `0` and `latest` always point to the newest release; pin an exact version in production if you prefer to update by hand.
+Official images are published to GitHub Container Registry for linux/amd64 and linux/arm64: `ghcr.io/tsienwan/lumibox:0.1.3`. The tags `0` and `latest` always point to the newest release; pin an exact version in production if you prefer to update by hand.
 
 ```bash
 mkdir -p ~/lumibox && cd ~/lumibox
@@ -50,7 +50,7 @@ docker compose up -d
 docker compose logs lumibox
 ```
 
-The log prints a one-time setup link (`http://…/@setup#…`); open it to create the administrator. The link works once and expires when the service restarts — restart it to get a new one. Then add storage under **Storage**.
+The log prints a one-time setup token (the line starting with `初始化令牌：`). Open the web page, enter the token and create the administrator. The token works once and expires when the service restarts — restart it to get a new one. Then add storage under **Storage**. If you installed Lumibox from the Hostower app catalog, its getting-started guide shows the token directly.
 
 - The compose file keeps data in the `lumibox-data` volume and only listens on `127.0.0.1:8650`. On a remote server, open an SSH tunnel first: `ssh -L 8650:127.0.0.1:8650 user@your-server`.
 - To serve a host directory, mount it into the container (for example `/srv/files:/mnt/files`) and add a **Local folder** storage at `/mnt/files`.
