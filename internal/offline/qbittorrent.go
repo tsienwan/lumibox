@@ -1,0 +1,291 @@
+package offline
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+)
+
+// QbitConfig 是 qBittorrent 的配置。需要打开 Web UI，并且和 Lumibox 看到同一个下载目录。
+type QbitConfig struct {
+	URL      string `json:"url" label:"Web UI 地址" help:"例如 http://192.0.2.10:8080" required:"true"`
+	Username string `json:"username" label:"用户名"`
+	Password string `json:"password" label:"密码" secret:"true"`
+}
+
+// Qbit 是 qBittorrent Web API v2 的客户端。
+type Qbit struct {
+	base     string
+	user     string
+	password string
+	c        *http.Client
+
+	mu      sync.Mutex
+	cookies []*http.Cookie // 登录拿到的会话 Cookie（SID）
+	logged  bool
+}
+
+// NewQbit 建立 qBittorrent 客户端，不发请求。
+func NewQbit(cfg QbitConfig, client *http.Client) (*Qbit, error) {
+	u, err := baseURL(cfg.URL)
+	if err != nil {
+		return nil, err
+	}
+	return &Qbit{base: u, user: cfg.Username, password: cfg.Password, c: defaultClient(client)}, nil
+}
+
+func (q *Qbit) Slug() string { return "qbittorrent" }
+
+var errQbitBanned = errors.New("qBittorrent 拒绝登录：失败次数太多，这个 IP 被暂时封禁了")
+
+// qbitTag 是 Lumibox 添加的任务都带的标签，方便在 qBittorrent 里认出来。
+const qbitTag = "lumibox"
+
+func (q *Qbit) login(ctx context.Context) error {
+	form := url.Values{"username": {q.user}, "password": {q.password}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, q.base+"/api/v2/auth/login", strings.NewReader(form.Encode()))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Referer", q.base+"/")
+	resp, err := q.c.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	body, err := readBody(resp.Body)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode == http.StatusForbidden {
+		return errQbitBanned
+	}
+	if resp.StatusCode == http.StatusUnauthorized || strings.TrimSpace(string(body)) == "Fails." {
+		return ErrAuth
+	}
+	if resp.StatusCode != http.StatusOK {
+		return remoteErr("qBittorrent", body)
+	}
+	q.mu.Lock()
+	q.cookies = resp.Cookies()
+	q.logged = true
+	q.mu.Unlock()
+	return nil
+}
+
+// do 发请求；没登录先登录，会话过期（403）时重新登录再试一次。
+func (q *Qbit) do(ctx context.Context, method, p string, body []byte, contentType string) ([]byte, error) {
+	q.mu.Lock()
+	logged := q.logged
+	q.mu.Unlock()
+	if !logged {
+		if err := q.login(ctx); err != nil {
+			return nil, err
+		}
+	}
+	for attempt := 0; ; attempt++ {
+		var rd io.Reader
+		if body != nil {
+			rd = bytes.NewReader(body)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, q.base+p, rd)
+		if err != nil {
+			return nil, err
+		}
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		req.Header.Set("Referer", q.base+"/")
+		q.mu.Lock()
+		for _, c := range q.cookies {
+			req.AddCookie(c)
+		}
+		q.mu.Unlock()
+		resp, err := q.c.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		data, err := readBody(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case resp.StatusCode == http.StatusForbidden && attempt == 0:
+			if err := q.login(ctx); err != nil {
+				return nil, err
+			}
+			continue
+		case resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized:
+			return nil, ErrAuth
+		case resp.StatusCode == http.StatusNotFound:
+			return nil, ErrNotFound
+		case resp.StatusCode != http.StatusOK:
+			return nil, remoteErr("qBittorrent", data)
+		}
+		return data, nil
+	}
+}
+
+// Ready 登录并读取版本号。
+func (q *Qbit) Ready(ctx context.Context) error {
+	if err := q.login(ctx); err != nil {
+		return err
+	}
+	_, err := q.do(ctx, http.MethodGet, "/api/v2/app/version", nil, "")
+	return err
+}
+
+// Add 添加任务。handle 是 infohash；地址指向种子文件、事先算不出 infohash 时，handle 是 "tag:" 加一个唯一标签。
+func (q *Qbit) Add(ctx context.Context, src Source, dir string) (string, error) {
+	if err := checkSource(src, dir); err != nil {
+		return "", err
+	}
+	var handle string
+	if src.URL != "" {
+		handle = magnetHash(src.URL)
+	} else {
+		h, err := torrentInfoHash(src.Torrent)
+		if err != nil {
+			return "", err
+		}
+		handle = h
+	}
+	tags := qbitTag
+	if handle == "" {
+		t := qbitTag + "-" + randomID(8)
+		tags += "," + t
+		handle = "tag:" + t
+	}
+
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	if src.URL != "" {
+		_ = mw.WriteField("urls", src.URL)
+	} else {
+		fw, err := mw.CreateFormFile("torrents", "task.torrent")
+		if err != nil {
+			return "", err
+		}
+		if _, err := fw.Write(src.Torrent); err != nil {
+			return "", err
+		}
+	}
+	_ = mw.WriteField("savepath", dir)
+	_ = mw.WriteField("tags", tags)
+	if err := mw.Close(); err != nil {
+		return "", err
+	}
+	data, err := q.do(ctx, http.MethodPost, "/api/v2/torrents/add", buf.Bytes(), mw.FormDataContentType())
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(string(data)) == "Fails." {
+		return "", errors.New("qBittorrent 没有接受这个任务（可能已经存在，或者种子无效）")
+	}
+	return handle, nil
+}
+
+type qbitTorrent struct {
+	Hash      string  `json:"hash"`
+	Name      string  `json:"name"`
+	State     string  `json:"state"`
+	Size      int64   `json:"size"`
+	Completed int64   `json:"completed"`
+	DLSpeed   int64   `json:"dlspeed"`
+	Progress  float64 `json:"progress"`
+	SavePath  string  `json:"save_path"`
+}
+
+func (q *Qbit) find(ctx context.Context, handle string) (qbitTorrent, error) {
+	v := url.Values{}
+	if t, ok := strings.CutPrefix(handle, "tag:"); ok {
+		v.Set("tag", t)
+	} else {
+		v.Set("hashes", handle)
+	}
+	data, err := q.do(ctx, http.MethodGet, "/api/v2/torrents/info?"+v.Encode(), nil, "")
+	if err != nil {
+		return qbitTorrent{}, err
+	}
+	var list []qbitTorrent
+	if err := json.Unmarshal(data, &list); err != nil {
+		return qbitTorrent{}, remoteErr("qBittorrent", data)
+	}
+	if len(list) == 0 {
+		return qbitTorrent{}, ErrNotFound
+	}
+	return list[0], nil
+}
+
+// Status 查询任务状态，完成或做种时带上文件列表。
+func (q *Qbit) Status(ctx context.Context, handle string) (Status, error) {
+	t, err := q.find(ctx, handle)
+	if err != nil {
+		return Status{}, err
+	}
+	out := Status{Name: t.Name, Total: t.Size, Done: t.Completed, Speed: t.DLSpeed, Dir: t.SavePath}
+	switch t.State {
+	case "error", "missingFiles":
+		out.State = Failed
+		out.Error = "qBittorrent 报告任务出错：" + t.State
+	case "uploading", "stalledUP", "queuedUP", "forcedUP", "checkingUP":
+		out.State = Seeding
+	case "pausedUP", "stoppedUP":
+		out.State = Done
+	case "downloading", "metaDL", "forcedMetaDL", "stalledDL", "forcedDL", "checkingDL", "allocating", "moving":
+		out.State = Downloading
+	default:
+		out.State = Waiting
+	}
+	if out.State == Done || out.State == Seeding {
+		data, err := q.do(ctx, http.MethodGet, "/api/v2/torrents/files?"+url.Values{"hash": {t.Hash}}.Encode(), nil, "")
+		if err != nil {
+			return Status{}, err
+		}
+		var files []struct {
+			Name     string `json:"name"`
+			Size     int64  `json:"size"`
+			Priority int    `json:"priority"`
+		}
+		if err := json.Unmarshal(data, &files); err != nil {
+			return Status{}, remoteErr("qBittorrent", data)
+		}
+		for _, f := range files {
+			if f.Priority == 0 {
+				continue
+			}
+			if r, ok := relPath(t.SavePath, f.Name); ok {
+				out.Files = append(out.Files, File{Path: r, Size: f.Size})
+			}
+		}
+	}
+	return out, nil
+}
+
+// Remove 删除任务，deleteFiles 时让 qBittorrent 一起删掉下载的文件。
+func (q *Qbit) Remove(ctx context.Context, handle string, deleteFiles bool) error {
+	hash := handle
+	if strings.HasPrefix(handle, "tag:") {
+		t, err := q.find(ctx, handle)
+		if err != nil {
+			return err
+		}
+		hash = t.Hash
+	}
+	del := "false"
+	if deleteFiles {
+		del = "true"
+	}
+	form := url.Values{"hashes": {hash}, "deleteFiles": {del}}
+	_, err := q.do(ctx, http.MethodPost, "/api/v2/torrents/delete", []byte(form.Encode()), "application/x-www-form-urlencoded")
+	return err
+}

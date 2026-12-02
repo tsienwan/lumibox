@@ -1,0 +1,100 @@
+# 发布：打一个 v1.2.3 这样的标签就会触发。
+#
+# 产物：
+#   - 发布页上的可执行文件 lumibox_<系统>_<架构> 和它们的签名（.sig）——自动更新下载的就是这些；
+#     Windows 版（lumibox_windows_amd64.exe）只供手动下载，不能自动更新，所以不签名；
+#   - 镜像 ghcr.io/<仓库>:<版本>（同时打上主版本号和 latest），linux/amd64 和 linux/arm64。
+#
+# 需要在仓库设置里准备两样东西（用 go run ./tools/relsign gen 生成）：
+#   - 变量 LUMIBOX_UPDATE_KEY：发布公钥，会编译进可执行文件和镜像；
+#   - 机密 LUMIBOX_RELEASE_KEY：发布私钥种子，只在这里用来签名。
+# 没有它们时照常发布，只是这一版不能自我更新。
+name: release
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+permissions:
+  contents: write
+  packages: write
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
+      - name: 构建前端
+        working-directory: web
+        run: npm ci && npm run build
+      - name: 测试
+        run: go test ./...
+      - name: 构建可执行文件
+        env:
+          UPDATE_KEY: ${{ vars.LUMIBOX_UPDATE_KEY }}
+        run: |
+          mkdir -p dist
+          flags="-s -w -X main.version=${GITHUB_REF_NAME} -X main.updateRepo=${GITHUB_REPOSITORY} -X main.updateKey=${UPDATE_KEY}"
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
+            os=${target%/*}; arch=${target#*/}
+            out=dist/lumibox_${os}_${arch}
+            [ "$os" = windows ] && out=$out.exe
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "$flags" -o "$out" ./cmd/lumibox
+          done
+      - name: 签名
+        env:
+          LUMIBOX_RELEASE_KEY: ${{ secrets.LUMIBOX_RELEASE_KEY }}
+        run: |
+          if [ -z "$LUMIBOX_RELEASE_KEY" ]; then
+            echo "::warning::没有配置发布私钥：这一版没有签名，已安装的实例不会自动更新到它"
+          else
+            go run ./tools/relsign sign dist/lumibox_linux_* dist/lumibox_darwin_*
+            # 用公钥再验一遍，免得公钥变量和私钥机密不是同一对。
+            for f in dist/lumibox_linux_* dist/lumibox_darwin_*; do
+              case "$f" in *.sig) continue ;; esac
+              go run ./tools/relsign verify "${{ vars.LUMIBOX_UPDATE_KEY }}" "$f"
+            done
+          fi
+          (cd dist && sha256sum lumibox_* > SHA256SUMS)
+      - name: 发布说明
+        run: |
+          # 从 CHANGELOG.en.md 和 CHANGELOG.md 里取出这一版的那一节。
+          v="${GITHUB_REF_NAME#v}"
+          section() { awk -v v="$v" '$0 ~ "^## \[?v?"v"\]?" {on=1; next} /^## / && on {exit} on' "$1"; }
+          { section CHANGELOG.en.md; echo; echo "---"; echo; section CHANGELOG.md; } > notes.md
+          test -s notes.md || echo "See CHANGELOG.en.md" > notes.md
+      - name: 创建发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: 镜像标签
+        id: v
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          echo "full=$v" >> "$GITHUB_OUTPUT"
+          echo "major=${v%%.*}" >> "$GITHUB_OUTPUT"
+          echo "image=$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+      - name: 镜像
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: |
+            VERSION=${{ github.ref_name }}
+            UPDATE_REPO=${{ github.repository }}
+            UPDATE_KEY=${{ vars.LUMIBOX_UPDATE_KEY }}
+          tags: |
+            ${{ steps.v.outputs.image }}:${{ steps.v.outputs.full }}
+            ${{ steps.v.outputs.image }}:${{ steps.v.outputs.major }}
+            ${{ steps.v.outputs.image }}:latest

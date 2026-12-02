@@ -1,0 +1,265 @@
+// 视频：artplayer（m3u8 用 hls.js，其他格式交给浏览器原生解码）。
+// 同名字幕自动关联并可切换；续播（打开时取进度，播放中每 10 秒和暂停时保存）；上一集/下一集；倍速；画中画；外部播放器。
+// 清晰度：网盘转码好的各档（原画之外）可以切换，切换时保持播放位置；多码率的 HLS 可以选“自动”或固定一档。
+// 远端内容（文件名、字幕）不进 artplayer 的 HTML 片段：字幕转成纯文本并开启转义，选择列表和菜单都在 React 里渲染。
+import { Select } from "../components/Select";
+import { useEffect, useMemo, useRef, useState } from "react";
+import Artplayer from "artplayer";
+import type HlsType from "hls.js";
+import { Captions, ExternalLink, Gauge, SkipBack, SkipForward } from "lucide-react";
+import type { VideoQuality } from "../api";
+import { currentLang, useT } from "../i18n";
+import { Menu, toast } from "../components/ui";
+import { videoExts } from "./index";
+import { findSubtitles, convertSubtitle } from "./subtitles";
+import type { PreviewProps } from "./types";
+import { absURL, extOf, fetchBytes, decodeText, fmtDur, hasExt, sameKind } from "./util";
+
+const saveEvery = 10_000;
+const qualityKey = "lumibox.video-quality";
+
+/** 记住上次选的清晰度（按画面高度，0 表示原画），下次优先用它。 */
+function loadPref(): number | null {
+  try { const v = localStorage.getItem(qualityKey); return v === null ? null : Number(v); } catch { return null; }
+}
+function savePref(h: number) { try { localStorage.setItem(qualityKey, String(h)); } catch { /* 忽略 */ } }
+
+interface Level { index: number; height: number; bitrate: number }
+// 不在控制台打印 artplayer 的版本横幅。
+Artplayer.LOG_VERSION = false;
+
+export default function Video({ item, path, url, siblings, urlOf, progress, open, qualities }: PreviewProps) {
+  const t = useT();
+  const box = useRef<HTMLDivElement>(null);
+  const art = useRef<Artplayer | null>(null);
+  const hlsRef = useRef<HlsType | null>(null);
+  // 网盘转码的各档；source 是当前播放的来源："" 表示原画，否则是转码档的 key。
+  const [quals, setQuals] = useState<VideoQuality[]>([]);
+  const [source, setSource] = useState("");
+  // 当前 HLS 来源里的多个码率；level 为 -1 表示自动。
+  const [levels, setLevels] = useState<Level[]>([]);
+  const [level, setLevel] = useState(-1);
+  const qualitiesRef = useRef(qualities);
+  qualitiesRef.current = qualities;
+  const subs = useMemo(() => findSubtitles(item.name, siblings), [item.name, siblings]);
+  const [sub, setSub] = useState<string>(""); // 当前字幕文件名，空串表示不显示
+  const peers = useMemo(() => sameKind(siblings, (it) => hasExt(it, videoExts)), [siblings]);
+  const idx = peers.findIndex((p) => p.name === item.name);
+  const prev = idx > 0 ? peers[idx - 1] : null;
+  const next = idx >= 0 && idx < peers.length - 1 ? peers[idx + 1] : null;
+  const nextRef = useRef(next);
+  nextRef.current = next;
+
+  // 建播放器：换文件时重建。
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const isHls = extOf(item.name) === "m3u8";
+    const theme = getComputedStyle(document.documentElement).getPropertyValue("--primary").trim() || "#4a7cf0";
+    setSource(""); setLevels([]); setLevel(-1); setQuals([]);
+    const a = new Artplayer({
+      container: el,
+      url,
+      ...(isHls ? { type: "m3u8" } : {}),
+      theme,
+      lang: currentLang() === "zh-CN" ? "zh-cn" : "en",
+      autoplay: true,
+      playbackRate: true,
+      aspectRatio: true,
+      setting: true,
+      hotkey: true,
+      pip: true,
+      fullscreen: true,
+      fullscreenWeb: true,
+      miniProgressBar: true,
+      mutex: true,
+      playsInline: true,
+      autoPlayback: false,
+      airplay: true,
+      moreVideoAttr: { preload: "metadata" },
+      subtitle: { escape: true, style: { fontSize: "22px" } },
+      customType: {
+        m3u8: (video: HTMLVideoElement, src: string, player: Artplayer) => {
+          import("hls.js").then(({ default: Hls }) => {
+            if (art.current !== player) return;
+            hlsRef.current?.destroy();
+            hlsRef.current = null;
+            setLevels([]); setLevel(-1);
+            if (Hls.isSupported()) {
+              const h = new Hls({ enableWorker: true });
+              h.on(Hls.Events.MANIFEST_PARSED, (_e, d) => {
+                if (hlsRef.current !== h) return;
+                setLevels(d.levels.map((l, index) => ({ index, height: l.height, bitrate: l.bitrate })).filter((l) => l.height > 0 || l.bitrate > 0));
+              });
+              h.loadSource(src);
+              h.attachMedia(video);
+              hlsRef.current = h;
+            } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+              video.src = src; // Safari 原生支持
+            } else {
+              player.notice.show = t("浏览器不支持 HLS 播放");
+            }
+          });
+        },
+      },
+    });
+    art.current = a;
+    // 右键菜单里的“版本”项是带当前页面地址的外链，去掉，免得把路径带到第三方网站。
+    try { a.contextmenu.remove("version"); } catch { /* 没有这一项 */ }
+    // 设置面板关上时退回第一层，下次打开不会停在上次的子菜单（如“播放速度”）里。
+    a.on("setting", (shown: boolean) => {
+      if (shown) return;
+      const s = a.setting as unknown as { render?: (o: unknown) => void; option: unknown };
+      try { s.render?.(s.option); } catch { /* 面板还没生成 */ }
+    });
+
+    // 续播：拿到时长后再跳，离片尾太近就从头开始。
+    let lastSaved = -1;
+    const save = () => {
+      const s = a.currentTime;
+      if (!isFinite(s) || s <= 0 || Math.abs(s - lastSaved) < 1) return;
+      lastSaved = s;
+      const d = a.duration;
+      // 看完了就把进度清零，下次从头开始。
+      progress.set(path, isFinite(d) && d > 0 && d - s < 15 ? 0 : s);
+    };
+    a.on("ready", () => {
+      progress.get(path).then((s) => {
+        if (art.current !== a || !s || s < 5) return;
+        const d = a.duration;
+        if (isFinite(d) && d > 0 && s > d - 15) return;
+        a.seek = s;
+        a.notice.show = t("从 {time} 继续播放", { time: fmtDur(s) });
+      }).catch(() => { /* 取不到进度就从头放 */ });
+    });
+    const timer = setInterval(() => { if (a.playing) save(); }, saveEvery);
+    a.on("video:pause", save);
+    a.on("video:ended", () => {
+      save();
+      const n = nextRef.current;
+      if (n) open(n.name);
+    });
+
+    // 网盘转码的清晰度：有的话列出来；上次选过某个高度就直接切过去。
+    let alive = true;
+    qualitiesRef.current?.().then((list) => {
+      if (!alive || art.current !== a || !list.length) return;
+      setQuals(list);
+      const pref = loadPref();
+      const hit = pref ? list.find((q) => q.height === pref) : undefined;
+      if (!hit) return;
+      if (a.isReady) switchTo(a, hit);
+      else a.once("ready", () => { if (art.current === a) switchTo(a, hit); });
+    });
+
+    return () => {
+      alive = false;
+      clearInterval(timer);
+      save();
+      hlsRef.current?.destroy();
+      hlsRef.current = null;
+      art.current = null;
+      a.destroy(false);
+    };
+    // progress、open 由上层提供，变化不重建播放器。
+  }, [url, path, item.name]);
+
+  /** 换一个播放来源（原画或某档转码），保持播放位置和播放状态。 */
+  const switchTo = (a: Artplayer, q: VideoQuality | null) => {
+    const hls = q ? q.hls : extOf(item.name) === "m3u8";
+    hlsRef.current?.destroy();
+    hlsRef.current = null;
+    setLevels([]); setLevel(-1);
+    setSource(q ? q.key : "");
+    // artplayer 按 option.type 选解码方式；原画按扩展名判断。
+    a.option.type = hls ? "m3u8" : "";
+    a.switchQuality(q ? q.url : url).then(() => {
+      a.notice.show = q ? t("已切换到 {q}", { q: q.label }) : t("已切换到原画");
+    }).catch(() => { a.notice.show = t("这个清晰度播放失败"); });
+  };
+  const pickSource = (key: string) => {
+    const a = art.current;
+    if (!a) return;
+    const q = quals.find((x) => x.key === key) ?? null;
+    savePref(q ? q.height : 0);
+    switchTo(a, q);
+  };
+  const pickLevel = (i: number) => {
+    const h = hlsRef.current;
+    if (!h) return;
+    setLevel(i);
+    h.currentLevel = i; // -1 是自动
+  };
+  const levelName = (l: Level) => (l.height ? l.height + "P" : Math.round(l.bitrate / 1000) + " kbps");
+
+  // 字幕：默认选第一个同名字幕。
+  useEffect(() => { setSub(subs[0]?.name ?? ""); }, [subs]);
+  useEffect(() => {
+    const a = art.current;
+    if (!a) return;
+    if (!sub) { a.subtitle.show = false; return; }
+    const ac = new AbortController();
+    const subURL = urlOf(sub);
+    // 先自己取一次：识别编码、转成纯文本 VTT；再交给 artplayer（它会用同一地址取，返回值由 onVttLoad 换成转好的内容）。
+    fetchBytes(subURL, ac.signal).then((buf) => {
+      const { text, encoding } = decodeText(buf);
+      const vtt = convertSubtitle(text, extOf(sub));
+      if (ac.signal.aborted || art.current !== a) return;
+      return a.subtitle.switch(subURL, { type: "vtt", encoding, escape: true, onVttLoad: () => vtt }).then(() => { a.subtitle.show = true; });
+    }).catch(() => { if (!ac.signal.aborted) toast(t("字幕加载失败"), "err"); });
+    return () => ac.abort();
+  }, [sub, urlOf, url, t]);
+
+  const abs = absURL(url);
+  const players: { name: string; href: string }[] = [
+    { name: "PotPlayer", href: "potplayer://" + abs },
+    { name: "VLC", href: "vlc://" + abs },
+    { name: "IINA", href: "iina://weblink?url=" + encodeURIComponent(abs) },
+    { name: "Infuse", href: "infuse://x-callback-url/play?url=" + encodeURIComponent(abs) },
+  ];
+
+  return (
+    <div className="pv-video">
+      <div className="pv-video-box" ref={box} />
+      <div className="pv-bar">
+        <button className="btn sm ghost" disabled={!prev} onClick={() => prev && open(prev.name)} title={prev?.name}><SkipBack />{t("上一集")}</button>
+        <button className="btn sm ghost" disabled={!next} onClick={() => next && open(next.name)} title={next?.name}><SkipForward />{t("下一集")}</button>
+        <div className="grow" />
+        {quals.length > 0 && (
+          <label className="row pv-bar-item">
+            <Gauge className="muted pv-ic" aria-hidden="true" />
+            <span className="sr-only">{t("清晰度")}</span>
+            <Select className="select pv-mini" value={source} onChange={(e) => pickSource(e.target.value)} aria-label={t("清晰度")} title={t("清晰度")}>
+              <option value="">{t("原画")}</option>
+              {quals.map((q) => <option key={q.key} value={q.key}>{q.label}</option>)}
+            </Select>
+          </label>
+        )}
+        {levels.length > 1 && (
+          <label className="row pv-bar-item">
+            {quals.length === 0 && <Gauge className="muted pv-ic" aria-hidden="true" />}
+            <span className="sr-only">{quals.length ? t("码率") : t("清晰度")}</span>
+            <Select className="select pv-mini" value={level} onChange={(e) => pickLevel(Number(e.target.value))} aria-label={quals.length ? t("码率") : t("清晰度")}>
+              <option value={-1}>{t("自动")}</option>
+              {[...levels].sort((x, y) => y.height - x.height || y.bitrate - x.bitrate).map((l) => <option key={l.index} value={l.index}>{levelName(l)}</option>)}
+            </Select>
+          </label>
+        )}
+        <label className="row pv-bar-item">
+          <Captions className="muted pv-ic" aria-hidden="true" />
+          <span className="sr-only">{t("字幕")}</span>
+          <Select className="select pv-mini pv-wide" value={sub} onChange={(e) => setSub(e.target.value)} aria-label={t("字幕")}>
+            <option value="">{subs.length ? t("不显示字幕") : t("没有找到字幕")}</option>
+            {subs.map((s) => <option key={s.name} value={s.name}>{s.name}</option>)}
+          </Select>
+        </label>
+        <Menu align="right up" button={(_, toggle) => <button className="btn sm" onClick={toggle}><ExternalLink />{t("外部播放器")}</button>}>
+          {(close) => <>
+            <div className="menu-label">{t("用本机的播放器打开")}</div>
+            {players.map((p) => <a key={p.name} className="menu-item" href={p.href} onClick={close} rel="noreferrer">{p.name}</a>)}
+          </>}
+        </Menu>
+      </div>
+    </div>
+  );
+}

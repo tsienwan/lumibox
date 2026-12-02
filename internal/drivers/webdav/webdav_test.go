@@ -1,0 +1,323 @@
+package webdav
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	xwebdav "golang.org/x/net/webdav"
+
+	"github.com/tsienwan/lumibox/internal/driver"
+)
+
+type testEnv struct {
+	cfg    Config
+	client *http.Client
+}
+
+func (e testEnv) Config(dst any) error {
+	b, _ := json.Marshal(e.cfg)
+	return json.Unmarshal(b, dst)
+}
+func (testEnv) SaveSecret(string, string) error { return nil }
+func (e testEnv) HTTP() *http.Client            { return e.client }
+func (testEnv) Logger() *slog.Logger            { return slog.Default() }
+func (testEnv) Limits() driver.Limits           { return driver.Limits{UploadConcurrency: 1} }
+
+const sample = `<?xml version="1.0" encoding="utf-8"?>
+<d:multistatus xmlns:d="DAV:" xmlns:x="http://example.com/ns">
+  <d:response>
+    <d:href>/dav/%E6%96%87%E6%A1%A3/</d:href>
+    <d:propstat>
+      <d:prop><d:resourcetype><d:collection/></d:resourcetype><d:getlastmodified>Mon, 02 Jan 2006 15:04:05 GMT</d:getlastmodified></d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+    <d:propstat>
+      <d:prop><d:getcontentlength/></d:prop>
+      <d:status>HTTP/1.1 404 Not Found</d:status>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>https://dav.example.com/dav/%E6%96%87%E6%A1%A3/a%20b.txt</d:href>
+    <d:propstat>
+      <d:prop><d:resourcetype/><d:getcontentlength>12</d:getcontentlength><d:getlastmodified>Tue, 03 Jan 2006 15:04:05 GMT</d:getlastmodified><x:other>1</x:other></d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/%e6%96%87%e6%a1%a3/sub/</d:href>
+    <d:propstat>
+      <d:prop><d:resourcetype><d:collection/></d:resourcetype><d:getcontentlength>4096</d:getcontentlength></d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+  </d:response>
+</d:multistatus>`
+
+func TestParseMultistatus(t *testing.T) {
+	ents, err := parseMultistatus(strings.NewReader(sample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ents) != 3 {
+		t.Fatalf("应该有 3 项：%+v", ents)
+	}
+	self, kids := splitSelf(ents, "/dav/文档")
+	if self == nil || !self.IsDir || self.Name != "文档" {
+		t.Fatalf("目录自己不对：%+v", self)
+	}
+	if len(kids) != 2 {
+		t.Fatalf("子项不对：%+v", kids)
+	}
+	f := kids[0]
+	if f.Name != "a b.txt" || f.IsDir || f.Size != 12 || f.ModTime.Day() != 3 {
+		t.Fatalf("文件解析不对：%+v", f)
+	}
+	d := kids[1]
+	if d.Name != "sub" || !d.IsDir || d.Size != 0 {
+		t.Fatalf("目录解析不对：%+v", d)
+	}
+	if _, err := parseMultistatus(strings.NewReader("<html>")); err == nil {
+		t.Fatal("坏的 XML 应该报错")
+	}
+}
+
+func TestSplitSelfFallback(t *testing.T) {
+	ents := []davEntry{{Path: "/x/"}, {Path: "/other/a"}}
+	self, kids := splitSelf(ents, "/nomatch")
+	if self.Path != "/x/" || len(kids) != 1 {
+		t.Fatalf("对不上时应该把第一项当自己：%+v %+v", self, kids)
+	}
+}
+
+func TestPaths(t *testing.T) {
+	base, err := parseBase("https://dav.example.com/remote.php/dav/files/u%20x/?q=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &WebDAV{base: base, root: cleanPath("/data/../照片")}
+	if w.root != "/照片" {
+		t.Fatalf("根路径不对：%q", w.root)
+	}
+	for in, want := range map[string]string{
+		"/":              "/照片",
+		"":               "/照片",
+		"/a/b":           "/照片/a/b",
+		"/../../etc":     "/照片/etc",
+		"..\\..\\secret": "/照片/secret",
+	} {
+		if got := w.full(in); got != want {
+			t.Errorf("full(%q) = %q，应该是 %q", in, got, want)
+		}
+	}
+	if got := w.href("/照片/a b#?.txt", false); got != "https://dav.example.com/remote.php/dav/files/u%20x/%E7%85%A7%E7%89%87/a%20b%23%3F.txt" {
+		t.Errorf("地址转义不对：%s", got)
+	}
+	if got := w.href("/", false); got != "https://dav.example.com/remote.php/dav/files/u%20x/" {
+		t.Errorf("根地址不对：%s", got)
+	}
+	for _, bad := range []string{"ftp://example.com", "example.com/dav", "https://user:pw@example.com/"} {
+		if _, err := parseBase(bad); err == nil {
+			t.Errorf("%q 应该被拒绝", bad)
+		}
+	}
+}
+
+func TestStatusErr(t *testing.T) {
+	if !errors.Is(statusErr(404, "404 Not Found"), driver.ErrNotFound) {
+		t.Error("404 应该是不存在")
+	}
+	if !errors.Is(statusErr(410, "410 Gone"), driver.ErrNotFound) {
+		t.Error("410 应该是不存在")
+	}
+	if !errors.Is(statusErr(412, "412 Precondition Failed"), driver.ErrExists) {
+		t.Error("412 应该是已存在")
+	}
+	if err := statusErr(500, "500 Internal Server Error"); err == nil || !strings.Contains(err.Error(), "500") {
+		t.Errorf("其他状态应该带上状态码：%v", err)
+	}
+	if rangeHeader(0, -1) != "" || rangeHeader(5, -1) != "bytes=5-" || rangeHeader(5, 3) != "bytes=5-7" {
+		t.Error("Range 头不对")
+	}
+}
+
+// RFC 2617 第 3.5 节的例子。
+func TestDigest(t *testing.T) {
+	ch := parseDigestChallenge(`realm="testrealm@host.com", qop="auth,auth-int", nonce="dcd98b7102dd2f0e8b11d0f600bfb0c093", opaque="5ccc069c403ebaf9f0171e9517f40e41"`)
+	if ch.realm != "testrealm@host.com" || ch.qop != "auth,auth-int" || ch.opaque != "5ccc069c403ebaf9f0171e9517f40e41" {
+		t.Fatalf("质询解析不对：%+v", ch)
+	}
+	h := digestHeader(ch, "Mufasa", "Circle Of Life", "GET", "/dir/index.html", 1, "0a4f113b")
+	if !strings.Contains(h, `response="6629fae49393a05397450978507c4ef1"`) || !strings.Contains(h, "nc=00000001") {
+		t.Fatalf("Digest 计算不对：%s", h)
+	}
+	var a authState
+	if !a.learn([]string{`Basic realm="x"`, `Digest realm="r", nonce="n1", qop="auth"`}) || a.scheme != "digest" {
+		t.Fatal("同时提供时应该选 Digest")
+	}
+	if a.learn([]string{`Digest realm="r", nonce="n1", qop="auth"`}) {
+		t.Fatal("nonce 没变时不应该重试")
+	}
+	var b authState
+	if !b.learn([]string{`Digest realm="r", nonce="n", algorithm=SHA-256`, `Basic realm="x"`}) || b.scheme != "basic" {
+		t.Fatal("不支持的 Digest 算法应该退回 Basic")
+	}
+}
+
+// newServer 用 x/net/webdav 起一个内存 WebDAV 服务，要求 Basic 认证，挂在 /dav/ 下面。
+func newServer(t *testing.T) *httptest.Server {
+	h := &xwebdav.Handler{Prefix: "/dav", FileSystem: xwebdav.NewMemFS(), LockSystem: xwebdav.NewMemLS()}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u, p, ok := r.BasicAuth()
+		if !ok || u != "alice" || p != "pw-for-test" {
+			w.Header().Set("WWW-Authenticate", `Basic realm="test"`)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		h.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	// 准备根路径。
+	req, _ := http.NewRequest("MKCOL", srv.URL+"/dav/root/", nil)
+	req.SetBasicAuth("alice", "pw-for-test")
+	resp, err := srv.Client().Do(req)
+	if err != nil || resp.StatusCode != http.StatusCreated {
+		t.Fatalf("准备根路径失败：%v %v", err, resp)
+	}
+	resp.Body.Close()
+	return srv
+}
+
+func TestWebDAVRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	srv := newServer(t)
+	w := &WebDAV{}
+	env := testEnv{Config{Address: srv.URL + "/dav/", Username: "alice", Password: "pw-for-test", Root: "/root"}, srv.Client()}
+	if err := w.Init(ctx, env); err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+
+	bad := &WebDAV{}
+	if err := bad.Init(ctx, testEnv{Config{Address: srv.URL + "/dav/", Username: "alice", Password: "wrong"}, srv.Client()}); err == nil {
+		t.Fatal("密码错误时 Init 应该失败")
+	}
+	if err := (&WebDAV{}).Init(ctx, testEnv{Config{Address: srv.URL + "/dav/", Username: "alice", Password: "pw-for-test", Root: "/nope"}, srv.Client()}); err == nil {
+		t.Fatal("根路径不存在时 Init 应该失败")
+	}
+
+	if _, err := w.Mkdir(ctx, driver.Ref{Path: "/"}, "文档"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Mkdir(ctx, driver.Ref{Path: "/"}, "文档"); !errors.Is(err, driver.ErrExists) {
+		t.Fatalf("重复建目录应该报已存在：%v", err)
+	}
+	if _, err := w.Mkdir(ctx, driver.Ref{Path: "/"}, "../x"); err == nil {
+		t.Fatal("不合法的名字应该被拒绝")
+	}
+	content := "hello, webdav"
+	e, err := w.Put(ctx, driver.Ref{Path: "/文档"}, driver.Upload{Name: "a b.txt", Size: int64(len(content)), Reader: strings.NewReader(content)})
+	if err != nil || e.Name != "a b.txt" || e.Size != int64(len(content)) {
+		t.Fatalf("上传失败：%+v %v", e, err)
+	}
+	if _, err := w.Put(ctx, driver.Ref{Path: "/文档"}, driver.Upload{Name: "a b.txt", Size: 1, Reader: strings.NewReader("x")}); !errors.Is(err, driver.ErrExists) {
+		t.Fatalf("不覆盖时应该报已存在：%v", err)
+	}
+	// 大小未知的上传（分块传输）和覆盖。
+	if _, err := w.Put(ctx, driver.Ref{Path: "/文档"}, driver.Upload{Name: "a b.txt", Size: -1, Overwrite: true, Reader: io.MultiReader(strings.NewReader(content))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Put(ctx, driver.Ref{Path: "/文档"}, driver.Upload{Name: "empty", Size: 0, Reader: strings.NewReader("")}); err != nil {
+		t.Fatal(err)
+	}
+
+	ents, err := w.List(ctx, driver.Ref{Path: "/文档"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ents) != 2 {
+		t.Fatalf("列目录不对（临时文件不该留下）：%+v", ents)
+	}
+	root, err := w.List(ctx, driver.Ref{Path: "/"})
+	if err != nil || len(root) != 1 || root[0].Name != "文档" || !root[0].IsDir {
+		t.Fatalf("根目录列表不对：%+v %v", root, err)
+	}
+	if _, err := w.List(ctx, driver.Ref{Path: "/nope"}); !errors.Is(err, driver.ErrNotFound) {
+		t.Fatalf("不存在的目录应该报不存在：%v", err)
+	}
+
+	link, err := w.Open(ctx, driver.Ref{Path: "/文档/a b.txt"}, driver.OpenOptions{Redirect: true})
+	if err != nil || link.Reader == nil || link.URL != "" || link.Size != int64(len(content)) {
+		t.Fatalf("打开文件不对：%+v %v", link, err)
+	}
+	read := func(off, n int64) string {
+		rc, err := link.Reader.ReadRange(ctx, off, n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rc.Close()
+		b, _ := io.ReadAll(rc)
+		return string(b)
+	}
+	if got := read(7, 6); got != "webdav" {
+		t.Fatalf("按范围读取不对：%q", got)
+	}
+	if got := read(7, -1); got != "webdav" {
+		t.Fatalf("读到末尾不对：%q", got)
+	}
+	if got := read(0, -1); got != content {
+		t.Fatalf("整个读取不对：%q", got)
+	}
+
+	if _, err := w.Rename(ctx, driver.Ref{Path: "/文档/a b.txt"}, "empty"); !errors.Is(err, driver.ErrExists) {
+		t.Fatalf("改名到已存在的名字应该报已存在：%v", err)
+	}
+	if e, err := w.Rename(ctx, driver.Ref{Path: "/文档/a b.txt"}, "c#1.txt"); err != nil || e.Name != "c#1.txt" {
+		t.Fatalf("改名失败：%+v %v", e, err)
+	}
+	if _, err := w.Mkdir(ctx, driver.Ref{Path: "/"}, "备份"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Copy(ctx, driver.Ref{Path: "/文档"}, driver.Ref{Path: "/备份"}); err != nil {
+		t.Fatal(err)
+	}
+	if e, err := w.Stat(ctx, driver.Ref{Path: "/备份/文档/c#1.txt"}); err != nil || e.Size != int64(len(content)) {
+		t.Fatalf("复制后的文件不对：%+v %v", e, err)
+	}
+	if _, err := w.Move(ctx, driver.Ref{Path: "/文档/empty"}, driver.Ref{Path: "/备份"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Move(ctx, driver.Ref{Path: "/备份"}, driver.Ref{Path: "/备份/文档"}); err == nil {
+		t.Fatal("不应该能移动到自己里面")
+	}
+
+	if err := w.Remove(ctx, driver.Ref{Path: "/"}); err == nil {
+		t.Fatal("不应该能删除根目录")
+	}
+	if err := w.Remove(ctx, driver.Ref{Path: "/../.."}); err == nil {
+		t.Fatal("不应该能用 .. 删除根目录")
+	}
+	if err := w.Remove(ctx, driver.Ref{Path: "/文档"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Stat(ctx, driver.Ref{Path: "/文档"}); !errors.Is(err, driver.ErrNotFound) {
+		t.Fatalf("删除后应该不存在：%v", err)
+	}
+	if err := w.Remove(ctx, driver.Ref{Path: "/文档"}); !errors.Is(err, driver.ErrNotFound) {
+		t.Fatalf("删除不存在的应该报不存在：%v", err)
+	}
+	// 根路径之外的内容不受影响：服务端根目录下只有 root。
+	outer := &WebDAV{}
+	if err := outer.Init(ctx, testEnv{Config{Address: srv.URL + "/dav", Username: "alice", Password: "pw-for-test"}, srv.Client()}); err != nil {
+		t.Fatal(err)
+	}
+	top, err := outer.List(ctx, driver.Ref{Path: "/"})
+	if err != nil || len(top) != 1 || top[0].Name != "root" {
+		t.Fatalf("根路径外不应该多出东西：%+v %v", top, err)
+	}
+}

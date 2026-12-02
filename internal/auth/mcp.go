@@ -1,0 +1,139 @@
+package auth
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"errors"
+	"strings"
+	"time"
+)
+
+// MCP 令牌：给 AI 客户端（MCP）用的 Bearer 令牌，和 WebDAV 的应用密码分开管理。
+// 可以限定目录、只读、是否允许设置类操作、有效期；随时吊销。明文只在创建时返回一次。
+
+const mcpTokenPrefix = "lbx_"
+
+// MCPToken 是一个 MCP 令牌（不含明文）。
+type MCPToken struct {
+	ID            int64  `json:"id"`
+	Name          string `json:"name"`
+	Prefix        string `json:"prefix"`
+	ReadOnly      bool   `json:"read_only"`
+	Path          string `json:"path"`
+	AllowSettings bool   `json:"allow_settings"`
+	ExpiresAt     int64  `json:"expires_at"`
+	CreatedAt     int64  `json:"created_at"`
+	LastUsed      int64  `json:"last_used"`
+}
+
+// MCPCredential 是 MCP 令牌校验通过后的身份和限制。
+type MCPCredential struct {
+	AppCredential
+	TokenID       int64
+	AllowSettings bool
+}
+
+// MCPTokenInput 是新建 MCP 令牌的参数。
+type MCPTokenInput struct {
+	Name          string `json:"name"`
+	Path          string `json:"path"`
+	ReadOnly      bool   `json:"read_only"`
+	AllowSettings bool   `json:"allow_settings"`
+	ExpiresAt     int64  `json:"expires_at"` // 0 表示不过期
+}
+
+func mcpHash(plain string) string {
+	h := sha256.Sum256([]byte("lumibox-mcp:" + plain))
+	return hex.EncodeToString(h[:])
+}
+
+// CreateMCPToken 生成 MCP 令牌，明文只返回这一次。path 是全局路径。
+func (s *Service) CreateMCPToken(u *User, in MCPTokenInput) (string, MCPToken, error) {
+	name := strings.TrimSpace(in.Name)
+	if name == "" || len([]rune(name)) > 40 {
+		return "", MCPToken{}, errors.New("名字不能为空，最长 40 个字")
+	}
+	root, err := cleanRoot(in.Path)
+	if err != nil {
+		return "", MCPToken{}, err
+	}
+	if in.ExpiresAt != 0 && in.ExpiresAt < time.Now().Unix() {
+		return "", MCPToken{}, errors.New("有效期要晚于现在")
+	}
+	b := make([]byte, 20)
+	rand.Read(b)
+	body := strings.ToLower(appEnc.EncodeToString(b))
+	plain := mcpTokenPrefix + body
+	now := time.Now().Unix()
+	res, err := s.db.Exec(`INSERT INTO mcp_tokens(user_id, name, prefix, hash, read_only, path, allow_settings, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		u.ID, name, body[:8], mcpHash(plain), b2i(in.ReadOnly), root, b2i(in.AllowSettings), in.ExpiresAt, now)
+	if err != nil {
+		return "", MCPToken{}, err
+	}
+	id, _ := res.LastInsertId()
+	return plain, MCPToken{ID: id, Name: name, Prefix: body[:8], ReadOnly: in.ReadOnly, Path: root, AllowSettings: in.AllowSettings, ExpiresAt: in.ExpiresAt, CreatedAt: now}, nil
+}
+
+// ListMCPTokens 列出用户的 MCP 令牌。
+func (s *Service) ListMCPTokens(uid int64) ([]MCPToken, error) {
+	rs, err := s.db.Query(`SELECT id, name, prefix, read_only, path, allow_settings, expires_at, created_at, last_used FROM mcp_tokens WHERE user_id = ? ORDER BY id`, uid)
+	if err != nil {
+		return nil, err
+	}
+	defer rs.Close()
+	out := []MCPToken{}
+	for rs.Next() {
+		var t MCPToken
+		var ro, st int
+		rs.Scan(&t.ID, &t.Name, &t.Prefix, &ro, &t.Path, &st, &t.ExpiresAt, &t.CreatedAt, &t.LastUsed)
+		t.ReadOnly, t.AllowSettings = ro != 0, st != 0
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+// DeleteMCPToken 吊销 MCP 令牌。
+func (s *Service) DeleteMCPToken(uid, id int64) error {
+	res, err := s.db.Exec(`DELETE FROM mcp_tokens WHERE id = ? AND user_id = ?`, id, uid)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errors.New("MCP 令牌不存在")
+	}
+	return nil
+}
+
+// ErrMCPToken 表示 MCP 令牌无效。
+var ErrMCPToken = errors.New("MCP 令牌无效、已过期或已吊销")
+
+// CheckMCPToken 校验 Bearer 令牌。只认 MCP 令牌，登录密码、会话、应用密码都不行。
+func (s *Service) CheckMCPToken(plain, ip string) (*MCPCredential, error) {
+	if s.limited(ip) {
+		return nil, ErrRateLimit
+	}
+	plain = strings.TrimSpace(plain)
+	body, ok := strings.CutPrefix(plain, mcpTokenPrefix)
+	if !ok || len(body) != 32 {
+		s.fail(ip)
+		return nil, ErrMCPToken
+	}
+	var id, uid, exp int64
+	var hash, p string
+	var ro, st int
+	err := s.db.QueryRow(`SELECT t.id, t.user_id, t.hash, t.read_only, t.path, t.allow_settings, t.expires_at FROM mcp_tokens t
+		JOIN users u ON u.id = t.user_id WHERE t.prefix = ? AND u.disabled = 0`, body[:8]).Scan(&id, &uid, &hash, &ro, &p, &st, &exp)
+	if err != nil || subtle.ConstantTimeCompare([]byte(hash), []byte(mcpHash(plain))) != 1 || (exp != 0 && time.Now().Unix() > exp) {
+		s.fail(ip)
+		return nil, ErrMCPToken
+	}
+	s.clearFails(ip)
+	s.db.Exec(`UPDATE mcp_tokens SET last_used = ? WHERE id = ? AND last_used < ?`, time.Now().Unix(), id, time.Now().Unix()-60)
+	u, err := s.UserByID(uid)
+	if err != nil {
+		return nil, ErrMCPToken
+	}
+	return &MCPCredential{AppCredential: AppCredential{User: u, ReadOnly: ro != 0, Path: p}, TokenID: id, AllowSettings: st != 0}, nil
+}

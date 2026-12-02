@@ -1,0 +1,165 @@
+package access
+
+import (
+	"path/filepath"
+	"testing"
+
+	"github.com/tsienwan/lumibox/internal/auth"
+	"github.com/tsienwan/lumibox/internal/store"
+)
+
+func newEngine(t *testing.T) (*Engine, *auth.Service) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	e, err := New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e, auth.New(db)
+}
+
+func TestJoinStrip(t *testing.T) {
+	jailed := &auth.User{Role: auth.RoleUser, Root: "/home/alice"}
+	if _, err := Join(jailed, "/a/../../etc"); err == nil {
+		t.Fatal("带 .. 的路径应该被拒绝")
+	}
+	g, err := Join(jailed, "/docs/a.txt")
+	if err != nil || g != "/home/alice/docs/a.txt" {
+		t.Fatalf("拼接根目录不对：%q %v", g, err)
+	}
+	if Strip(jailed, g) != "/docs/a.txt" || Strip(jailed, "/home/alice") != "/" {
+		t.Fatal("去掉根目录不对")
+	}
+}
+
+func TestDecide(t *testing.T) {
+	e, au := newEngine(t)
+	alice, _ := au.CreateUser("alice", "password1", auth.RoleUser, "/")
+	bob, _ := au.CreateUser("bob", "password1", auth.RoleUser, "/")
+	admin := &auth.User{ID: 99, Role: auth.RoleAdmin, Root: "/"}
+	g, _ := au.SaveGroup(0, "家人")
+	au.SaveUser(admin, bob.ID, auth.UserInput{Name: "bob", Role: auth.RoleUser, Root: "/", Groups: []int64{g.ID}})
+	e.Reload()
+
+	must := func(r Rule) {
+		if _, err := e.SaveRule(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(Rule{SubjectKind: SubjectEveryone, Path: "/公共", Actions: []Action{List, Read}, Effect: "allow"})
+	must(Rule{SubjectKind: SubjectUser, SubjectID: alice.ID, Path: "/公共/上传", Actions: []Action{Write}, Effect: "allow"})
+	must(Rule{SubjectKind: SubjectEveryone, Path: "/公共/私密", Actions: []Action{List, Read}, Effect: "deny"})
+	must(Rule{SubjectKind: SubjectGroup, SubjectID: g.ID, Path: "/家庭/照片", Actions: []Action{List, Read, Write}, Effect: "allow"})
+	must(Rule{SubjectKind: SubjectGuest, Path: "/公开", Actions: []Action{List, Read}, Effect: "allow"})
+	// 同样长的规则，拒绝优先。
+	must(Rule{SubjectKind: SubjectUser, SubjectID: bob.ID, Path: "/公共/文档", Actions: []Action{Read}, Effect: "allow"})
+	must(Rule{SubjectKind: SubjectGroup, SubjectID: g.ID, Path: "/公共/文档", Actions: []Action{Read}, Effect: "deny"})
+
+	cases := []struct {
+		u    *auth.User
+		p    string
+		a    Action
+		want bool
+	}{
+		{alice, "/公共/a.txt", Read, true},
+		{alice, "/公共/a.txt", Write, false},
+		{alice, "/公共/上传/x", Write, true},
+		{bob, "/公共/上传/x", Write, false},
+		{alice, "/公共/私密/x", Read, false},
+		{bob, "/家庭/照片/1.jpg", Write, true},
+		{alice, "/家庭/照片/1.jpg", Read, false},
+		{bob, "/公共/文档/a", Read, false},
+		{alice, "/公共/文档/a", Read, true},
+		{auth.Guest("/"), "/公开/x", Read, true},
+		{auth.Guest("/"), "/公共/x", Read, false},
+		{alice, "/其他", List, false},
+		{admin, "/任何地方", Delete, true},
+		{&auth.User{ID: 5, Role: auth.RoleAdmin, Root: "/a"}, "/b", Read, false},
+		{nil, "/", List, false},
+	}
+	for _, c := range cases {
+		got := e.Decide(c.u, c.p, c.a) == nil
+		if got != c.want {
+			name := "nil"
+			if c.u != nil {
+				name = c.u.Name
+			}
+			t.Errorf("%s %s %s = %v，期望 %v", name, c.a, c.p, got, c.want)
+		}
+	}
+	// 走向被授权的深层目录时，上级目录要能看见。
+	if !e.CanSee(bob, "/") || !e.CanSee(bob, "/家庭") || e.CanSee(alice, "/家庭") {
+		t.Fatal("CanSee 对上级目录的判断不对")
+	}
+}
+
+func TestSaveRuleValidation(t *testing.T) {
+	e, _ := newEngine(t)
+	bad := []Rule{
+		{SubjectKind: "x", Path: "/", Actions: []Action{List}, Effect: "allow"},
+		{SubjectKind: SubjectUser, Path: "/", Actions: []Action{List}, Effect: "allow"},
+		{SubjectKind: SubjectEveryone, Path: "/", Actions: []Action{"fly"}, Effect: "allow"},
+		{SubjectKind: SubjectEveryone, Path: "/", Effect: "allow"},
+		{SubjectKind: SubjectEveryone, Path: "/a/../b", Actions: []Action{List}, Effect: "allow"},
+		{SubjectKind: SubjectEveryone, Path: "/", Actions: []Action{List}, Effect: "maybe"},
+	}
+	for _, r := range bad {
+		if _, err := e.SaveRule(r); err == nil {
+			t.Errorf("规则应该被拒绝：%+v", r)
+		}
+	}
+}
+
+func TestMountGroups(t *testing.T) {
+	e, au := newEngine(t)
+	alice, _ := au.CreateUser("alice", "password1", auth.RoleUser, "/")
+	bob, _ := au.CreateUser("bob", "password1", auth.RoleUser, "/")
+	admin := &auth.User{ID: 99, Role: auth.RoleAdmin, Root: "/"}
+	g, _ := au.SaveGroup(0, "家人")
+	au.SaveUser(admin, bob.ID, auth.UserInput{Name: "bob", Role: auth.RoleUser, Root: "/", Groups: []int64{g.ID}})
+	now := int64(1)
+	for _, mp := range []string{"/家庭", "/公共", "/家庭/外挂"} {
+		if _, err := e.db.Exec(`INSERT INTO storages(mount_path, driver, config, remark, sort_order, cache_ttl, disabled, created_at, updated_at) VALUES (?, 'local', '{}', '', 0, 0, 0, ?, ?)`, mp, now, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 只有“家人”组能用 /家庭；嵌在里面的 /家庭/外挂 是另一个存储，没有限定。
+	if _, err := e.db.Exec(`INSERT INTO storage_groups(storage_id, group_id) SELECT id, ? FROM storages WHERE mount_path = '/家庭'`, g.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.SaveRule(Rule{SubjectKind: SubjectEveryone, Path: "/", Actions: []Action{List, Read}, Effect: "allow"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.SaveRule(Rule{SubjectKind: SubjectGuest, Path: "/", Actions: []Action{List, Read}, Effect: "allow"}); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		u    *auth.User
+		p    string
+		want bool
+	}{
+		{bob, "/家庭/a.jpg", true},
+		{alice, "/家庭/a.jpg", false},
+		{alice, "/家庭", false},
+		{auth.Guest("/"), "/家庭/a.jpg", false},
+		{alice, "/家庭/外挂/x", true},
+		{alice, "/公共/x", true},
+		{alice, "/", true},
+		{admin, "/家庭/a.jpg", true},
+	}
+	for _, c := range cases {
+		if got := e.Decide(c.u, c.p, Read) == nil; got != c.want {
+			t.Errorf("%s 读 %s = %v，期望 %v", c.u.Name, c.p, got, c.want)
+		}
+	}
+	if e.CanSee(alice, "/家庭") || !e.CanSee(bob, "/家庭") {
+		t.Fatal("被限定的存储不该出现在别人的列表里")
+	}
+	// 组还被存储限定使用时不能删，免得限定跟着消失、存储对所有人放开。
+	if err := au.DeleteGroup(g.ID); err == nil {
+		t.Fatal("被存储限定使用的组不该能删除")
+	}
+}

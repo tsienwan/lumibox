@@ -1,0 +1,289 @@
+// Package store 管理 SQLite 连接和数据库结构。
+// 结构只通过 migrations 末尾追加的条目演进，已有条目永远不改。
+package store
+
+import (
+	"database/sql"
+	"fmt"
+
+	_ "modernc.org/sqlite"
+)
+
+// migrations 按顺序执行，每条执行一次。只能在末尾追加。
+var migrations = []string{
+	// 1：用户、会话、凭据、设置、存储
+	`CREATE TABLE users (
+		id         INTEGER PRIMARY KEY,
+		name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+		pwd_hash   TEXT NOT NULL,
+		role       TEXT NOT NULL,          -- admin / user
+		root       TEXT NOT NULL DEFAULT '/',
+		disabled   INTEGER NOT NULL DEFAULT 0,
+		created_at INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL
+	);
+	CREATE TABLE sessions (
+		id_hash    TEXT PRIMARY KEY,       -- 会话令牌的 SHA-256，令牌本身不落盘
+		user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		created_at INTEGER NOT NULL,
+		seen_at    INTEGER NOT NULL,
+		expires_at INTEGER NOT NULL,
+		ip         TEXT NOT NULL DEFAULT '',
+		ua         TEXT NOT NULL DEFAULT ''
+	);
+	CREATE INDEX sessions_user ON sessions(user_id);
+	CREATE TABLE secrets (
+		name       TEXT PRIMARY KEY,
+		nonce      BLOB NOT NULL,
+		sealed     BLOB NOT NULL,
+		updated_at INTEGER NOT NULL
+	);
+	CREATE TABLE settings (
+		key        TEXT PRIMARY KEY,
+		version    INTEGER NOT NULL,
+		value      TEXT NOT NULL,
+		updated_at INTEGER NOT NULL
+	);
+	CREATE TABLE storages (
+		id             INTEGER PRIMARY KEY,
+		mount_path     TEXT NOT NULL UNIQUE,
+		driver         TEXT NOT NULL,
+		schema_version INTEGER NOT NULL DEFAULT 1,
+		config         TEXT NOT NULL,      -- 普通配置（JSON）；凭据字段只存 ref:<名称>
+		remark         TEXT NOT NULL DEFAULT '',
+		sort_order     INTEGER NOT NULL DEFAULT 0,
+		cache_ttl      INTEGER NOT NULL DEFAULT 60, -- 目录缓存秒数，0 表示不缓存
+		disabled       INTEGER NOT NULL DEFAULT 0,
+		created_at     INTEGER NOT NULL,
+		updated_at     INTEGER NOT NULL
+	);`,
+
+	// 2：组、授权规则、元信息、分享、两步验证、Passkey、单点登录、应用密码、任务、播放进度、搜索
+	`CREATE TABLE groups (
+		id         INTEGER PRIMARY KEY,
+		name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+		created_at INTEGER NOT NULL
+	);
+	CREATE TABLE user_groups (
+		user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+		PRIMARY KEY (user_id, group_id)
+	);
+	CREATE TABLE rules (
+		id           INTEGER PRIMARY KEY,
+		subject_kind TEXT NOT NULL,              -- user / group / guest / everyone
+		subject_id   INTEGER NOT NULL DEFAULT 0,
+		path         TEXT NOT NULL,
+		actions      TEXT NOT NULL,              -- 逗号分隔
+		effect       TEXT NOT NULL,              -- allow / deny
+		created_at   INTEGER NOT NULL
+	);
+	CREATE INDEX rules_subject ON rules(subject_kind, subject_id);
+	CREATE TABLE metas (
+		path       TEXT PRIMARY KEY,
+		version    INTEGER NOT NULL,
+		data       TEXT NOT NULL,
+		updated_at INTEGER NOT NULL
+	);
+	CREATE TABLE shares (
+		id             TEXT PRIMARY KEY,
+		creator_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		pwd_hash       TEXT NOT NULL DEFAULT '',
+		expires_at     INTEGER NOT NULL DEFAULT 0,
+		max_access     INTEGER NOT NULL DEFAULT 0,
+		accessed       INTEGER NOT NULL DEFAULT 0,
+		allow_download INTEGER NOT NULL DEFAULT 1,
+		allow_preview  INTEGER NOT NULL DEFAULT 1,
+		proxy          INTEGER NOT NULL DEFAULT 1,
+		remark         TEXT NOT NULL DEFAULT '',
+		disabled       INTEGER NOT NULL DEFAULT 0,
+		created_at     INTEGER NOT NULL
+	);
+	CREATE TABLE share_paths (
+		share_id TEXT NOT NULL REFERENCES shares(id) ON DELETE CASCADE,
+		idx      INTEGER NOT NULL,
+		path     TEXT NOT NULL,
+		PRIMARY KEY (share_id, idx)
+	);
+	CREATE TABLE share_visits (
+		share_id TEXT NOT NULL REFERENCES shares(id) ON DELETE CASCADE,
+		ip       TEXT NOT NULL,
+		at       INTEGER NOT NULL,
+		PRIMARY KEY (share_id, ip)
+	);
+	CREATE TABLE totp (
+		user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+		last_step  INTEGER NOT NULL DEFAULT 0,
+		enabled_at INTEGER NOT NULL
+	);
+	CREATE TABLE recovery_codes (
+		user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		code_hash TEXT NOT NULL,
+		used_at   INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (user_id, code_hash)
+	);
+	CREATE TABLE passkeys (
+		id         BLOB PRIMARY KEY,
+		user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		name       TEXT NOT NULL,
+		credential TEXT NOT NULL,                -- webauthn.Credential（JSON，带版本号见 version 列）
+		version    INTEGER NOT NULL,
+		created_at INTEGER NOT NULL,
+		last_used  INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE TABLE oidc_links (
+		provider   TEXT NOT NULL,
+		subject    TEXT NOT NULL,
+		user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		created_at INTEGER NOT NULL,
+		PRIMARY KEY (provider, subject)
+	);
+	CREATE TABLE app_passwords (
+		id         INTEGER PRIMARY KEY,
+		user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		name       TEXT NOT NULL,
+		prefix     TEXT NOT NULL UNIQUE,         -- 明文的前 8 个字符，用来定位
+		hash       TEXT NOT NULL,
+		read_only  INTEGER NOT NULL DEFAULT 0,
+		path       TEXT NOT NULL DEFAULT '/',
+		created_at INTEGER NOT NULL,
+		last_used  INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE TABLE tasks (
+		id           INTEGER PRIMARY KEY,
+		kind         TEXT NOT NULL,
+		state        TEXT NOT NULL,
+		creator_id   INTEGER NOT NULL,
+		title        TEXT NOT NULL,
+		params       TEXT NOT NULL,              -- JSON，带 v 字段
+		checkpoint   TEXT NOT NULL DEFAULT '',
+		done_items   INTEGER NOT NULL DEFAULT 0,
+		total_items  INTEGER NOT NULL DEFAULT 0,
+		done_bytes   INTEGER NOT NULL DEFAULT 0,
+		total_bytes  INTEGER NOT NULL DEFAULT 0,
+		error        TEXT NOT NULL DEFAULT '',
+		retries      INTEGER NOT NULL DEFAULT 0,
+		created_at   INTEGER NOT NULL,
+		started_at   INTEGER NOT NULL DEFAULT 0,
+		finished_at  INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE INDEX tasks_state ON tasks(state);
+	CREATE TABLE task_failures (
+		task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+		path    TEXT NOT NULL,
+		error   TEXT NOT NULL
+	);
+	CREATE TABLE play_progress (
+		user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		path       TEXT NOT NULL,
+		seconds    REAL NOT NULL,
+		updated_at INTEGER NOT NULL,
+		PRIMARY KEY (user_id, path)
+	);
+	CREATE TABLE search_nodes (
+		id         INTEGER PRIMARY KEY,
+		path       TEXT NOT NULL UNIQUE,
+		parent     TEXT NOT NULL,
+		name       TEXT NOT NULL,
+		is_dir     INTEGER NOT NULL,
+		size       INTEGER NOT NULL,
+		mtime      INTEGER NOT NULL,
+		indexed_at INTEGER NOT NULL
+	);
+	CREATE INDEX search_parent ON search_nodes(parent);
+	CREATE VIRTUAL TABLE search_fts USING fts5(name, content='search_nodes', content_rowid='id', tokenize='trigram');
+	CREATE TRIGGER search_ai AFTER INSERT ON search_nodes BEGIN
+		INSERT INTO search_fts(rowid, name) VALUES (new.id, new.name);
+	END;
+	CREATE TRIGGER search_ad AFTER DELETE ON search_nodes BEGIN
+		INSERT INTO search_fts(search_fts, rowid, name) VALUES ('delete', old.id, old.name);
+	END;
+	CREATE TRIGGER search_au AFTER UPDATE ON search_nodes BEGIN
+		INSERT INTO search_fts(search_fts, rowid, name) VALUES ('delete', old.id, old.name);
+		INSERT INTO search_fts(rowid, name) VALUES (new.id, new.name);
+	END;`,
+
+	// 3：MCP 令牌（给 AI 客户端用，和 WebDAV 的应用密码分开管理）
+	`CREATE TABLE mcp_tokens (
+		id             INTEGER PRIMARY KEY,
+		user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		name           TEXT NOT NULL,
+		prefix         TEXT NOT NULL UNIQUE,
+		hash           TEXT NOT NULL,
+		read_only      INTEGER NOT NULL DEFAULT 0,
+		path           TEXT NOT NULL DEFAULT '/',
+		allow_settings INTEGER NOT NULL DEFAULT 0,  -- 允许调用设置类工具（仍然只对管理员生效）
+		expires_at     INTEGER NOT NULL DEFAULT 0,
+		created_at     INTEGER NOT NULL,
+		last_used      INTEGER NOT NULL DEFAULT 0
+	);`,
+
+	// 4：存储可访问的组（没有记录表示不按组限制），用户头像
+	`CREATE TABLE storage_groups (
+		storage_id INTEGER NOT NULL REFERENCES storages(id) ON DELETE CASCADE,
+		group_id   INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+		PRIMARY KEY (storage_id, group_id)
+	);
+	CREATE TABLE user_avatars (
+		user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+		data       BLOB NOT NULL,     -- 服务器重新编码过的 PNG
+		updated_at INTEGER NOT NULL
+	);`,
+
+	// 5：存储的自定义图标（空表示按存储类型显示）
+	`ALTER TABLE storages ADD COLUMN icon TEXT NOT NULL DEFAULT '';`,
+
+	// 6：站点标志（服务器重新编码过的 PNG；没有记录表示用默认标志）
+	`CREATE TABLE site_logo (
+		id         INTEGER PRIMARY KEY CHECK (id = 1),
+		data       BLOB NOT NULL,
+		updated_at INTEGER NOT NULL
+	);`,
+}
+
+// Open 打开（必要时创建）数据库并执行未执行过的迁移。
+func Open(path string) (*sql.DB, error) {
+	dsn := "file:" + path + "?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	// SQLite 只允许一个写者；一个连接最简单，也避免“database is locked”。
+	db.SetMaxOpenConns(1)
+	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+func migrate(db *sql.DB) error {
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY)`); err != nil {
+		return err
+	}
+	var done int
+	if err := db.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&done); err != nil {
+		return err
+	}
+	if done > len(migrations) {
+		return fmt.Errorf("数据库结构版本是 %d，比这个程序认识的 %d 新，请升级程序", done, len(migrations))
+	}
+	for i := done; i < len(migrations); i++ {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(migrations[i]); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("执行第 %d 条数据库迁移失败：%w", i+1, err)
+		}
+		if _, err := tx.Exec(`INSERT INTO schema_migrations(version) VALUES (?)`, i+1); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
+}

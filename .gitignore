@@ -1,0 +1,45 @@
+# ---- 真实环境的东西永远不进仓库 ----
+/data/
+/backups/
+master.key
+*.master_key
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+
+# ---- 构建产物 ----
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+coverage.*
+web/node_modules/
+web/dist/*
+!web/dist/.gitkeep
+*.tsbuildinfo
+
+# ---- 本机与工具 ----
+.DS_Store
+Thumbs.db
+*.log
+*.swp
+*~
+.idea/
+.vscode/
+.claude/
+*.local
+tmp/
+
+# AI 编码助手的个人本地补充（共享的规范只写在 AGENTS.md）
+AGENTS.local.md
+AGENTS.override.md
+CLAUDE.local.md

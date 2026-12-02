@@ -1,0 +1,39 @@
+# Lumibox 的 Docker Compose 示例。
+#   docker compose up -d
+#   docker compose logs lumibox      # 第一次启动时这里会打印创建管理员的链接
+#
+# 默认只监听本机 8650 端口，请在前面放一个反向代理（Caddy、Nginx 等）提供 HTTPS，
+# 并把 LUMIBOX_PUBLIC_URL 改成对外的地址。
+# 想从源码构建：把 image 换成下面注释掉的 build。
+services:
+  lumibox:
+    image: ghcr.io/tsienwan/lumibox:0
+    # build:
+    #   context: .
+    #   args:
+    #     VERSION: dev
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8650:8650"
+    volumes:
+      - lumibox-data:/data
+      # 要访问宿主机上的目录时，挂进来后在“存储”里添加“本地目录”，例如：
+      # - /srv/files:/mnt/files
+    environment:
+      LUMIBOX_PUBLIC_URL: "https://files.example.com"
+      # 反向代理在另一个容器里时，填它的地址或所在网段（换成你的实际值），这样才会采信 X-Forwarded-For：
+      # LUMIBOX_TRUSTED_PROXIES: "192.0.2.10"
+      # 主密钥单独保管（见下面的 secrets）；不设置时自动生成在 /data/master.key：
+      # LUMIBOX_MASTER_KEY_FILE: /run/secrets/lumibox_master_key
+    # secrets:
+    #   - lumibox_master_key
+
+# 生成主密钥并让容器里的用户（uid 65532）能读：
+#   openssl rand -base64 32 > master.key
+#   sudo chown 65532:65532 master.key && sudo chmod 400 master.key
+# secrets:
+#   lumibox_master_key:
+#     file: ./master.key
+
+volumes:
+  lumibox-data:

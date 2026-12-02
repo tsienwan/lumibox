@@ -1,0 +1,400 @@
+package auth
+
+import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha1"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base32"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// Secrets 是认证服务需要的凭据库（动态码密钥放在 auth/ 下）。
+type Secrets interface {
+	Put(name string, value []byte) error
+	Get(name string) ([]byte, error)
+	Delete(name string) error
+}
+
+// SetSecrets 注入凭据库。只在启动时调用。
+func (s *Service) SetSecrets(x Secrets) { s.secrets = x }
+
+var (
+	ErrBadCode     = errors.New("动态码不对或已经用过")
+	ErrTicket      = errors.New("登录已过期，请重新输入密码")
+	ErrNoSecrets   = errors.New("凭据库不可用")
+	ErrTOTPPending = errors.New("没有正在绑定的动态码，请重新开始")
+)
+
+// ---------- 动态码（TOTP，RFC 6238：SHA-1、6 位、30 秒） ----------
+
+const totpPeriod = 30
+
+func totpAt(secret []byte, step int64) string {
+	var msg [8]byte
+	binary.BigEndian.PutUint64(msg[:], uint64(step))
+	mac := hmac.New(sha1.New, secret)
+	mac.Write(msg[:])
+	sum := mac.Sum(nil)
+	off := sum[len(sum)-1] & 0x0f
+	v := binary.BigEndian.Uint32(sum[off:off+4]) & 0x7fffffff
+	return fmt.Sprintf("%06d", v%1000000)
+}
+
+// matchTOTP 在前后各一个时间步的范围里找对得上的码，返回对上的时间步。
+func matchTOTP(secret []byte, code string, now time.Time) (int64, bool) {
+	code = strings.ReplaceAll(strings.TrimSpace(code), " ", "")
+	if len(code) != 6 {
+		return 0, false
+	}
+	cur := now.Unix() / totpPeriod
+	for _, step := range []int64{cur - 1, cur, cur + 1} {
+		if subtle.ConstantTimeCompare([]byte(totpAt(secret, step)), []byte(code)) == 1 {
+			return step, true
+		}
+	}
+	return 0, false
+}
+
+func totpRef(uid int64) string { return fmt.Sprintf("auth/totp/%d", uid) }
+
+// HasTOTP 报告用户是否绑定了动态码。
+func (s *Service) HasTOTP(uid int64) bool {
+	var one int
+	return s.db.QueryRow(`SELECT 1 FROM totp WHERE user_id = ?`, uid).Scan(&one) == nil
+}
+
+// checkTOTP 校验动态码；同一个时间步（或更早的）不能用第二次，防止重放。
+func (s *Service) checkTOTP(uid int64, code string) bool {
+	if s.secrets == nil {
+		return false
+	}
+	secret, err := s.secrets.Get(totpRef(uid))
+	if err != nil {
+		return false
+	}
+	step, ok := matchTOTP(secret, code, time.Now())
+	if !ok {
+		return false
+	}
+	res, err := s.db.Exec(`UPDATE totp SET last_step = ? WHERE user_id = ? AND last_step < ?`, step, uid, step)
+	if err != nil {
+		return false
+	}
+	n, _ := res.RowsAffected()
+	return n == 1
+}
+
+// checkRecovery 校验并消耗一个恢复码。
+func (s *Service) checkRecovery(uid int64, code string) bool {
+	code = strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(code), "-", ""), " ", ""))
+	if len(code) != 10 {
+		return false
+	}
+	res, err := s.db.Exec(`UPDATE recovery_codes SET used_at = ? WHERE user_id = ? AND code_hash = ? AND used_at = 0`,
+		time.Now().Unix(), uid, hashToken(code))
+	if err != nil {
+		return false
+	}
+	n, _ := res.RowsAffected()
+	return n == 1
+}
+
+type pendingTOTP struct {
+	secret  []byte
+	expires time.Time
+}
+
+// TOTPBegin 开始绑定动态码：生成密钥，返回验证器 App 扫的地址和手动输入用的密钥。确认之前不保存。
+func (s *Service) TOTPBegin(u *User, issuer string) (secret, uri string, err error) {
+	if s.secrets == nil {
+		return "", "", ErrNoSecrets
+	}
+	raw := make([]byte, 20)
+	rand.Read(raw)
+	s.mu.Lock()
+	s.pending[u.ID] = &pendingTOTP{secret: raw, expires: time.Now().Add(10 * time.Minute)}
+	s.mu.Unlock()
+	enc := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw)
+	if issuer == "" {
+		issuer = "Files"
+	}
+	label := url.PathEscape(issuer + ":" + u.Name)
+	q := url.Values{"secret": {enc}, "issuer": {issuer}, "algorithm": {"SHA1"}, "digits": {"6"}, "period": {"30"}}
+	return enc, "otpauth://totp/" + label + "?" + q.Encode(), nil
+}
+
+// TOTPFinish 用验证器 App 上显示的码确认绑定，返回 10 个一次性恢复码（只显示这一次）。
+func (s *Service) TOTPFinish(u *User, code string) ([]string, error) {
+	s.mu.Lock()
+	p := s.pending[u.ID]
+	s.mu.Unlock()
+	if p == nil || time.Now().After(p.expires) {
+		return nil, ErrTOTPPending
+	}
+	step, ok := matchTOTP(p.secret, code, time.Now())
+	if !ok {
+		return nil, ErrBadCode
+	}
+	if err := s.secrets.Put(totpRef(u.ID), p.secret); err != nil {
+		return nil, err
+	}
+	if _, err := s.db.Exec(`INSERT INTO totp(user_id, last_step, enabled_at) VALUES (?, ?, ?)
+		ON CONFLICT(user_id) DO UPDATE SET last_step = excluded.last_step, enabled_at = excluded.enabled_at`, u.ID, step, time.Now().Unix()); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	delete(s.pending, u.ID)
+	s.mu.Unlock()
+	return s.NewRecoveryCodes(u.ID)
+}
+
+// NewRecoveryCodes 重新生成恢复码，旧的全部作废。
+func (s *Service) NewRecoveryCodes(uid int64) ([]string, error) {
+	if _, err := s.db.Exec(`DELETE FROM recovery_codes WHERE user_id = ?`, uid); err != nil {
+		return nil, err
+	}
+	var out []string
+	for i := 0; i < 10; i++ {
+		b := make([]byte, 5)
+		rand.Read(b)
+		c := strings.ToLower(hex.EncodeToString(b))
+		if _, err := s.db.Exec(`INSERT INTO recovery_codes(user_id, code_hash) VALUES (?, ?)`, uid, hashToken(c)); err != nil {
+			return nil, err
+		}
+		out = append(out, c[:5]+"-"+c[5:])
+	}
+	return out, nil
+}
+
+// RecoveryLeft 返回还没用过的恢复码数量。
+func (s *Service) RecoveryLeft(uid int64) int {
+	var n int
+	s.db.QueryRow(`SELECT COUNT(*) FROM recovery_codes WHERE user_id = ? AND used_at = 0`, uid).Scan(&n)
+	return n
+}
+
+// TOTPRemove 解除动态码（调用方先验证过密码）。
+func (s *Service) TOTPRemove(uid int64) error {
+	if _, err := s.db.Exec(`DELETE FROM totp WHERE user_id = ?`, uid); err != nil {
+		return err
+	}
+	s.db.Exec(`DELETE FROM recovery_codes WHERE user_id = ?`, uid)
+	if s.secrets != nil {
+		s.secrets.Delete(totpRef(uid))
+	}
+	return nil
+}
+
+// VerifyPassword 校验用户的登录密码（解除两步验证等敏感操作前用）。
+func (s *Service) VerifyPassword(uid int64, pwd string) bool {
+	var hash string
+	if s.db.QueryRow(`SELECT pwd_hash FROM users WHERE id = ?`, uid).Scan(&hash) != nil {
+		return false
+	}
+	return CheckPassword(hash, pwd)
+}
+
+// ---------- 登录票据：密码对了、还差动态码 ----------
+
+type ticket struct {
+	uid     int64
+	ip      string
+	expires time.Time
+	tries   int
+}
+
+func (s *Service) newTicket(uid int64, ip string) string {
+	id := randToken(24)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	for k, t := range s.tickets {
+		if now.After(t.expires) {
+			delete(s.tickets, k)
+		}
+	}
+	s.tickets[id] = &ticket{uid: uid, ip: ip, expires: now.Add(5 * time.Minute)}
+	return id
+}
+
+// LoginSecondFactor 用登录票据加动态码（或恢复码）完成登录。
+func (s *Service) LoginSecondFactor(ticketID, code, ip, ua string) (string, *User, error) {
+	if s.limited(ip) {
+		return "", nil, ErrRateLimit
+	}
+	s.mu.Lock()
+	t := s.tickets[ticketID]
+	if t != nil {
+		t.tries++
+		if t.tries > 5 {
+			delete(s.tickets, ticketID)
+			t = nil
+		}
+	}
+	s.mu.Unlock()
+	if t == nil || time.Now().After(t.expires) || t.ip != ip {
+		return "", nil, ErrTicket
+	}
+	if !s.checkTOTP(t.uid, code) && !s.checkRecovery(t.uid, code) {
+		s.fail(ip)
+		return "", nil, ErrBadCode
+	}
+	s.mu.Lock()
+	delete(s.tickets, ticketID)
+	s.mu.Unlock()
+	s.clearFails(ip)
+	u, err := s.UserByID(t.uid)
+	if err != nil || u.Disabled {
+		return "", nil, ErrBadLogin
+	}
+	tok, err := s.newSession(u.ID, ip, ua)
+	return tok, u, err
+}
+
+// NewSessionFor 给已经通过其他方式验证过的用户（Passkey、单点登录）创建会话。
+func (s *Service) NewSessionFor(u *User, ip, ua string) (string, error) {
+	if u.Disabled {
+		return "", ErrBadLogin
+	}
+	return s.newSession(u.ID, ip, ua)
+}
+
+// ---------- 应用密码：给 WebDAV 等非网页客户端用，可以限定路径和只读，随时吊销 ----------
+
+// AppPassword 是一个应用密码（不含明文）。
+type AppPassword struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	Prefix    string `json:"prefix"`
+	ReadOnly  bool   `json:"read_only"`
+	Path      string `json:"path"`
+	CreatedAt int64  `json:"created_at"`
+	LastUsed  int64  `json:"last_used"`
+}
+
+// AppCredential 是应用密码校验通过后的身份和限制。
+type AppCredential struct {
+	User     *User
+	ReadOnly bool
+	Path     string
+}
+
+var appEnc = base32.StdEncoding.WithPadding(base32.NoPadding)
+
+// CreateAppPassword 生成应用密码，明文只返回这一次。
+func (s *Service) CreateAppPassword(u *User, name, p string, readOnly bool) (string, AppPassword, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len([]rune(name)) > 40 {
+		return "", AppPassword{}, errors.New("名字不能为空，最长 40 个字")
+	}
+	root, err := cleanRoot(p)
+	if err != nil {
+		return "", AppPassword{}, err
+	}
+	b := make([]byte, 20)
+	rand.Read(b)
+	plain := strings.ToLower(appEnc.EncodeToString(b)) // 32 个字符
+	prefix := plain[:8]
+	now := time.Now().Unix()
+	res, err := s.db.Exec(`INSERT INTO app_passwords(user_id, name, prefix, hash, read_only, path, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		u.ID, name, prefix, appHash(plain), b2i(readOnly), root, now)
+	if err != nil {
+		return "", AppPassword{}, err
+	}
+	id, _ := res.LastInsertId()
+	return plain, AppPassword{ID: id, Name: name, Prefix: prefix, ReadOnly: readOnly, Path: root, CreatedAt: now}, nil
+}
+
+// 应用密码是 160 位随机数，用 SHA-256 足够（每个 WebDAV 请求都要校验，不能用慢哈希）。
+func appHash(plain string) string {
+	h := sha256.Sum256([]byte("lumibox-app:" + plain))
+	return hex.EncodeToString(h[:])
+}
+
+// ListAppPasswords 列出用户的应用密码。
+func (s *Service) ListAppPasswords(uid int64) ([]AppPassword, error) {
+	rs, err := s.db.Query(`SELECT id, name, prefix, read_only, path, created_at, last_used FROM app_passwords WHERE user_id = ? ORDER BY id`, uid)
+	if err != nil {
+		return nil, err
+	}
+	defer rs.Close()
+	out := []AppPassword{}
+	for rs.Next() {
+		var a AppPassword
+		var ro int
+		rs.Scan(&a.ID, &a.Name, &a.Prefix, &ro, &a.Path, &a.CreatedAt, &a.LastUsed)
+		a.ReadOnly = ro != 0
+		out = append(out, a)
+	}
+	return out, nil
+}
+
+// DeleteAppPassword 吊销应用密码。
+func (s *Service) DeleteAppPassword(uid, id int64) error {
+	res, err := s.db.Exec(`DELETE FROM app_passwords WHERE id = ? AND user_id = ?`, id, uid)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errors.New("应用密码不存在")
+	}
+	return nil
+}
+
+// CheckAppPassword 校验用户名加应用密码。登录密码不能用在这里。
+func (s *Service) CheckAppPassword(name, plain, ip string) (*AppCredential, error) {
+	if s.limited(ip) {
+		return nil, ErrRateLimit
+	}
+	plain = strings.ToLower(strings.TrimSpace(plain))
+	if len(plain) != 32 {
+		s.fail(ip)
+		return nil, ErrBadLogin
+	}
+	var id, uid int64
+	var hash, p string
+	var ro int
+	err := s.db.QueryRow(`SELECT a.id, a.user_id, a.hash, a.read_only, a.path FROM app_passwords a JOIN users u ON u.id = a.user_id
+		WHERE a.prefix = ? AND u.name = ? AND u.disabled = 0`, plain[:8], strings.TrimSpace(name)).Scan(&id, &uid, &hash, &ro, &p)
+	if err != nil || subtle.ConstantTimeCompare([]byte(hash), []byte(appHash(plain))) != 1 {
+		s.fail(ip)
+		return nil, ErrBadLogin
+	}
+	s.clearFails(ip)
+	// 每分钟最多记一次最近使用时间。
+	s.db.Exec(`UPDATE app_passwords SET last_used = ? WHERE id = ? AND last_used < ?`, time.Now().Unix(), id, time.Now().Unix()-60)
+	u, err := s.UserByID(uid)
+	if err != nil {
+		return nil, ErrBadLogin
+	}
+	return &AppCredential{User: u, ReadOnly: ro != 0, Path: p}, nil
+}
+
+// ---------- 播放进度 ----------
+
+// Progress 返回用户在某个文件上的播放进度（秒）。
+func (s *Service) Progress(uid int64, p string) (float64, bool) {
+	var sec float64
+	if s.db.QueryRow(`SELECT seconds FROM play_progress WHERE user_id = ? AND path = ?`, uid, p).Scan(&sec) != nil {
+		return 0, false
+	}
+	return sec, true
+}
+
+// SetProgress 记录播放进度。
+func (s *Service) SetProgress(uid int64, p string, sec float64) error {
+	if sec < 0 || sec > 1e7 {
+		return errors.New("进度不对")
+	}
+	_, err := s.db.Exec(`INSERT INTO play_progress(user_id, path, seconds, updated_at) VALUES (?, ?, ?, ?)
+		ON CONFLICT(user_id, path) DO UPDATE SET seconds = excluded.seconds, updated_at = excluded.updated_at`, uid, p, sec, time.Now().Unix())
+	return err
+}

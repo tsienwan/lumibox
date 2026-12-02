@@ -1,0 +1,84 @@
+package gateway
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tsienwan/lumibox/internal/driver"
+)
+
+func TestContentType(t *testing.T) {
+	cases := []struct{ name, disp string }{
+		{"a.png", "inline"}, {"a.mp4", "inline"}, {"a.pdf", "inline"}, {"a.txt", "inline"},
+		{"a.html", "attachment"}, {"a.svg", "attachment"}, {"a.exe", "attachment"}, {"a", "attachment"},
+	}
+	for _, c := range cases {
+		ct, d := contentType(c.name, false)
+		if d != c.disp {
+			t.Errorf("%s：打开方式 %s，期望 %s", c.name, d, c.disp)
+		}
+		if strings.Contains(ct, "html") || strings.Contains(ct, "svg") {
+			t.Errorf("%s：不应该以 %s 返回", c.name, ct)
+		}
+	}
+	if _, d := contentType("a.png", true); d != "attachment" {
+		t.Error("要求下载时应该是 attachment")
+	}
+}
+
+func TestClientIP(t *testing.T) {
+	s := &Server{cfg: Config{TrustedProxies: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}}}
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "198.51.100.9:1234"
+	r.Header.Set("X-Forwarded-For", "203.0.113.5")
+	if ip := s.clientIP(r); ip != "198.51.100.9" {
+		t.Fatalf("不可信的直连方不应该看转发头：%s", ip)
+	}
+	r.RemoteAddr = "192.0.2.10:1234"
+	r.Header.Set("X-Forwarded-For", "203.0.113.66, 203.0.113.5, 192.0.2.11")
+	if ip := s.clientIP(r); ip != "203.0.113.5" {
+		t.Fatalf("应该取最右边第一个不可信的地址：%s", ip)
+	}
+}
+
+func TestSameOrigin(t *testing.T) {
+	s := &Server{cfg: Config{}}
+	r := httptest.NewRequest("POST", "http://files.example.com/api/v1/fs/mkdir", nil)
+	r.Header.Set("Origin", "http://files.example.com")
+	if !s.sameOrigin(r) {
+		t.Fatal("同源请求应该通过")
+	}
+	r.Header.Set("Origin", "https://evil.example.com")
+	if s.sameOrigin(r) {
+		t.Fatal("跨站请求应该被拒绝")
+	}
+	r.Header.Del("Origin")
+	if s.sameOrigin(r) {
+		t.Fatal("没有来源信息的写请求应该被拒绝")
+	}
+}
+
+func TestRangeSeekerServeContent(t *testing.T) {
+	data := "0123456789abcdef"
+	rr := driver.RangeReaderFunc(func(_ context.Context, off, length int64) (io.ReadCloser, error) {
+		s := data[off:]
+		if length >= 0 {
+			s = s[:length]
+		}
+		return io.NopCloser(strings.NewReader(s)), nil
+	})
+	r := httptest.NewRequest("GET", "/d/x", nil)
+	r.Header.Set("Range", "bytes=4-7")
+	w := httptest.NewRecorder()
+	rs := &rangeSeeker{ctx: context.Background(), rr: rr, size: int64(len(data))}
+	http.ServeContent(w, r, "", time.Time{}, rs)
+	if w.Code != http.StatusPartialContent || w.Body.String() != "4567" {
+		t.Fatalf("Range 响应不对：%d %q", w.Code, w.Body.String())
+	}
+}

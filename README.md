@@ -1,0 +1,161 @@
+# Lumibox
+
+**English** | [简体中文](README.zh-CN.md)
+
+**A self-hosted home for all your files.** Lumibox mounts local folders, object storage and online drives into one tree, so you can browse, preview, share and move files across all of them from one place — with optional rclone-compatible encryption on top of any storage.
+
+![File list in the dark theme](docs/images/screenshots/en/files-dark.jpg)
+
+The name is lumi (light) + box: a box that glows.
+
+Current version: **v0.1.0** (see [CHANGELOG.en.md](CHANGELOG.en.md)). It is a young project: until it has had an external security review, run it behind HTTPS and keep regular backups of the data directory.
+
+## Features
+
+| Area | What you get |
+| --- | --- |
+| Storage | Local folders; S3-compatible object storage with presets for Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, DigitalOcean Spaces, MinIO, Alibaba Cloud OSS, Tencent Cloud COS, Qiniu Kodo and Huawei Cloud OBS; WebDAV, SFTP, FTP, SMB; OneDrive (including 21Vianet and SharePoint), Google Drive, Dropbox, Aliyun Drive (open platform), Baidu Netdisk, Quark, 115, 123 Pan, Tianyi Cloud, another OpenList / AList server; aliases that merge several folders. Credentials are stored encrypted and never shown again. Each storage can have its own icon and color |
+| Encrypted storage | An encryption layer on top of any storage, compatible with rclone crypt (rclone can read and write the same folder). Names and contents are encrypted on the server before they reach the cloud; a random salt is generated for every new encrypted storage, and the form can generate a long random passphrase |
+| Online preview | Video (HLS, subtitles, resume, quality switching, external players; transcoded qualities from Aliyun Drive, Quark, 115 and Baidu Netdisk), audio (lyrics, cover art), images (including HEIC), PDF, Word / Excel, Markdown, code, text (encoding detection, online editing), archive browsing (zip, 7z, rar, tar). Encrypted files preview too, and encrypted videos can seek |
+| File management | List and grid views, select all, right-click menu with details, folder drag-and-drop upload, resumable chunked uploads, copy and move across storages as background tasks (cut or copy and paste, or drag onto a folder or the path bar), batch rename, extraction, search, offline downloads (aria2, qBittorrent, Transmission, built-in) |
+| Sharing | Passwords, expiry, access limits, download and preview switches |
+| Permissions | Users and groups, path rules (longest prefix wins, deny wins ties), storages limited to chosen groups, folder passwords, hide rules and readmes with per-field inheritance, guest access |
+| Sign-in | Two-step verification (TOTP, recovery codes), passkeys, OIDC single sign-on; WebDAV only accepts app passwords, so it can't bypass two-step verification. The sign-in page reveals neither the program's name nor its logo |
+| AI clients (MCP) | A built-in MCP server: with a separate token, AI assistants can browse, search, read, write and organize files and manage shares and tasks |
+| Downloads | Signed links (separate keys, expiring by default, revocable at once), redirect or proxy, a WebDAV server |
+| Operations | Backup and restore (credentials re-encrypted with a backup passphrase), signed self-update (automatic or manual), custom site name and logo, custom CSS, gzip-compressed assets, dark and light themes, English and Simplified Chinese |
+
+## Screenshots
+
+Screenshots are taken from a demo instance.
+
+| **Right-click menu** | **Details** |
+| --- | --- |
+| ![Right-click menu on a storage](docs/images/screenshots/en/context-menu.jpg) | ![Details of an encrypted storage](docs/images/screenshots/en/details.jpg) |
+| **Storage** | **Add storage: grouped by type** |
+| ![Storage list](docs/images/screenshots/en/storages.jpg) | ![Storage types grouped by kind](docs/images/screenshots/en/storage-types.jpg) |
+| **Grid view** | **Video from an encrypted storage** |
+| ![Grid view in the light theme](docs/images/screenshots/en/grid-light.jpg) | ![Playing a video stored encrypted](docs/images/screenshots/en/encrypted-video.jpg) |
+
+<p align="center"><img src="docs/images/screenshots/en/mobile.jpg" alt="Lumibox on a phone" width="300"></p>
+
+## Quick start (Docker)
+
+Official images are published to GitHub Container Registry for linux/amd64 and linux/arm64: `ghcr.io/tsienwan/lumibox:0.1.0`. The tags `0` and `latest` always point to the newest release; pin an exact version in production if you prefer to update by hand.
+
+```bash
+mkdir -p ~/lumibox && cd ~/lumibox
+curl -fsSLO https://raw.githubusercontent.com/tsienwan/lumibox/main/docker-compose.yml
+docker compose up -d
+docker compose logs lumibox
+```
+
+The log prints a one-time setup link (`http://…/@setup#…`); open it to create the administrator. The link works once and expires when the service restarts — restart it to get a new one. Then add storage under **Storage**.
+
+- The compose file keeps data in the `lumibox-data` volume and only listens on `127.0.0.1:8650`. On a remote server, open an SSH tunnel first: `ssh -L 8650:127.0.0.1:8650 user@your-server`.
+- To serve a host directory, mount it into the container (for example `/srv/files:/mnt/files`) and add a **Local folder** storage at `/mnt/files`.
+- The image contains only the statically linked program (no shell), runs as uid 65532, keeps data in `/data` and has a health check (`lumibox healthcheck`).
+
+### Serve it over HTTPS
+
+Put Lumibox behind a reverse proxy that terminates TLS, set `LUMIBOX_PUBLIC_URL` in the compose file to the public address (for example `https://files.example.com`) and run `docker compose up -d` again. With Caddy, the whole site configuration is:
+
+```
+files.example.com {
+    reverse_proxy 127.0.0.1:8650
+}
+```
+
+If the proxy runs in another container, also set `LUMIBOX_TRUSTED_PROXIES` to its address so `X-Forwarded-For` is honored.
+
+### Back up
+
+Back up the whole data directory: it holds the database and the master key that decrypts every stored credential. To keep the master key apart from the data, generate it yourself (`openssl rand -base64 32 > master.key`), make it readable by uid 65532, mount it as a secret and set `LUMIBOX_MASTER_KEY_FILE` (see the comments in `docker-compose.yml`). **Settings → Backup & restore** exports everything with credentials re-encrypted under a backup passphrase, so it can be restored on another machine.
+
+Forgot the password? `docker compose exec -T lumibox lumibox admin reset-password <username>` reads the new password from standard input.
+
+## Running the binary
+
+Download `lumibox_<os>_<arch>` for your platform from the [releases page](https://github.com/tsienwan/lumibox/releases) (Linux and macOS on amd64 and arm64, Windows on amd64), then:
+
+```bash
+chmod +x lumibox_linux_amd64
+./lumibox_linux_amd64 -listen 127.0.0.1:8650 -data ./data
+```
+
+| Flag | Environment | Description |
+| --- | --- | --- |
+| `-listen` | `LUMIBOX_LISTEN` | Listen address, default `127.0.0.1:8650` |
+| `-data` | `LUMIBOX_DATA` | Data directory, default `data` |
+| `-public-url` | `LUMIBOX_PUBLIC_URL` | Public URL such as `https://files.example.com`, used for origin checks and secure cookies |
+| `-trusted-proxies` | `LUMIBOX_TRUSTED_PROXIES` | Trusted reverse proxy addresses or ranges, comma separated; only their `X-Forwarded-For` is honored |
+| | `LUMIBOX_MASTER_KEY_FILE` | Master key file for the credential store. If unset it is generated in the data directory; moving it elsewhere is recommended |
+
+`SHA256SUMS` on the releases page lists the checksums of every file. Forgot the password: `lumibox admin -data ./data reset-password <username>`.
+
+## Updates
+
+**Settings → Updates** shows the current version and the latest version on the releases page, with a **Check for updates** button, and lets you choose how to update:
+
+- **Manual** (default): checks every 6 hours; a new version is only announced there, and the update starts when an administrator clicks **Update now**.
+- **Automatic**: checks every 6 hours and updates as soon as a new version is found.
+
+An update downloads the program for this platform and its signature (`.sig`) from the release, verifies the signature with the release public key compiled into the build, and checks that the program reports the version shown on the release page. Only then is it placed under `update/` in the data directory, and the service stops gracefully and switches over in place. The original program file is never modified: on every start the original program re-verifies the new version and hands over to it, so a recreated container still runs the updated version. If the new version fails to start, it is discarded on the next start and the previous version keeps running. The data directory must allow executing programs (not mounted `noexec`).
+
+Only official release builds update themselves (Linux and macOS). Self-built binaries, development builds and Windows can check for updates but must be replaced by hand. After an update, hard-refresh pages that are already open (`Ctrl+F5`).
+
+## Managing files from AI clients (MCP)
+
+Lumibox includes an MCP server (Streamable HTTP) at `https://your-host/mcp`. Create a token under **Settings → App access → MCP (AI clients)**; it can be limited to a folder, made read-only, given an expiry and revoked at any time. Tokens work only for MCP and never have more access than the user who created them.
+
+```json
+{
+  "mcpServers": {
+    "lumibox": {
+      "type": "http",
+      "url": "https://files.example.com/mcp",
+      "headers": { "Authorization": "Bearer lbx_…" }
+    }
+  }
+}
+```
+
+Tools: browse, get info, search, read files (up to 1 MiB) and get download links; create folders, write files (up to 32 MiB), rename, copy, move, delete and start offline downloads; manage shares and tasks. When an administrator enables **Allow changing settings** on a token, it can also read and change site, guest, link, task and search settings, enable or disable storages, rebuild the search index and revoke all signed links. No tool can touch credentials, and tokens of non-admin users cannot open password-protected folders.
+
+## Documentation
+
+| Document | Contents |
+| --- | --- |
+| [docs/api.md](docs/api.md) | HTTP API (Chinese) |
+| [docs/design.md](docs/design.md) | Design (Chinese): storage drivers, downloads and signed links, encryption, permissions, tasks, previews, and what differs from the design |
+| [CHANGELOG.en.md](CHANGELOG.en.md) | Release history |
+| [SECURITY.en.md](SECURITY.en.md) | How to report security issues privately |
+| [AGENTS.md](AGENTS.md) | Project rules (Chinese) for people and AI coding assistants alike |
+
+## Development
+
+```bash
+cd web && npm ci && npm run build && cd ..   # build the front end (embedded into the binary)
+go run ./cmd/lumibox -dev                    # development mode, loopback only
+go test ./...
+go run ./tools/hygiene                       # repository hygiene: secrets, non-reserved IPs, non-example domains
+go run ./tools/i18n                          # missing translations
+cd web && npm run dev                        # front end with hot reload
+```
+
+Enable the pre-commit checks with `git config core.hooksPath .githooks`. Builds need only Go and Node; `CGO_ENABLED=0` works. The project rules — security invariants, compatibility, repository hygiene, i18n and versioning — are in [AGENTS.md](AGENTS.md); `CLAUDE.md` pulls in the same rules for Claude Code.
+
+Releases are cut by pushing a `vX.Y.Z` tag: the [release workflow](.github/workflows/release.yml) builds the binaries, signs them with the release key, publishes them with `SHA256SUMS` and pushes the multi-arch image.
+
+## Known limitations
+
+- The online-drive drivers (OneDrive, Google Drive, Dropbox, Aliyun Drive, Baidu, Quark, 115, 123 Pan, Tianyi) have been tested against simulated servers, not real accounts.
+- WebDAV locks are kept in memory and are lost on restart; built-in HTTP offline downloads restart from the beginning after a restart.
+- Password-protected archives can't be browsed or extracted online; PowerPoint files are download-only.
+- The server emits Chinese source strings only; the interface translates them for display.
+
+## License
+
+[AGPL-3.0-only](LICENSE). Features are modeled on [OpenList](https://github.com/OpenListTeam/OpenList); Lumibox is not affiliated with it.
+
+Storage-service icons in the interface only identify each service and remain trademarks of their owners. They are redrawn to one size as SVG, based on [Simple Icons](https://simpleicons.org) (CC0), on vector logos the vendors publish (including the AWS Architecture Icons and official logos on Wikimedia Commons), or, where no vector is published, on the vendor's official app icon.

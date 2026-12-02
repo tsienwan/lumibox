@@ -1,0 +1,552 @@
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import {
+  ArrowLeft, ChevronRight, CircleAlert, ClipboardCopy, ClipboardPaste, Copy, CloudDownload, Download, Ellipsis, ExternalLink, Eye, FileArchive, FolderInput, FolderOpen,
+  FolderPlus, FolderUp, House, LayoutGrid, Link as LinkIcon, List as ListIcon, LoaderCircle, LogIn, Pencil, PencilLine, RefreshCw, Search, Share2,
+  ImagePlus, Info, Scissors, Settings2, Trash2, Upload, UploadCloud,
+} from "lucide-react";
+import { DetailsDialog } from "./files/DetailsDialog";
+import { api, archiveURL, saveContent, signedURL, type ApiError, type Item, type ListReply, type SearchHit } from "../api";
+import { useT } from "../i18n";
+import { FileIcon } from "../fileicon";
+import { isArchive, join, parentOf, pathFromURL, urlFromPath } from "../paths";
+import { ContextMenu, Empty, Md, copyText, fmtSize, fmtTime, toast, toastErr, type CtxItem, Menu } from "../components/ui";
+import { GridView, ListView, parseSort, sortItems, type DragHandlers, type SortState } from "../components/FileList";
+import { ShareDialog } from "../components/ShareDialog";
+import { BatchRenameDialog, CopyMoveDialog, DecompressDialog, DeleteDialog, NameDialog, OfflineDialog, TransferConfirm, UnlockForm } from "./files/dialogs";
+import { DRAG_TYPE, setClip, useClip } from "./files/clipboard";
+import { ArchiveView } from "./files/ArchiveView";
+import { UploadPanel, collectDrop, fromDirInput, useUploads, type PendingFile } from "./files/uploads";
+
+export { pathFromURL, urlFromPath };
+
+// 预览浮层和各个预览器按需加载，不进主包。
+// 编辑存储的对话框和存储页共用，只有管理员会用到，按需加载。
+const StorageQuickEdit = lazy(() => import("./Storages").then((m) => ({ default: m.StorageQuickEdit })));
+const PreviewDialog = lazy(() => import("../previews/PreviewDialog").then((m) => ({ default: m.PreviewDialog })));
+
+type View = "list" | "grid";
+
+function load<T>(k: string): T | null {
+  try { const v = localStorage.getItem(k); return v ? (JSON.parse(v) as T) : null; } catch { return null; }
+}
+function save(k: string, v: unknown) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 忽略 */ } }
+
+type Dialog =
+  | { kind: "mkdir" } | { kind: "rename"; item: Item } | { kind: "delete"; names: string[] }
+  | { kind: "copy" | "move" | "batch" | "share"; names: string[] } | { kind: "offline" }
+  | { kind: "decompress"; name: string } | { kind: "archive"; item: Item } | { kind: "details"; item: Item } | { kind: "storage"; path: string; mode: "edit" | "icon" }
+  | { kind: "xfer"; mode: "copy" | "move"; from: string; names: string[]; to: string; fromClip?: boolean };
+
+interface ArchivePreview { archive: string; item: Item; inner: string; siblings: Item[]; innerDir: string }
+
+/** 不能改名、移动、删除的条目：挂载点和虚拟目录。 */
+const fixed = (it: Item) => !!(it.mount || it.virtual);
+
+export function Files({ guest = false, admin = false }: { guest?: boolean; admin?: boolean }) {
+  const t = useT();
+  const loc = useLocation();
+  const nav = useNavigate();
+  const path = pathFromURL(loc.pathname);
+
+  const [data, setData] = useState<ListReply | null>(null);
+  const [error, setError] = useState<{ msg: string; code: string; status: number } | null>(null);
+  const [loading, setLoading] = useState(false);
+  // 用户自己点过的排序和视图记在本机，优先于目录设置里的默认值。
+  const [userSort, setUserSort] = useState<SortState | null>(() => load("lumibox.sort"));
+  const [userView, setUserView] = useState<View | null>(() => load("lumibox.view"));
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const anchor = useRef<number>(-1);
+  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [arcPreview, setArcPreview] = useState<ArchivePreview | null>(null);
+  const [ctx, setCtx] = useState<{ x: number; y: number; names: string[] } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [focusName, setFocusName] = useState<string | undefined>();
+  const [query, setQuery] = useState("");
+  const [search, setSearch] = useState<{ q: string; hits: SearchHit[] | null; indexed: boolean; error?: string } | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const dirInput = useRef<HTMLInputElement>(null);
+  const box = useRef<HTMLElement>(null);
+
+  const dataPath = useRef(""); // data 是哪个目录的列表
+  const refresh = useCallback(async (force = false) => {
+    setLoading(true);
+    try {
+      const r = await api.list(path, force);
+      dataPath.current = path;
+      setData(r); setError(null);
+    } catch (e) {
+      const ae = e as ApiError;
+      setData(null); setError({ msg: ae.message, code: ae.code ?? "", status: ae.status ?? 0 });
+    } finally { setLoading(false); }
+  }, [path]);
+
+  useEffect(() => { setSel(new Set()); anchor.current = -1; setData(null); setError(null); setSearch(null); setPreview(null); refresh(); }, [refresh]);
+
+  // 从搜索结果跳过来：选中并滚动到那一项；双击过来的还要直接打开它。
+  const jump = loc.state as { focus?: string; open?: boolean } | null;
+  const wanted = jump?.focus;
+  const wantOpen = !!jump?.open;
+  useEffect(() => {
+    // 刚跳过来的那一下 data 还是上一个目录的，等新目录读完再处理。
+    if (!wanted || !data || dataPath.current !== path) return;
+    const it = data.items.find((x) => x.name === wanted);
+    if (it) {
+      setSel(new Set([wanted])); setFocusName(wanted);
+      if (wantOpen && !it.is_dir) openRef.current(it);
+    }
+    nav(loc.pathname + loc.search, { replace: true, state: null });
+  }, [wanted, wantOpen, data, path, nav, loc.pathname, loc.search]);
+
+  const items = data?.items ?? null;
+  const meta = data?.meta;
+  const sort = userSort ?? parseSort(meta?.sort) ?? { key: "name", desc: false };
+  const view: View = userView ?? (meta?.view === "grid" || meta?.view === "list" ? meta.view : "list");
+  const setSort = (s: SortState) => { setUserSort(s); save("lumibox.sort", s); };
+  const setView = (v: View) => { setUserView(v); save("lumibox.view", v); };
+
+  const sorted = useMemo(() => (items ? sortItems(items, sort) : []), [items, sort.key, sort.desc]);
+  const byName = useMemo(() => new Map(sorted.map((x) => [x.name, x])), [sorted]);
+
+  /** 当前目录上能不能做某个动作。服务器没给 perms 时按 write 推断。 */
+  const can = useCallback((a: string) => {
+    if (!data) return false;
+    if (data.perms) return data.perms.includes(a) || (a === "write" && data.write);
+    return data.write && ["write", "rename", "delete", "copy", "move"].includes(a);
+  }, [data]);
+  const writable = can("write");
+  const goTasks = guest ? undefined : () => nav("/@tasks");
+
+  const editStorage = (p: string) => setDialog({ kind: "storage", path: p, mode: "edit" });
+  const changeIcon = (p: string) => setDialog({ kind: "storage", path: p, mode: "icon" });
+  const fileURL = (it: Item, attach = false) => signedURL(join(path, it.name), it.sign, attach);
+  const segs = path.split("/").filter(Boolean);
+  const selItems = sorted.filter((x) => sel.has(x.name));
+
+  // ---- 剪切 / 复制 / 粘贴（可以跨存储） ----
+  const clip = useClip();
+  const toClip = (mode: "cut" | "copy", names: string[]) => {
+    setClip({ mode, dir: path, names });
+    toast(mode === "cut" ? t("已剪切 {n} 项，到目标目录粘贴", { n: names.length }) : t("已复制 {n} 项，到目标目录粘贴", { n: names.length }));
+  };
+  // 剪切后还在原目录时不显示粘贴（移动到原处没有意义）。
+  const canPaste = !!clip && writable && !(clip.mode === "cut" && clip.dir === path);
+  const paste = () => {
+    if (!clip || !writable) return;
+    setDialog({ kind: "xfer", mode: clip.mode === "cut" ? "move" : "copy", from: clip.dir, names: clip.names, to: path, fromClip: true });
+  };
+
+  // ---- 拖到文件夹或路径上：移动，按住 Ctrl 复制 ----
+  const dragSrc = useRef<{ dir: string; names: string[] } | null>(null);
+  const dropTo = (to: string, e: React.DragEvent) => {
+    const src = dragSrc.current;
+    dragSrc.current = null;
+    if (!src || to === src.dir) return;
+    setDialog({ kind: "xfer", mode: e.ctrlKey || e.altKey || e.metaKey ? "copy" : "move", from: src.dir, names: src.names, to });
+  };
+  const acceptsDrop = (to: string, e: React.DragEvent) => {
+    const src = dragSrc.current;
+    if (!src || !e.dataTransfer.types.includes(DRAG_TYPE) || to === src.dir) return false;
+    return !src.names.some((n) => { const p = join(src.dir, n); return to === p || to.startsWith(p + "/"); });
+  };
+  const drag: DragHandlers | undefined = guest ? undefined : {
+    start: (it, e) => {
+      const names = sel.has(it.name) ? [...sel] : [it.name];
+      if (!(can("move") || can("copy")) || names.some((n) => { const x = byName.get(n); return !x || fixed(x); })) return false;
+      dragSrc.current = { dir: path, names };
+      e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(dragSrc.current));
+      e.dataTransfer.effectAllowed = "copyMove";
+      return true;
+    },
+    accepts: (it, e) => acceptsDrop(join(path, it.name), e),
+    drop: (it, e) => dropTo(join(path, it.name), e),
+    end: () => { dragSrc.current = null; },
+  };
+  const crumbDrop = (to: string) => guest ? {} : {
+    onDragOver: (e: React.DragEvent<HTMLButtonElement>) => { if (acceptsDrop(to, e)) { e.preventDefault(); e.currentTarget.classList.add("drop-target"); } },
+    onDragLeave: (e: React.DragEvent<HTMLButtonElement>) => e.currentTarget.classList.remove("drop-target"),
+    onDrop: (e: React.DragEvent<HTMLButtonElement>) => { e.currentTarget.classList.remove("drop-target"); if (acceptsDrop(to, e)) { e.preventDefault(); dropTo(to, e); } },
+  };
+
+  const open = (it: Item) => {
+    if (it.is_dir) nav(urlFromPath(join(path, it.name)));
+    else if (isArchive(it.name)) setDialog({ kind: "archive", item: it });
+    else setPreview(it.name);
+  };
+  const openRef = useRef(open);
+  openRef.current = open;
+
+  const click = (e: React.MouseEvent, idx: number) => {
+    const name = sorted[idx].name;
+    // 单击文件夹不勾选也不进入（双击才进入）；要选文件夹用勾选框，或按住 Ctrl / Shift 点。
+    if (sorted[idx].is_dir && !e.metaKey && !e.ctrlKey && !e.shiftKey) return;
+    setSel((prev) => {
+      const next = new Set(e.metaKey || e.ctrlKey ? prev : []);
+      if (e.shiftKey && anchor.current >= 0) {
+        const [a, b] = [Math.min(anchor.current, idx), Math.max(anchor.current, idx)];
+        for (let i = a; i <= b; i++) next.add(sorted[i].name);
+      } else if ((e.metaKey || e.ctrlKey) && prev.has(name)) {
+        next.delete(name);
+      } else {
+        next.add(name);
+      }
+      return next;
+    });
+    if (!e.shiftKey) anchor.current = idx;
+  };
+  const toggle = (name: string) => setSel((prev) => { const n = new Set(prev); if (n.has(name)) n.delete(name); else n.add(name); return n; });
+  const allSelected = sorted.length > 0 && sel.size === sorted.length;
+
+  // ---- 上传 ----
+  const pathRef = useRef(path);
+  pathRef.current = path;
+  const upTimer = useRef<number | null>(null);
+  const uploads = useUploads((dir) => {
+    // 传完的文件在当前目录（或它的子目录）里时，合并成一次刷新。
+    const cur = pathRef.current;
+    if (dir !== cur && !dir.startsWith(cur === "/" ? "/" : cur + "/")) return;
+    if (upTimer.current !== null) clearTimeout(upTimer.current);
+    upTimer.current = window.setTimeout(() => { upTimer.current = null; refresh(true); }, 600);
+  });
+  const [showUps, setShowUps] = useState(false);
+  const enqueue = (list: PendingFile[]) => {
+    if (!list.length) return;
+    if (!writable) { toast(t("这里不能上传"), "err"); return; }
+    setShowUps(true);
+    uploads.enqueue(path, list).catch(toastErr);
+  };
+
+  // ---- 右键菜单 ----
+  const onMenu = useCallback((it: Item, x: number, y: number) => {
+    // 行上的菜单（“⋯”、右键）只作用于这一项，不改动选择；多选的操作在底部的操作条里。
+    setCtx({ x, y, names: [it.name] });
+  }, []);
+
+  const menuItems = (names: string[]): CtxItem[] => {
+    const its = names.map((n) => byName.get(n)).filter((x): x is Item => !!x);
+    const one = its.length === 1 ? its[0] : null;
+    const anyFixed = its.some(fixed);
+    const out: CtxItem[] = [];
+    const sep = () => out.push({ label: "", sep: true });
+    if (one) {
+      out.push({ label: t("打开"), icon: one.is_dir ? <FolderOpen /> : isArchive(one.name) ? <FileArchive /> : <Eye />, onClick: () => open(one) });
+      out.push({ label: t("在新标签打开"), icon: <ExternalLink />, href: one.is_dir ? urlFromPath(join(path, one.name)) : fileURL(one), target: "_blank" });
+      if (!one.is_dir) {
+        out.push({ label: t("下载"), icon: <Download />, href: fileURL(one, true) });
+        out.push({ label: t("复制链接"), icon: <LinkIcon />, onClick: () => copyText(location.origin + fileURL(one), t("已复制链接")) });
+      }
+    }
+    sep();
+    if (one && can("rename") && !anyFixed) out.push({ label: t("重命名"), icon: <Pencil />, onClick: () => setDialog({ kind: "rename", item: one }) });
+    if (its.length > 1 && can("rename") && !anyFixed) out.push({ label: t("批量重命名"), icon: <PencilLine />, onClick: () => setDialog({ kind: "batch", names }) });
+    if (can("copy") && !anyFixed) out.push({ label: t("复制到…"), icon: <Copy />, onClick: () => setDialog({ kind: "copy", names }) });
+    if (can("move") && !anyFixed) out.push({ label: t("移动到…"), icon: <FolderInput />, onClick: () => setDialog({ kind: "move", names }) });
+    if (can("move") && !anyFixed) out.push({ label: t("剪切"), icon: <Scissors />, hint: "Ctrl+X", onClick: () => toClip("cut", names) });
+    if (can("copy") && !anyFixed) out.push({ label: t("复制"), icon: <ClipboardCopy />, hint: "Ctrl+C", onClick: () => toClip("copy", names) });
+    if (one && !one.is_dir && isArchive(one.name) && can("archive")) out.push({ label: t("解压到…"), icon: <FileArchive />, onClick: () => setDialog({ kind: "decompress", name: one.name }) });
+    if (!guest && can("share") && !anyFixed) out.push({ label: t("分享"), icon: <Share2 />, onClick: () => setDialog({ kind: "share", names }) });
+    sep();
+    if (can("delete") && !anyFixed) out.push({ label: t("删除"), icon: <Trash2 />, danger: true, onClick: () => setDialog({ kind: "delete", names }) });
+    sep();
+    // 挂载点（存储）给管理员直接去改存储设置和图标。
+    if (one?.mount && !one.virtual && admin) {
+      out.push({ label: t("编辑存储"), icon: <Settings2 />, onClick: () => editStorage(join(path, one.name)) });
+      out.push({ label: t("更换图标"), icon: <ImagePlus />, onClick: () => changeIcon(join(path, one.name)) });
+    }
+    if (one) out.push({ label: t("详情"), icon: <Info />, hint: "Alt+Enter", onClick: () => setDialog({ kind: "details", item: one }) });
+    // 去掉开头、结尾和连续的分隔线（中间那组操作可能一项都没有）。
+    const items: CtxItem[] = [];
+    for (const x of out) {
+      if (x.sep && (items.length === 0 || items[items.length - 1].sep)) continue;
+      items.push(x);
+    }
+    while (items.length > 0 && items[items.length - 1].sep) items.pop();
+    return items;
+  };
+
+  const rowMenu = (it: Item) => (
+    <button className="icon-btn sm bare" aria-haspopup="menu" aria-label={t("更多操作")} title={t("更多操作")}
+      onClick={(e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); onMenu(it, r.right - 190, r.bottom + 4); }}><Ellipsis /></button>
+  );
+
+  // ---- 搜索 ----
+  const runSearch = async (q: string) => {
+    q = q.trim();
+    if (!q) { setSearch(null); return; }
+    setSearch({ q, hits: null, indexed: true });
+    try {
+      const r = await api.search(q, path);
+      setSearch({ q, hits: r.hits ?? [], indexed: r.indexed });
+    } catch (e) { setSearch({ q, hits: [], indexed: true, error: (e as Error).message }); }
+  };
+  /** 搜索结果：跳到所在目录并选中它；openIt 为真时（双击、回车）文件夹直接进入，文件直接打开预览。 */
+  const goHit = (h: SearchHit, openIt = false) => {
+    setSearch(null); setQuery("");
+    if (openIt && h.is_dir) { nav(urlFromPath(h.path)); return; }
+    const dir = parentOf(h.path);
+    if (dir === path) {
+      setSel(new Set([h.name])); setFocusName(h.name);
+      const it = data?.items.find((x) => x.name === h.name);
+      if (openIt && it) open(it);
+    } else nav(urlFromPath(dir), { state: { focus: h.name, open: openIt } });
+  };
+
+  // ---- 键盘 ----
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (dialog || preview || ctx || arcPreview || (e.target as HTMLElement).closest("input:not([type=checkbox]), textarea, select, [role=dialog]")) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") { e.preventDefault(); setSel(new Set(sorted.map((x) => x.name))); }
+      else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "x" || e.key.toLowerCase() === "c") && sel.size) {
+        // 页面上选中了文字时让浏览器照常复制文字。
+        if (window.getSelection()?.toString()) return;
+        const cut = e.key.toLowerCase() === "x";
+        if (selItems.some(fixed) || !can(cut ? "move" : "copy")) return;
+        e.preventDefault();
+        toClip(cut ? "cut" : "copy", [...sel]);
+      }
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v" && canPaste) { e.preventDefault(); paste(); }
+      else if (e.key === "Escape") setSel(new Set());
+      else if (e.key === "Delete" && sel.size && can("delete")) setDialog({ kind: "delete", names: [...sel] });
+      else if (e.key === "Enter" && e.altKey && sel.size === 1) { const it = sorted.find((x) => sel.has(x.name)); if (it) { e.preventDefault(); setDialog({ kind: "details", item: it }); } }
+      else if (e.key === "F2" && sel.size === 1 && can("rename")) { const it = sorted.find((x) => sel.has(x.name)); if (it && !fixed(it)) setDialog({ kind: "rename", item: it }); }
+      else if ((e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) && sel.size) {
+        // 焦点不在某一行上时，菜单出现在列表中间。
+        e.preventDefault();
+        const r = box.current?.getBoundingClientRect();
+        setCtx({ x: r ? r.left + r.width / 2 - 90 : 200, y: r ? r.top + 80 : 200, names: [...sel] });
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [dialog, preview, ctx, arcPreview, sorted, sel, can, canPaste, clip, path]);
+
+  const single = selItems.length === 1 ? selItems[0] : null;
+  const selFixed = selItems.some(fixed);
+  const pvItem = preview ? byName.get(preview) : undefined;
+  const progress = useMemo(() => guest
+    ? { get: async () => null, set: () => { /* 访客不记进度 */ } }
+    : {
+      get: (p: string) => api.getProgress(p).then((r) => r.seconds ?? null, () => null),
+      set: (p: string, s: number) => { api.setProgress(p, s).catch(() => { /* 记进度失败不打扰用户 */ }); },
+    }, [guest]);
+  const extras = !!(meta?.header || meta?.readme);
+
+  return (
+    <>
+      <header className="lb-topbar">
+        <nav className="lb-crumbs" aria-label={t("当前位置")}>
+          <button className={"lb-crumb" + (segs.length === 0 ? " current" : "")} onClick={() => nav("/")} {...crumbDrop("/")} aria-current={segs.length === 0 ? "page" : undefined}><House />{t("全部文件")}</button>
+          {segs.map((s, i) => (
+            <span key={i} className="row" style={{ gap: 2, minWidth: 0 }}>
+              <ChevronRight className="sep" aria-hidden="true" />
+              <button className={"lb-crumb" + (i === segs.length - 1 ? " current" : "")} title={s} {...crumbDrop("/" + segs.slice(0, i + 1).join("/"))} aria-current={i === segs.length - 1 ? "page" : undefined}
+                onClick={() => nav(urlFromPath("/" + segs.slice(0, i + 1).join("/")))}>{s}</button>
+            </span>
+          ))}
+        </nav>
+        <div className="toolbar">
+          <form className="searchbox" role="search" onSubmit={(e) => { e.preventDefault(); runSearch(query); }}>
+            <Search aria-hidden="true" />
+            <input className="input" type="search" value={query} onChange={(e) => { setQuery(e.target.value); if (!e.target.value) setSearch(null); }}
+              placeholder={t("搜索当前目录")} aria-label={t("搜索当前目录及子目录")} />
+          </form>
+          <div className="seg" role="radiogroup" aria-label={t("视图")}>
+            <button className={view === "list" ? "on" : ""} role="radio" aria-checked={view === "list"} onClick={() => setView("list")} aria-label={t("列表")} title={t("列表")}><ListIcon /></button>
+            <button className={view === "grid" ? "on" : ""} role="radio" aria-checked={view === "grid"} onClick={() => setView("grid")} aria-label={t("网格")} title={t("网格")}><LayoutGrid /></button>
+          </div>
+          <button className="icon-btn" onClick={() => refresh(true)} aria-label={t("刷新")} title={t("刷新")}>{loading ? <LoaderCircle className="spin" /> : <RefreshCw />}</button>
+          {canPaste && clip && (
+            <button className="btn sm paste-btn" onClick={paste} title={t("粘贴 {n} 项到这里（Ctrl+V）", { n: clip.names.length })}>
+              <ClipboardPaste /><span className="lbl">{t("粘贴")}</span><span className="badge plain">{clip.names.length}</span>
+            </button>
+          )}
+          {can("offline") && <button className="icon-btn" onClick={() => setDialog({ kind: "offline" })} aria-label={t("离线下载")} title={t("离线下载")}><CloudDownload /></button>}
+          {writable && <button className="icon-btn" onClick={() => setDialog({ kind: "mkdir" })} aria-label={t("新建文件夹")} title={t("新建文件夹")}><FolderPlus /></button>}
+          {writable && (
+            <Menu align="right down" button={(_, tg) => <button className="icon-btn primary" onClick={tg} aria-haspopup="menu" aria-label={t("上传")} title={t("上传")}><Upload /></button>}>
+              {(close) => <>
+                <button className="menu-item" role="menuitem" onClick={() => { close(); fileInput.current?.click(); }}><Upload />{t("上传文件")}</button>
+                <button className="menu-item" role="menuitem" onClick={() => { close(); dirInput.current?.click(); }}><FolderUp />{t("上传文件夹")}</button>
+              </>}
+            </Menu>
+          )}
+          <input ref={fileInput} type="file" multiple hidden onChange={(e) => { enqueue([...(e.target.files ?? [])].map((file) => ({ file, rel: "" }))); e.target.value = ""; }} />
+          <input ref={(el) => { dirInput.current = el; if (el) el.webkitdirectory = true; }} type="file" multiple hidden onChange={(e) => { enqueue(fromDirInput([...(e.target.files ?? [])])); e.target.value = ""; }} />
+        </div>
+      </header>
+
+      <div className={"lb-content files-content" + (extras ? " has-extras" : "")}>
+        {meta?.header && !search && <section className="glass md-card" aria-label={t("目录说明")}><Md text={meta.header} /></section>}
+        <section ref={box} className={"glass lb-filebox" + (sel.size > 0 && !search ? " has-selbar" : "")} aria-busy={loading}
+          onDragEnter={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDragging(true); } }}
+          onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
+          onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); }}
+          onDrop={(e) => {
+            e.preventDefault(); setDragging(false);
+            if (!writable) { toast(t("这里不能上传"), "err"); return; }
+            collectDrop(e.dataTransfer).then(enqueue, toastErr);
+          }}>
+          {dragging && <div className="lb-drop"><UploadCloud /><span>{writable ? t("松开即可上传到这里") : t("这里不能上传")}</span></div>}
+          {sel.size > 0 && !search && (
+            <div className="selbar float" role="toolbar" aria-label={t("选中的项目")}>
+              <span><b>{sel.size}</b> {t("项已选择")}</span>
+              <span className="grow" />
+              {single && !single.is_dir && <a className="btn sm" title={t("下载")} aria-label={t("下载")} href={fileURL(single, true)}><Download /><span className="lbl">{t("下载")}</span></a>}
+              {single && can("rename") && !selFixed && <button className="btn sm" title={t("重命名")} aria-label={t("重命名")} onClick={() => setDialog({ kind: "rename", item: single })}><Pencil /><span className="lbl">{t("重命名")}</span></button>}
+              {selItems.length > 1 && can("rename") && !selFixed && <button className="btn sm" title={t("批量重命名")} aria-label={t("批量重命名")} onClick={() => setDialog({ kind: "batch", names: [...sel] })}><PencilLine /><span className="lbl">{t("批量重命名")}</span></button>}
+              {can("copy") && !selFixed && <button className="btn sm" title={t("复制到…")} aria-label={t("复制到…")} onClick={() => setDialog({ kind: "copy", names: [...sel] })}><Copy /><span className="lbl">{t("复制到…")}</span></button>}
+              {can("move") && !selFixed && <button className="btn sm" title={t("移动到…")} aria-label={t("移动到…")} onClick={() => setDialog({ kind: "move", names: [...sel] })}><FolderInput /><span className="lbl">{t("移动到…")}</span></button>}
+              {can("move") && !selFixed && <button className="btn sm" title={t("剪切")} aria-label={t("剪切")} onClick={() => toClip("cut", [...sel])}><Scissors /><span className="lbl">{t("剪切")}</span></button>}
+              {!guest && can("share") && !selFixed && <button className="btn sm" title={t("分享")} aria-label={t("分享")} onClick={() => setDialog({ kind: "share", names: [...sel] })}><Share2 /><span className="lbl">{t("分享")}</span></button>}
+              {can("delete") && !selFixed && <button className="btn sm danger" title={t("删除")} aria-label={t("删除")} onClick={() => setDialog({ kind: "delete", names: [...sel] })}><Trash2 /><span className="lbl">{t("删除")}</span></button>}
+            </div>
+          )}
+          {search ? (
+            <SearchResults search={search} scope={path} onClose={() => { setSearch(null); setQuery(""); }} onOpen={(h) => goHit(h, true)} onReveal={(h) => goHit(h)} />
+          ) : error?.code === "password_required" ? (
+            <UnlockForm path={path} onUnlocked={() => refresh(true)} />
+          ) : error ? (
+            <Empty icon={<CircleAlert />} title={t("打不开这个目录")}>
+              {error.msg}
+              <span className="row" style={{ justifyContent: "center", marginTop: 6 }}>
+                <button className="btn sm" onClick={() => refresh(true)}><RefreshCw />{t("重试")}</button>
+                {guest && (error.status === 401 || error.status === 403) && <button className="btn sm primary" onClick={() => nav("/@login?redirect=" + encodeURIComponent(loc.pathname))}><LogIn />{t("登录")}</button>}
+              </span>
+            </Empty>
+          ) : items === null ? (
+            <Empty />
+          ) : sorted.length === 0 ? (
+            <Empty icon={<FolderOpen />} title={segs.length === 0 && !guest ? t("还没有挂载任何存储") : t("这个目录是空的")}>
+              {segs.length === 0 && !guest ? t("到“存储”里添加本地目录或对象存储。") : writable ? t("把文件拖到这里，或者点右上角的上传。") : ""}
+            </Empty>
+          ) : view === "list" ? (
+            <ListView items={sorted} sel={sel} sort={sort} setSort={setSort} allSelected={allSelected} label={t("文件")}
+              selectAll={() => setSel(allSelected ? new Set() : new Set(sorted.map((x) => x.name)))}
+              click={click} toggle={toggle} open={open} onMenu={onMenu} rowMenu={rowMenu} focusName={focusName} drag={drag} />
+          ) : (
+            <GridView items={sorted} sel={sel} sort={sort} click={click} toggle={toggle} open={open} allSelected={allSelected}
+              selectAll={() => setSel(allSelected ? new Set() : new Set(sorted.map((x) => x.name)))} onMenu={onMenu} focusName={focusName} label={t("文件")} drag={drag} />
+          )}
+        </section>
+        {meta?.readme && !search && <section className="glass md-card readme" aria-label="README"><Md text={meta.readme} /></section>}
+      </div>
+
+      {showUps && uploads.ups.length > 0 && <UploadPanel ups={uploads.ups} pause={uploads.pause} resume={uploads.resume} cancel={uploads.cancel}
+        onClose={() => { uploads.clearFinished(); setShowUps(false); }} />}
+
+      {ctx && <ContextMenu x={ctx.x} y={ctx.y} items={menuItems(ctx.names)} onClose={() => setCtx(null)} label={t("文件操作")} />}
+
+      {pvItem && (
+        <Suspense fallback={null}>
+          <PreviewDialog
+            path={join(path, pvItem.name)} item={pvItem} url={fileURL(pvItem)} downloadURL={fileURL(pvItem, true)}
+            siblings={sorted} dir={path} urlOf={(name) => signedURL(join(path, name), byName.get(name)?.sign)}
+            canWrite={writable} save={writable ? async (blob) => { await saveContent(join(path, pvItem.name), blob); refresh(true); } : undefined}
+            progress={progress} open={(name) => { const it = byName.get(name); if (it) open(it); }}
+            qualities={() => api.videoStreams(join(path, pvItem.name)).then((r) => r.streams ?? [], () => [])}
+            onClose={() => setPreview(null)} />
+        </Suspense>
+      )}
+      {arcPreview && (
+        <Suspense fallback={null}>
+          <PreviewDialog
+            path={arcPreview.archive + "/" + arcPreview.inner} item={arcPreview.item}
+            url={archiveURL(arcPreview.archive, arcPreview.inner)} downloadURL={archiveURL(arcPreview.archive, arcPreview.inner)}
+            siblings={arcPreview.siblings} dir={join(arcPreview.archive, arcPreview.innerDir)}
+            urlOf={(name) => archiveURL(arcPreview.archive, arcPreview.innerDir ? arcPreview.innerDir + "/" + name : name)}
+            canWrite={false} progress={{ get: async () => null, set: () => { /* 压缩包里的文件不记进度 */ } }}
+            open={(name) => {
+              const it = arcPreview.siblings.find((x) => x.name === name);
+              if (it) setArcPreview({ ...arcPreview, item: it, inner: arcPreview.innerDir ? arcPreview.innerDir + "/" + name : name });
+            }}
+            onClose={() => setArcPreview(null)} />
+        </Suspense>
+      )}
+
+      {dialog?.kind === "storage" && <Suspense fallback={null}>
+        <StorageQuickEdit path={dialog.path} mode={dialog.mode} onClose={() => setDialog(null)}
+          onSaved={() => { setDialog(null); refresh(true); }} />
+      </Suspense>}
+      {dialog?.kind === "details" && <DetailsDialog dir={path} item={dialog.item} admin={admin} onClose={() => setDialog(null)}
+        onEditStorage={editStorage} onChangeIcon={changeIcon} />}
+      {dialog?.kind === "mkdir" && <NameDialog title={t("新建文件夹")} initial="" action={t("新建")} onClose={() => setDialog(null)}
+        onSubmit={async (name) => { await api.mkdir(path, name); toast(t("已新建文件夹")); refresh(true); }} />}
+      {dialog?.kind === "rename" && <NameDialog title={t("重命名")} initial={dialog.item.name} action={t("保存")} onClose={() => setDialog(null)}
+        onSubmit={async (name) => { await api.rename(join(path, dialog.item.name), name); setSel(new Set()); refresh(true); }} />}
+      {dialog?.kind === "delete" && <DeleteDialog names={dialog.names} onClose={() => setDialog(null)}
+        onConfirm={async () => {
+          const r = await api.remove(dialog.names.map((n) => join(path, n)));
+          const failed = r.failed ?? [];
+          if (failed.length) toast(t("{n} 项没有删除：{err}", { n: failed.length, err: t(failed[0].error) }), "err");
+          else toast(t("已删除"));
+          setSel(new Set()); refresh(true);
+        }} />}
+      {(dialog?.kind === "copy" || dialog?.kind === "move") && <CopyMoveDialog mode={dialog.kind} dir={path} names={dialog.names} goTasks={goTasks}
+        onClose={() => { setDialog(null); if (dialog.kind === "move") setTimeout(() => refresh(true), 1500); }} />}
+      {dialog?.kind === "xfer" && <TransferConfirm mode={dialog.mode} from={dialog.from} names={dialog.names} to={dialog.to} goTasks={goTasks}
+        onDone={() => { if (dialog.fromClip && dialog.mode === "move") setClip(null); setSel(new Set()); setTimeout(() => refresh(true), 1500); }}
+        onClose={() => setDialog(null)} />}
+      {dialog?.kind === "batch" && <BatchRenameDialog dir={path} names={sorted.filter((x) => dialog.names.includes(x.name)).map((x) => x.name)}
+        existing={sorted.map((x) => x.name)} goTasks={goTasks} onClose={() => { setDialog(null); setTimeout(() => refresh(true), 1500); }} />}
+      {dialog?.kind === "share" && <ShareDialog paths={dialog.names.map((n) => join(path, n))} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "offline" && <OfflineDialog dir={path} goTasks={goTasks} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "decompress" && <DecompressDialog path={join(path, dialog.name)} dir={path} goTasks={goTasks} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "archive" && (
+        <ArchiveView path={join(path, dialog.item.name)} item={dialog.item} download={fileURL(dialog.item, true)} canExtract={can("archive")}
+          onExtract={() => setDialog({ kind: "decompress", name: dialog.item.name })}
+          onPreview={(p) => setArcPreview({ archive: join(path, dialog.item.name), ...p })}
+          onClose={() => setDialog(null)} />
+      )}
+    </>
+  );
+}
+
+function SearchResults({ search, scope, onClose, onOpen, onReveal }: {
+  search: { q: string; hits: SearchHit[] | null; indexed: boolean; error?: string }; scope: string; onClose: () => void;
+  onOpen: (h: SearchHit) => void; onReveal: (h: SearchHit) => void;
+}) {
+  const t = useT();
+  const [cur, setCur] = useState("");
+  return (
+    <div className="search-results">
+      <div className="search-head">
+        <button className="icon-btn sm bare" onClick={onClose} aria-label={t("返回目录")} title={t("返回目录")}><ArrowLeft /></button>
+        <span className="grow ellipsis">
+          <b>{t("“{q}”的搜索结果", { q: search.q })}</b>
+          <span className="muted"> · {t("范围：{path}", { path: scope })}{search.hits ? " · " + t("{n} 项", { n: search.hits.length }) : ""}</span>
+        </span>
+        {!!search.hits?.length && <span className="muted hit-tip">{t("双击打开")}</span>}
+      </div>
+      {!search.indexed && <div className="note warn" style={{ margin: "0 14px 8px" }}><CircleAlert /><span>{t("这里还没有建立搜索索引，结果可能不全。")}</span></div>}
+      {search.error ? <Empty icon={<CircleAlert />} title={t("搜索失败")}>{search.error}</Empty>
+        : search.hits === null ? <Empty />
+          : search.hits.length === 0 ? <Empty icon={<Search />} title={t("没有找到匹配的文件")} />
+            : (
+              <ul className="lb-filelist hit-list" role="list" aria-label={t("搜索结果")}>
+                {search.hits.map((h) => (
+                  <li key={h.path} className={"hit-row" + (cur === h.path ? " selected" : "")}>
+                    <button className="hit" title={h.path} aria-label={h.name}
+                      onClick={() => setCur(h.path)} onDoubleClick={() => onOpen(h)}
+                      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onOpen(h); } }}>
+                      <FileIcon item={{ name: h.name, is_dir: h.is_dir, size: h.size, mtime: h.mtime }} />
+                      <span className="col grow" style={{ gap: 0, minWidth: 0 }}>
+                        <span className="ellipsis hit-name">{h.name}</span>
+                        <span className="ellipsis muted mono hit-path">{parentOf(h.path)}</span>
+                      </span>
+                      <span className="meta num">{h.is_dir ? "" : fmtSize(h.size)}</span>
+                      <span className="meta num c-time">{fmtTime(h.mtime)}</span>
+                    </button>
+                    <span className="hit-acts">
+                      <button className="icon-btn sm bare" onClick={() => onOpen(h)} aria-label={h.is_dir ? t("进入文件夹") : t("打开")} title={h.is_dir ? t("进入文件夹") : t("打开")}>
+                        {h.is_dir ? <FolderInput /> : <Eye />}
+                      </button>
+                      <button className="icon-btn sm bare" onClick={() => onReveal(h)} aria-label={t("打开所在目录")} title={t("打开所在目录")}><FolderOpen /></button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+    </div>
+  );
+}

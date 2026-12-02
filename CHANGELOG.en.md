@@ -1,0 +1,19 @@
+# Changelog
+
+[简体中文](CHANGELOG.md) | **English**
+
+Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
+
+## v0.1.0
+
+The first release.
+
+- **Storage**: local folders; S3-compatible object storage with presets for ten providers; WebDAV, SFTP, FTP, SMB; OneDrive, Google Drive, Dropbox, Aliyun Drive, Baidu Netdisk, Quark, 115, 123 Pan, Tianyi Cloud, another OpenList / AList server; aliases. Credentials are stored encrypted. Storage types are grouped when adding one, and each storage can have its own icon and color.
+- **Encrypted storage** compatible with rclone crypt. New encrypted storages get a random salt, and the form can generate a random passphrase.
+- **Online preview** of video (HLS, subtitles, quality switching), audio, images (including HEIC), PDF, Word / Excel, Markdown, code and text, and browsing archives — encrypted files included.
+- **File management**: list and grid views with select all, a right-click menu with details, edit storage and change icon in place, double-click to open, resumable uploads, copy and move across storages, batch rename, extraction, search and offline downloads.
+- **Sharing, permissions and sign-in**: shares with passwords and expiry; users, groups, path rules, folder passwords, guest access; two-step verification, passkeys and OIDC. The sign-in page shows neither the program's name nor its logo.
+- **Site name and logo**: administrators can set the site name and upload a logo, used in the sidebar and as the browser tab icon.
+- **AI clients**: a built-in MCP server with separate, revocable tokens.
+- **Operations**: backup and restore, signed self-update (manual or automatic), gzip-compressed assets, dark and light themes, English and Simplified Chinese.
+- Official binaries for Linux, macOS and Windows, and a multi-arch image at `ghcr.io/tsienwan/lumibox`.

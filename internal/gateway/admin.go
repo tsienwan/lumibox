@@ -1,0 +1,652 @@
+package gateway
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/tsienwan/lumibox/internal/access"
+	"github.com/tsienwan/lumibox/internal/auth"
+	"github.com/tsienwan/lumibox/internal/backup"
+	"github.com/tsienwan/lumibox/internal/driver"
+	"github.com/tsienwan/lumibox/internal/meta"
+	"github.com/tsienwan/lumibox/internal/offline"
+	"github.com/tsienwan/lumibox/internal/search"
+	"github.com/tsienwan/lumibox/internal/secrets"
+	"github.com/tsienwan/lumibox/internal/settings"
+	"github.com/tsienwan/lumibox/internal/transfer"
+	"github.com/tsienwan/lumibox/internal/vfs"
+)
+
+// ---- 用户和组 ----
+
+func (s *Server) handleUsers(w http.ResponseWriter, _ *http.Request, _ *auth.User) error {
+	list, err := s.Auth.ListUsers()
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, list)
+}
+
+func (s *Server) handleUserSave(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	var id int64
+	if r.PathValue("id") != "" {
+		var err error
+		if id, err = pathID(r); err != nil {
+			return err
+		}
+	}
+	var in auth.UserInput
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	saved, err := s.Auth.SaveUser(u, id, in)
+	if err != nil {
+		return badRequest(err.Error())
+	}
+	s.Access.Reload()
+	return writeJSON(w, saved)
+}
+
+func (s *Server) handleUserDelete(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	if err := s.Auth.DeleteUser(u, id); err != nil {
+		return badRequest(err.Error())
+	}
+	s.Access.Reload()
+	return writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleGroups(w http.ResponseWriter, _ *http.Request, _ *auth.User) error {
+	list, err := s.Auth.ListGroups()
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, list)
+}
+
+func (s *Server) handleGroupSave(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	var id int64
+	if r.PathValue("id") != "" {
+		var err error
+		if id, err = pathID(r); err != nil {
+			return err
+		}
+	}
+	var in struct {
+		Name string `json:"name"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	g, err := s.Auth.SaveGroup(id, in.Name)
+	if err != nil {
+		return badRequest(err.Error())
+	}
+	return writeJSON(w, g)
+}
+
+func (s *Server) handleGroupDelete(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	if err := s.Auth.DeleteGroup(id); err != nil {
+		return badRequest(err.Error())
+	}
+	s.Access.Reload()
+	return writeJSON(w, map[string]bool{"ok": true})
+}
+
+// ---- 授权规则 ----
+
+func (s *Server) handleRules(w http.ResponseWriter, _ *http.Request, _ *auth.User) error {
+	list := s.Access.Rules()
+	if list == nil {
+		list = []access.Rule{}
+	}
+	return writeJSON(w, list)
+}
+
+func (s *Server) handleRuleSave(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	var in access.Rule
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	in.ID = 0
+	if r.PathValue("id") != "" {
+		id, err := pathID(r)
+		if err != nil {
+			return err
+		}
+		in.ID = id
+	}
+	rule, err := s.Access.SaveRule(in)
+	if err != nil {
+		return badRequest(err.Error())
+	}
+	return writeJSON(w, rule)
+}
+
+func (s *Server) handleRuleDelete(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	if err := s.Access.DeleteRule(id); err != nil {
+		return err
+	}
+	return writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleActions(w http.ResponseWriter, _ *http.Request, _ *auth.User) error {
+	return writeJSON(w, access.AllActions)
+}
+
+// ---- 元信息 ----
+
+func (s *Server) handleMetas(w http.ResponseWriter, _ *http.Request, _ *auth.User) error {
+	return writeJSON(w, s.Meta.List())
+}
+
+func (s *Server) handleMetaSave(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	var in meta.Meta
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	if err := s.Meta.Save(in, auth.HashPassword); err != nil {
+		return badRequest(err.Error())
+	}
+	return writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleMetaDelete(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	if err := s.Meta.Delete(r.URL.Query().Get("path")); err != nil {
+		return err
+	}
+	return writeJSON(w, map[string]bool{"ok": true})
+}
+
+// ---- 存储 ----
+
+func (s *Server) handleDrivers(w http.ResponseWriter, _ *http.Request, _ *auth.User) error {
+	return writeJSON(w, vfs.Drivers())
+}
+
+func (s *Server) handleStorages(w http.ResponseWriter, _ *http.Request, _ *auth.User) error {
+	list, err := s.FS.ListStorages()
+	if err != nil {
+		return err
+	}
+	if list == nil {
+		list = []vfs.StorageView{}
+	}
+	return writeJSON(w, list)
+}
+
+func (s *Server) handleCreateStorage(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	var in vfs.StorageInput
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	v, err := s.FS.CreateStorage(r.Context(), in)
+	if err != nil {
+		return badRequest(err.Error())
+	}
+	s.Access.Reload() // 挂载路径和限定的组参与授权判定
+	return writeJSON(w, v)
+}
+
+func (s *Server) handleUpdateStorage(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	var in vfs.StorageInput
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	v, err := s.FS.UpdateStorage(r.Context(), id, in)
+	if err != nil {
+		return badRequest(err.Error())
+	}
+	s.Access.Reload() // 挂载路径和限定的组参与授权判定
+	return writeJSON(w, v)
+}
+
+func (s *Server) handleDeleteStorage(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	if err := s.FS.DeleteStorage(r.Context(), id); err != nil {
+		return badRequest(err.Error())
+	}
+	s.Access.Reload()
+	return writeJSON(w, map[string]bool{"ok": true})
+}
+
+// ---- 设置分区 ----
+
+func (s *Server) handleGetSection(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	switch r.PathValue("section") {
+	case "site":
+		return writeJSON(w, s.Settings.Site())
+	case "guest":
+		return writeJSON(w, s.Settings.Guest())
+	case "links":
+		return writeJSON(w, s.Settings.Links())
+	case "tasks":
+		return writeJSON(w, s.Settings.Tasks())
+	case "index":
+		return writeJSON(w, s.Settings.Index())
+	}
+	return &apiError{http.StatusNotFound, "not_found", "没有这个设置分区"}
+}
+
+// OnTasksChanged 在任务并发设置变化后调用（由组装处注入）。
+var OnTasksChanged func(settings.Tasks)
+
+func (s *Server) handleSetSection(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	var err error
+	switch r.PathValue("section") {
+	case "site":
+		var v settings.Site
+		if err = readJSON(r, &v); err == nil {
+			err = s.Settings.SetSite(v)
+		}
+	case "guest":
+		var v settings.Guest
+		if err = readJSON(r, &v); err == nil {
+			err = s.Settings.SetGuest(v)
+		}
+	case "links":
+		var v settings.Links
+		if err = readJSON(r, &v); err == nil {
+			err = s.Settings.SetLinks(v)
+		}
+	case "tasks":
+		var v settings.Tasks
+		if err = readJSON(r, &v); err == nil {
+			if err = s.Settings.SetTasks(v); err == nil && OnTasksChanged != nil {
+				OnTasksChanged(v)
+			}
+		}
+	case "index":
+		var v settings.Index
+		if err = readJSON(r, &v); err == nil {
+			err = s.Settings.SetIndex(v)
+		}
+	default:
+		return &apiError{http.StatusNotFound, "not_found", "没有这个设置分区"}
+	}
+	if err != nil {
+		var ae *apiError
+		if errors.As(err, &ae) {
+			return err
+		}
+		return badRequest(err.Error())
+	}
+	return s.handleGetSection(w, r, nil)
+}
+
+// ---- 单点登录提供方 ----
+
+type oidcView struct {
+	settings.OIDCProvider
+	ClientSecret string `json:"client_secret"`
+	SecretSet    bool   `json:"secret_set"`
+}
+
+func (s *Server) handleGetOIDC(w http.ResponseWriter, _ *http.Request, _ *auth.User) error {
+	out := []oidcView{}
+	for _, p := range s.Settings.OIDC().Providers {
+		out = append(out, oidcView{OIDCProvider: p, SecretSet: s.Secrets.Has(auth.OIDCSecretName(p.ID))})
+	}
+	return writeJSON(w, out)
+}
+
+func (s *Server) handleSetOIDC(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	var in []oidcView
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	var list []settings.OIDCProvider
+	seen := map[string]bool{}
+	for _, p := range in {
+		if !auth.ValidOIDCID(p.ID) || seen[p.ID] {
+			return badRequest("提供方短名只能用小写字母、数字和连字符，并且不能重复")
+		}
+		seen[p.ID] = true
+		if !validIssuer(p.Issuer) {
+			return badRequest("Issuer 地址必须是 https")
+		}
+		if p.Name == "" || p.ClientID == "" {
+			return badRequest("请填写名字和 Client ID")
+		}
+		if p.ClientSecret != "" {
+			if err := s.Secrets.Put(auth.OIDCSecretName(p.ID), []byte(p.ClientSecret)); err != nil {
+				return err
+			}
+		} else if !s.Secrets.Has(auth.OIDCSecretName(p.ID)) {
+			return badRequest("请填写 Client Secret")
+		}
+		list = append(list, p.OIDCProvider)
+	}
+	// 删掉不再使用的提供方的密钥。
+	for _, old := range s.Settings.OIDC().Providers {
+		if !seen[old.ID] {
+			s.Secrets.Delete(auth.OIDCSecretName(old.ID))
+		}
+	}
+	if err := s.Settings.SetOIDC(settings.OIDC{Providers: list}); err != nil {
+		return err
+	}
+	return s.handleGetOIDC(w, r, nil)
+}
+
+// validIssuer 要求 Issuer 是 https；只有本机（localhost、127.0.0.1、::1）上的测试身份提供方可以用 http。
+// 按解析出的主机名比较，避免 http://localhost.example.com 这类地址混过去。
+func validIssuer(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" || u.User != nil {
+		return false
+	}
+	switch u.Scheme {
+	case "https":
+		return true
+	case "http":
+		h := u.Hostname()
+		return h == "localhost" || h == "127.0.0.1" || h == "::1"
+	}
+	return false
+}
+
+// ---- 离线下载工具 ----
+
+func offlineSecretName(slug, field string) string { return "offline/" + slug + "/" + field }
+
+type offlineToolView struct {
+	Slug    string         `json:"slug"`
+	Name    string         `json:"name"`
+	Enabled bool           `json:"enabled"`
+	Fields  []driver.Field `json:"fields"`
+	Config  map[string]any `json:"config"`
+	Secrets []string       `json:"secrets_set"`
+}
+
+func (s *Server) handleGetOffline(w http.ResponseWriter, _ *http.Request, _ *auth.User) error {
+	st := s.Settings.Offline()
+	tools := []offlineToolView{}
+	for _, info := range offline.Registry() {
+		v := offlineToolView{Slug: info.Slug, Name: info.Name, Enabled: st.Enabled[info.Slug], Fields: driver.Fields(info.Config), Config: map[string]any{}, Secrets: []string{}}
+		json.Unmarshal(st.Configs[info.Slug], &v.Config)
+		for _, f := range v.Fields {
+			if f.Secret {
+				delete(v.Config, f.Name)
+				if s.Secrets.Has(offlineSecretName(info.Slug, f.Name)) {
+					v.Secrets = append(v.Secrets, f.Name)
+				}
+			}
+		}
+		tools = append(tools, v)
+	}
+	return writeJSON(w, map[string]any{"default": st.Default, "temp_dir": st.TempDir, "tool_temp_dir": st.ToolTempDir, "tools": tools})
+}
+
+func (s *Server) handleSetOffline(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	var in struct {
+		Default     string `json:"default"`
+		TempDir     string `json:"temp_dir"`
+		ToolTempDir string `json:"tool_temp_dir"`
+		Tools       []struct {
+			Slug    string         `json:"slug"`
+			Enabled bool           `json:"enabled"`
+			Config  map[string]any `json:"config"`
+		} `json:"tools"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	st := s.Settings.Offline()
+	st.Default, st.TempDir, st.ToolTempDir = in.Default, strings.TrimSpace(in.TempDir), strings.TrimSpace(in.ToolTempDir)
+	for _, t := range in.Tools {
+		var info *offline.Info
+		for _, i := range offline.Registry() {
+			if i.Slug == t.Slug {
+				i := i
+				info = &i
+			}
+		}
+		if info == nil {
+			return badRequest("不认识的下载工具：" + t.Slug)
+		}
+		st.Enabled[t.Slug] = t.Enabled
+		cfg := map[string]any{}
+		for _, f := range driver.Fields(info.Config) {
+			v, ok := t.Config[f.Name]
+			if f.Secret {
+				if str, _ := v.(string); str != "" {
+					if err := s.Secrets.Put(offlineSecretName(t.Slug, f.Name), []byte(str)); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			if ok {
+				cfg[f.Name] = v
+			}
+		}
+		raw, _ := json.Marshal(cfg)
+		st.Configs[t.Slug] = raw
+	}
+	if !st.Enabled[st.Default] {
+		return badRequest("默认工具必须是已启用的工具")
+	}
+	if err := s.Settings.SetOffline(st); err != nil {
+		return badRequest(err.Error())
+	}
+	return s.handleGetOffline(w, r, nil)
+}
+
+// OfflineTool 按设置构造离线下载工具（任务执行时调用）。返回工具、本机临时目录、工具看到的临时目录。
+func (s *Server) OfflineTool(slug string) (offline.Tool, string, string, error) {
+	st := s.Settings.Offline()
+	if slug == "" {
+		slug = st.Default
+	}
+	if !st.Enabled[slug] {
+		return nil, "", "", errors.New("这个下载工具没有启用")
+	}
+	for _, info := range offline.Registry() {
+		if info.Slug != slug {
+			continue
+		}
+		var raw map[string]any
+		json.Unmarshal(st.Configs[slug], &raw)
+		if raw == nil {
+			raw = map[string]any{}
+		}
+		for _, f := range driver.Fields(info.Config) {
+			if f.Secret {
+				if v, err := s.Secrets.Get(offlineSecretName(slug, f.Name)); err == nil {
+					raw[f.Name] = string(v)
+				} else if errors.Is(err, secrets.ErrNotFound) {
+					raw[f.Name] = ""
+				}
+			}
+		}
+		b, _ := json.Marshal(raw)
+		cfg, err := transfer.DecodeConfig(info, b)
+		if err != nil {
+			return nil, "", "", err
+		}
+		tool, err := info.New(cfg, nil)
+		if err != nil {
+			return nil, "", "", err
+		}
+		tmp := st.TempDir
+		if tmp == "" {
+			tmp = filepath.Join(s.cfg.DataDir, "offline")
+		}
+		return tool, tmp, st.ToolTempDir, nil
+	}
+	return nil, "", "", errors.New("不认识的下载工具")
+}
+
+func (s *Server) handleOfflineTools(w http.ResponseWriter, _ *http.Request, _ *auth.User) error {
+	st := s.Settings.Offline()
+	out := []map[string]any{}
+	for _, info := range offline.Registry() {
+		if st.Enabled[info.Slug] {
+			out = append(out, map[string]any{"slug": info.Slug, "name": info.Name, "default": info.Slug == st.Default})
+		}
+	}
+	return writeJSON(w, out)
+}
+
+func (s *Server) handleOffline(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	var in struct {
+		URLs []string `json:"urls"`
+		Dst  string   `json:"dst"`
+		Tool string   `json:"tool"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	dst, err := s.userPath(u, in.Dst, access.Offline)
+	if err != nil {
+		return err
+	}
+	if err := s.Access.Decide(u, dst, access.Write); err != nil {
+		return err
+	}
+	if len(in.URLs) == 0 || len(in.URLs) > 100 {
+		return badRequest("一次最多添加 100 个链接")
+	}
+	ids := []int64{}
+	for _, raw := range in.URLs {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		low := strings.ToLower(raw)
+		if !strings.HasPrefix(low, "http://") && !strings.HasPrefix(low, "https://") && !strings.HasPrefix(low, "magnet:?") {
+			return badRequest("只支持 http(s) 链接和磁力链：" + raw)
+		}
+		title := raw
+		if len([]rune(title)) > 80 {
+			title = string([]rune(title)[:80]) + "…"
+		}
+		id, err := s.Tasks.Submit(transfer.KindOffline, u.ID, "离线下载 "+title, transfer.OfflineParams{V: 1, URL: raw, Tool: in.Tool, Dst: dst})
+		if err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	return writeJSON(w, map[string]any{"tasks": ids})
+}
+
+func (s *Server) handleOfflineTorrent(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	q := r.URL.Query()
+	dst, err := s.userPath(u, q.Get("dst"), access.Offline)
+	if err != nil {
+		return err
+	}
+	if err := s.Access.Decide(u, dst, access.Write); err != nil {
+		return err
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 8<<20+1))
+	if err != nil {
+		return err
+	}
+	if len(body) > 8<<20 || len(body) == 0 || body[0] != 'd' {
+		return badRequest("这不是一个种子文件")
+	}
+	name := q.Get("name")
+	id, err := s.Tasks.Submit(transfer.KindOffline, u.ID, "离线下载 "+name, transfer.OfflineParams{V: 1, Torrent: body, Name: name, Tool: q.Get("tool"), Dst: dst})
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, map[string]int64{"task": id})
+}
+
+// ---- 搜索索引、链接、备份 ----
+
+func (s *Server) handleIndexInfo(w http.ResponseWriter, _ *http.Request, _ *auth.User) error {
+	return writeJSON(w, map[string]any{"count": s.Search.Count()})
+}
+
+func (s *Server) handleIndexBuild(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	var in search.IndexParams
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	in.V = 1
+	id, err := s.Tasks.Submit(search.KindIndex, u.ID, "建立搜索索引", in)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, map[string]int64{"task": id})
+}
+
+func (s *Server) handleIndexClear(w http.ResponseWriter, _ *http.Request, _ *auth.User) error {
+	if err := s.Search.Clear(); err != nil {
+		return err
+	}
+	return writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleRevokeLinks(w http.ResponseWriter, _ *http.Request, _ *auth.User) error {
+	if err := s.Signer.RevokeAll(); err != nil {
+		return err
+	}
+	return writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	var in struct {
+		Passphrase string `json:"passphrase"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	var buf bytes.Buffer
+	if err := backup.Write(&buf, s.DB, s.Secrets, in.Passphrase, s.cfg.Version, s.cfg.DataDir); err != nil {
+		return badRequest(err.Error())
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", `attachment; filename="lumibox-backup.zip"`)
+	w.Header().Set("Content-Length", strconv.Itoa(buf.Len()))
+	w.Header().Set("Cache-Control", "no-store")
+	_, err := w.Write(buf.Bytes())
+	return err
+}
+
+func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	tmp, err := os.CreateTemp(s.cfg.DataDir, "restore-upload-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	defer tmp.Close()
+	n, err := io.Copy(tmp, io.LimitReader(r.Body, 8<<30))
+	if err != nil {
+		return err
+	}
+	if _, err := backup.Stage(tmp, n, r.URL.Query().Get("passphrase"), s.cfg.DataDir); err != nil {
+		return badRequest(err.Error())
+	}
+	s.Log.Warn("已暂存还原，重启后生效")
+	return writeJSON(w, map[string]bool{"restart_required": true})
+}

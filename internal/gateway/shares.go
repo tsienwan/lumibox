@@ -1,0 +1,282 @@
+package gateway
+
+import (
+	"net/http"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tsienwan/lumibox/internal/access"
+	"github.com/tsienwan/lumibox/internal/auth"
+	"github.com/tsienwan/lumibox/internal/share"
+	"github.com/tsienwan/lumibox/internal/vfs"
+)
+
+type shareView struct {
+	*share.Share
+	Valid bool `json:"valid"`
+}
+
+// shareUsable 校验分享现在能不能用：分享本身有效、创建者还在且有分享权限、每个路径创建者仍然能读。
+func (s *Server) shareUsable(sh *share.Share) bool {
+	if !sh.Valid() {
+		return false
+	}
+	u, err := s.Auth.UserByID(sh.CreatorID)
+	if err != nil || u.Disabled {
+		return false
+	}
+	for _, p := range sh.Paths {
+		if s.Access.Decide(u, p, access.Share) != nil || s.Access.Decide(u, p, access.Read) != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) handleShares(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	creator := u.ID
+	if u.IsAdmin() && r.URL.Query().Get("all") == "1" {
+		creator = 0
+	}
+	list, err := s.Shares.List(creator)
+	if err != nil {
+		return err
+	}
+	out := []shareView{}
+	for _, sh := range list {
+		for i, p := range sh.Paths {
+			if creator != 0 {
+				sh.Paths[i] = access.Strip(u, p)
+			}
+		}
+		out = append(out, shareView{sh, s.shareUsable(sh)})
+	}
+	return writeJSON(w, out)
+}
+
+func (s *Server) shareInput(r *http.Request, u *auth.User) (share.Input, error) {
+	var in share.Input
+	if err := readJSON(r, &in); err != nil {
+		return in, err
+	}
+	if in.ID != "" && !u.IsAdmin() {
+		// 自定义编号需要对根目录有分享权限之外的额外信任；第一版只给管理员。
+		return in, badRequest("只有管理员可以自定义分享编号")
+	}
+	for i, p := range in.Paths {
+		g, err := s.userPath(u, p, access.Share)
+		if err != nil {
+			return in, err
+		}
+		if err := s.Access.Decide(u, g, access.Read); err != nil {
+			return in, err
+		}
+		in.Paths[i] = g
+	}
+	if in.MaxAccess < 0 || in.ExpiresAt < 0 {
+		return in, badRequest("有效期或次数不对")
+	}
+	return in, nil
+}
+
+func (s *Server) handleShareCreate(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	in, err := s.shareInput(r, u)
+	if err != nil {
+		return err
+	}
+	sh, err := s.Shares.Create(u.ID, in, auth.HashPassword)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, shareView{sh, s.shareUsable(sh)})
+}
+
+func (s *Server) ownShare(u *auth.User, id string) (*share.Share, error) {
+	sh, err := s.Shares.Get(id)
+	if err != nil {
+		return nil, err
+	}
+	if sh.CreatorID != u.ID && !u.IsAdmin() {
+		return nil, share.ErrNotFound
+	}
+	return sh, nil
+}
+
+func (s *Server) handleShareUpdate(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	if _, err := s.ownShare(u, r.PathValue("id")); err != nil {
+		return err
+	}
+	in, err := s.shareInput(r, u)
+	if err != nil {
+		return err
+	}
+	sh, err := s.Shares.Update(r.PathValue("id"), in, auth.HashPassword)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, shareView{sh, s.shareUsable(sh)})
+}
+
+func (s *Server) handleShareDelete(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	if _, err := s.ownShare(u, r.PathValue("id")); err != nil {
+		return err
+	}
+	if err := s.Shares.Delete(r.PathValue("id")); err != nil {
+		return err
+	}
+	return writeJSON(w, map[string]bool{"ok": true})
+}
+
+// ---- 公开的分享访问 ----
+
+func shareCookie(id string) string { return "lumibox_share_" + id }
+
+func (s *Server) loadShare(r *http.Request) (*share.Share, error) {
+	sh, err := s.Shares.Get(r.PathValue("id"))
+	if err != nil || !s.shareUsable(sh) {
+		return nil, share.ErrNotFound
+	}
+	return sh, nil
+}
+
+func (s *Server) shareUnlocked(r *http.Request, sh *share.Share) bool {
+	if !sh.HasPassword {
+		return true
+	}
+	c, err := r.Cookie(shareCookie(sh.ID))
+	if err != nil {
+		return false
+	}
+	exp, sig, ok := strings.Cut(c.Value, ".")
+	if !ok {
+		return false
+	}
+	e, err := strconv.ParseInt(exp, 10, 64)
+	if err != nil || time.Now().Unix() > e {
+		return false
+	}
+	return s.Signer.CheckMAC(sig, "share", sh.ID, sh.PasswordHash(), exp)
+}
+
+var errShareLocked = &apiError{http.StatusForbidden, "password_required", "这个分享需要密码"}
+
+func (s *Server) handleShareInfo(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	sh, err := s.loadShare(r)
+	if err != nil {
+		return err
+	}
+	if err := s.Shares.Visit(sh.ID, s.clientIP(r)); err != nil {
+		return err
+	}
+	title := path.Base(sh.Paths[0])
+	if len(sh.Paths) > 1 {
+		title += " 等 " + strconv.Itoa(len(sh.Paths)) + " 项"
+	}
+	return writeJSON(w, map[string]any{
+		"id": sh.ID, "has_password": sh.HasPassword, "unlocked": s.shareUnlocked(r, sh), "expires_at": sh.ExpiresAt,
+		"allow_download": sh.AllowDownload, "allow_preview": sh.AllowPreview, "creator": sh.Creator, "title": title,
+	})
+}
+
+func (s *Server) handleShareUnlock(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	sh, err := s.loadShare(r)
+	if err != nil {
+		return err
+	}
+	var in struct {
+		Password string `json:"password"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	ip := s.clientIP(r)
+	if !s.Auth.Allowed(ip) {
+		return auth.ErrRateLimit
+	}
+	if !sh.HasPassword || !auth.CheckPassword(sh.PasswordHash(), in.Password) {
+		s.Auth.NoteFailure(ip)
+		return &apiError{http.StatusForbidden, "bad_password", "密码不对"}
+	}
+	exp := strconv.FormatInt(time.Now().Add(24*time.Hour).Unix(), 10)
+	http.SetCookie(w, &http.Cookie{Name: shareCookie(sh.ID), Value: exp + "." + s.Signer.MAC("share", sh.ID, sh.PasswordHash(), exp),
+		Path: "/", HttpOnly: true, Secure: s.secure(r), SameSite: http.SameSiteLaxMode, MaxAge: 24 * 3600})
+	return writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleShareList(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	sh, err := s.loadShare(r)
+	if err != nil {
+		return err
+	}
+	if !s.shareUnlocked(r, sh) {
+		return errShareLocked
+	}
+	rel := vfs.Clean(r.URL.Query().Get("path"))
+	g, err := sh.Resolve(rel)
+	if err != nil {
+		return err
+	}
+	var items []vfs.Item
+	readme := ""
+	if g == "" {
+		for _, p := range sh.Paths {
+			it, err := s.FS.Stat(r.Context(), p)
+			if err != nil {
+				continue
+			}
+			it.Name = path.Base(p)
+			items = append(items, it)
+		}
+	} else {
+		it, err := s.FS.Stat(r.Context(), g)
+		if err != nil {
+			return err
+		}
+		if !it.IsDir {
+			it.Name = path.Base(g)
+			items = []vfs.Item{it}
+		} else {
+			if items, err = s.FS.List(r.Context(), g, false); err != nil {
+				return err
+			}
+			eff := s.Meta.Resolve(g)
+			readme = eff.Readme
+			kept := items[:0]
+			for _, it := range items {
+				if !eff.Hidden(it.Name) {
+					kept = append(kept, it)
+				}
+			}
+			items = kept
+		}
+	}
+	vfs.SortItems(items)
+	if items == nil {
+		items = []vfs.Item{}
+	}
+	return writeJSON(w, map[string]any{"path": rel, "items": items, "readme": readme})
+}
+
+func (s *Server) handleShareDownload(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	sh, err := s.loadShare(r)
+	if err != nil {
+		return err
+	}
+	if !s.shareUnlocked(r, sh) {
+		return errShareLocked
+	}
+	attach := r.URL.Query().Get("download") == "1"
+	if attach && !sh.AllowDownload || !attach && !sh.AllowPreview && !sh.AllowDownload {
+		return &apiError{http.StatusForbidden, "forbidden", "这个分享不允许下载"}
+	}
+	if !attach && !sh.AllowPreview {
+		attach = true
+	}
+	g, err := sh.Resolve("/" + r.PathValue("path"))
+	if err != nil || g == "" {
+		return share.ErrNotFound
+	}
+	return s.serveFile(w, r, g, sh.Proxy, attach)
+}

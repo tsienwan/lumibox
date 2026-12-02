@@ -1,0 +1,328 @@
+// Package transfer 实现复制、移动、批量重命名这几类任务。
+// 每一项都按创建者当前的权限重新判定；复制一个目录是一个任务，按稳定顺序遍历并用“已处理项数”做检查点。
+// 跨存储移动逐个文件“复制成功后删源”，失败或因同名跳过的文件留在原处，源目录只在全部搬完后才删。
+package transfer
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"path"
+	"strconv"
+	"strings"
+
+	"github.com/tsienwan/lumibox/internal/access"
+	"github.com/tsienwan/lumibox/internal/auth"
+	"github.com/tsienwan/lumibox/internal/driver"
+	"github.com/tsienwan/lumibox/internal/task"
+	"github.com/tsienwan/lumibox/internal/vfs"
+)
+
+// 任务类型。
+const (
+	KindCopy   = "copy"
+	KindMove   = "move"
+	KindRename = "rename"
+)
+
+// 冲突策略。
+const (
+	ConflictSkip      = "skip"
+	ConflictOverwrite = "overwrite"
+	ConflictRename    = "rename"
+)
+
+// CopyParams 是复制、移动任务的参数（全局路径）。
+type CopyParams struct {
+	V        int      `json:"v"`
+	Src      []string `json:"src"`
+	Dst      string   `json:"dst"`
+	Conflict string   `json:"conflict"`
+}
+
+// RenameParams 是批量重命名任务的参数。
+type RenameParams struct {
+	V     int      `json:"v"`
+	Dir   string   `json:"dir"`
+	Pairs []Rename `json:"pairs"`
+}
+
+// Rename 是一对改名。
+type Rename struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// Service 提供任务执行器。
+type Service struct {
+	FS     *vfs.Manager
+	Access *access.Engine
+	Users  *auth.Service
+}
+
+// Register 把执行器注册到任务管理器。
+func (s *Service) Register(m *task.Manager, workers int) {
+	m.Register(KindCopy, workers, func(ctx context.Context, h *task.Handle) error { return s.runCopy(ctx, h, false) })
+	m.Register(KindMove, workers, func(ctx context.Context, h *task.Handle) error { return s.runCopy(ctx, h, true) })
+	m.Register(KindRename, 1, s.runRename)
+}
+
+func (s *Service) creator(h *task.Handle) (*auth.User, error) {
+	u, err := s.Users.UserByID(h.CreatorID)
+	if err != nil || u.Disabled {
+		return nil, errors.New("创建任务的用户已经不存在或被停用")
+	}
+	return u, nil
+}
+
+// freeName 在目录里找一个不冲突的名字：名字 (1).扩展名。
+func (s *Service) freeName(ctx context.Context, dir, name string) string {
+	ext := path.Ext(name)
+	base := strings.TrimSuffix(name, ext)
+	for i := 1; i < 1000; i++ {
+		cand := fmt.Sprintf("%s (%d)%s", base, i, ext)
+		if _, err := s.FS.Stat(ctx, path.Join(dir, cand)); errors.Is(err, driver.ErrNotFound) {
+			return cand
+		}
+	}
+	return name
+}
+
+func (s *Service) runCopy(ctx context.Context, h *task.Handle, move bool) error {
+	var p CopyParams
+	if err := h.Params(&p); err != nil {
+		return err
+	}
+	u, err := s.creator(h)
+	if err != nil {
+		return err
+	}
+	if err := s.Access.Decide(u, p.Dst, access.Write); err != nil {
+		return err
+	}
+	// 检查点：复制记“已处理项数”（源不变，重启后按稳定顺序跳过）；
+	// 移动记“已完成的顶层项数”（移走的文件已经不在源里，重启后从剩下的接着走）。
+	skip, _ := strconv.ParseInt(h.Checkpoint(), 10, 64)
+	// 先统计总数，进度条才有意义（大目录时会多遍历一次，换来可预期的进度）。
+	if h.Checkpoint() == "" {
+		var items, bytes int64
+		for _, src := range p.Src {
+			s.FS.Walk(ctx, src, func(_ string, it vfs.Item) error {
+				items++
+				if !it.IsDir {
+					bytes += it.Size
+				}
+				return nil
+			})
+		}
+		h.SetTotal(items, bytes)
+	}
+	var n int64
+	for i, src := range p.Src {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if move && int64(i) < skip {
+			continue
+		}
+		srcAct := access.Copy
+		if move {
+			srcAct = access.Move
+		}
+		if err := s.Access.Decide(u, src, srcAct); err != nil {
+			h.Fail(src, err)
+			continue
+		}
+		if p.Dst == src || strings.HasPrefix(p.Dst+"/", src+"/") {
+			h.Fail(src, errors.New("不能复制或移动到它自己里面"))
+			continue
+		}
+		if move {
+			s.moveOne(ctx, h, u, src, p.Dst, p.Conflict)
+			h.SaveCheckpoint(strconv.Itoa(i + 1))
+			continue
+		}
+		root := path.Dir(src)
+		err := s.FS.Walk(ctx, src, func(cur string, it vfs.Item) error {
+			n++
+			if n <= skip {
+				return nil
+			}
+			dstDir, name := dstOf(root, cur, p.Dst)
+			if err := s.Access.Decide(u, cur, access.Read); err != nil {
+				h.Fail(cur, err)
+				return vfs.ErrSkipDir
+			}
+			if it.IsDir {
+				if _, err := s.FS.Mkdir(ctx, dstDir, name); err != nil && !errors.Is(err, driver.ErrExists) {
+					h.Fail(cur, err)
+					return vfs.ErrSkipDir
+				}
+				h.AddDone(1, 0)
+			} else if _, err := s.copyFile(ctx, h, cur, dstDir, name, p.Conflict); err != nil {
+				h.Fail(cur, err)
+			} else {
+				h.AddDone(1, 0)
+			}
+			if n%20 == 0 {
+				h.SaveCheckpoint(strconv.FormatInt(n, 10))
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		h.SaveCheckpoint(strconv.FormatInt(n, 10))
+	}
+	return nil
+}
+
+// dstOf 算出源里的 cur 在目标目录下对应的父目录和名字。
+func dstOf(root, cur, dst string) (string, string) {
+	dstPath := path.Join(dst, strings.TrimPrefix(cur, root))
+	return path.Dir(dstPath), path.Base(dstPath)
+}
+
+// moveOne 移动一个顶层项。同一存储内交给驱动；跨存储时逐个文件“复制成功后删源”，
+// 这样中途失败或取消时，已经搬过去的不会重复，没搬的还在原处。
+// 因为同名而跳过的文件保留在源里，源目录也就不删，并在任务里说明。
+func (s *Service) moveOne(ctx context.Context, h *task.Handle, u *auth.User, src, dst, conflict string) {
+	if _, err := s.FS.MoveWithin(ctx, src, dst); err == nil {
+		h.AddDone(1, 0)
+		return
+	} else if !errors.Is(err, driver.ErrNotSupported) {
+		h.Fail(src, err)
+		return
+	}
+	failedBefore := h.Failures()
+	kept := 0
+	root := path.Dir(src)
+	err := s.FS.Walk(ctx, src, func(cur string, it vfs.Item) error {
+		dstDir, name := dstOf(root, cur, dst)
+		if err := s.Access.Decide(u, cur, access.Read); err != nil {
+			h.Fail(cur, err)
+			return vfs.ErrSkipDir
+		}
+		if it.IsDir {
+			if _, err := s.FS.Mkdir(ctx, dstDir, name); err != nil && !errors.Is(err, driver.ErrExists) {
+				h.Fail(cur, err)
+				return vfs.ErrSkipDir
+			}
+			h.AddDone(1, 0)
+			return nil
+		}
+		skipped, err := s.copyFile(ctx, h, cur, dstDir, name, conflict)
+		switch {
+		case err != nil:
+			h.Fail(cur, err)
+		case skipped:
+			kept++
+			h.AddDone(1, 0)
+		default:
+			if err := s.FS.Remove(ctx, cur); err != nil {
+				h.Fail(cur, fmt.Errorf("已经复制过去，但删除源文件失败：%w", err))
+			} else {
+				h.AddDone(1, 0)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		if ctx.Err() == nil {
+			h.Fail(src, err)
+		}
+		return
+	}
+	if h.Failures() != failedBefore {
+		return
+	}
+	if kept > 0 {
+		h.Fail(src, fmt.Errorf("目标里已经有 %d 个同名文件，按“跳过”处理，它们留在了原处", kept))
+		return
+	}
+	// 文件都搬走了，剩下的是空目录（移动的是单个文件时它已经不在了）。
+	if it, err := s.FS.Stat(ctx, src); err == nil && it.IsDir {
+		if err := s.FS.Remove(ctx, src); err != nil {
+			h.Fail(src, fmt.Errorf("文件都已移走，但删除源目录失败：%w", err))
+		}
+	}
+}
+
+// copyFile 复制一个文件；skipped 表示目标已有同名文件、按“跳过”没有复制。
+func (s *Service) copyFile(ctx context.Context, h *task.Handle, src, dstDir, name, conflict string) (skipped bool, err error) {
+	overwrite := false
+	if _, err := s.FS.Stat(ctx, path.Join(dstDir, name)); err == nil {
+		switch conflict {
+		case ConflictOverwrite:
+			overwrite = true
+		case ConflictRename:
+			name = s.freeName(ctx, dstDir, name)
+		default:
+			return true, nil
+		}
+	}
+	// 同一存储内先试驱动自己的复制（不经过服务器）。
+	if !overwrite && path.Base(src) == name {
+		if _, err := s.FS.CopyWithin(ctx, src, dstDir); err == nil {
+			return false, nil
+		} else if !errors.Is(err, driver.ErrNotSupported) {
+			return false, err
+		}
+	}
+	rc, size, mtime, err := s.FS.OpenReader(ctx, src)
+	if err != nil {
+		return false, err
+	}
+	defer rc.Close()
+	_, err = s.FS.Put(ctx, dstDir, driver.Upload{Name: name, Size: size, ModTime: mtime, Overwrite: overwrite,
+		Reader: &counter{r: rc, add: h.Bytes()}})
+	return false, err
+}
+
+type counter struct {
+	r   io.Reader
+	add func(int64)
+}
+
+func (c *counter) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if n > 0 {
+		c.add(int64(n))
+	}
+	return n, err
+}
+
+func (s *Service) runRename(ctx context.Context, h *task.Handle) error {
+	var p RenameParams
+	if err := h.Params(&p); err != nil {
+		return err
+	}
+	u, err := s.creator(h)
+	if err != nil {
+		return err
+	}
+	h.SetTotal(int64(len(p.Pairs)), -1)
+	skip, _ := strconv.Atoi(h.Checkpoint())
+	for i, r := range p.Pairs {
+		if i < skip {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		src := path.Join(p.Dir, r.From)
+		if strings.ContainsAny(r.To, "/\\") || r.To == "" || r.To == "." || r.To == ".." {
+			h.Fail(src, errors.New("名字不合法"))
+		} else if err := s.Access.Decide(u, src, access.Rename); err != nil {
+			h.Fail(src, err)
+		} else if r.From != r.To {
+			if _, err := s.FS.Rename(ctx, src, r.To); err != nil {
+				h.Fail(src, err)
+			}
+		}
+		h.AddDone(1, 0)
+		h.SaveCheckpoint(strconv.Itoa(i + 1))
+	}
+	return nil
+}

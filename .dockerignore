@@ -1,0 +1,22 @@
+# 构建上下文里不要带进这些东西：构建产物、依赖目录、本机数据和密钥。
+.git
+.github
+.claude
+bin
+dist
+data
+backups
+web/node_modules
+web/dist
+*.db
+*.db-shm
+*.db-wal
+*.log
+*.key
+master.key
+.env
+.env.*
+docs/images
+README*.md
+AGENTS*.md
+CLAUDE*.md

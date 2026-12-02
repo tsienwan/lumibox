@@ -1,0 +1,41 @@
+// 在线预览插件的契约：文件页把这些属性交给预览器，预览器只通过它们访问文件。
+import type { ComponentType } from "react";
+import type { Item, VideoQuality } from "../api";
+
+export interface PreviewProps {
+  /** 用户看到的完整路径，如 /本地/视频/a.mp4 */
+  path: string;
+  /** 文件本身 */
+  item: Item;
+  /** 在线打开地址（同源，GET 支持 Range；文本类可以 fetch） */
+  url: string;
+  /** 强制下载的地址 */
+  downloadURL: string;
+  /** 同目录的全部条目（用于字幕、歌词、封面、上一个/下一个） */
+  siblings: Item[];
+  /** 所在目录 */
+  dir: string;
+  /** 同目录另一个文件的在线地址 */
+  urlOf: (name: string) => string;
+  /** 能否保存（文本编辑） */
+  canWrite: boolean;
+  /** 覆盖保存当前文件 */
+  save?: (content: Blob) => Promise<void>;
+  /** 播放进度（服务端保存） */
+  progress: { get(path: string): Promise<number | null>; set(path: string, seconds: number): void };
+  /** 网盘转码好的其他清晰度（只有文件页提供；分享页、压缩包里的文件没有） */
+  qualities?: () => Promise<VideoQuality[]>;
+  /** 切到同目录另一个文件（上一集/下一集、图集切换） */
+  open: (name: string) => void;
+}
+
+export interface Previewer {
+  key: string;
+  label: string;
+  match: (item: Item) => boolean;
+  /** 越大越靠前 */
+  priority: number;
+  /** 只靠在线地址就能工作，压缩包里的文件也能用 */
+  inArchive?: boolean;
+  load: () => Promise<{ default: ComponentType<PreviewProps> }>;
+}

@@ -1,0 +1,852 @@
+package gateway
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tsienwan/lumibox/internal/access"
+	"github.com/tsienwan/lumibox/internal/archive"
+	"github.com/tsienwan/lumibox/internal/auth"
+	"github.com/tsienwan/lumibox/internal/driver"
+	"github.com/tsienwan/lumibox/internal/meta"
+	"github.com/tsienwan/lumibox/internal/transfer"
+	"github.com/tsienwan/lumibox/internal/vfs"
+)
+
+func contextBackground() context.Context { return context.Background() }
+
+// ---- 启动信息、初始化、登录 ----
+
+func (s *Server) handleBoot(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	site := s.Settings.Site()
+	providers := []map[string]string{}
+	for _, p := range s.Settings.OIDC().Providers {
+		providers = append(providers, map[string]string{"id": p.ID, "name": p.Name})
+	}
+	_, host := s.origin(r)
+	h, _, err := splitHost(host)
+	if err != nil {
+		h = host
+	}
+	out := map[string]any{
+		"needs_setup": s.Auth.NeedsSetup(),
+		"site":        map[string]any{"title": site.Title, "welcome": site.Welcome, "logo": s.Settings.LogoVersion()},
+		"guest":       s.Settings.Guest().Enabled,
+		"passkey":     h == "localhost" || !isIP(h),
+		"oidc":        providers,
+	}
+	// 没登录的人看不到版本号，登录页不透露背后是什么程序。
+	if u != nil {
+		out["user"] = u
+		out["avatar"] = s.Auth.AvatarVersion(u.ID)
+		out["version"] = s.cfg.Version
+		if u.IsAdmin() {
+			out["restore_pending"] = backupPending(s.cfg.DataDir)
+		}
+	}
+	return writeJSON(w, out)
+}
+
+func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	var in struct {
+		Token    string `json:"token"`
+		Name     string `json:"name"`
+		Password string `json:"password"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	if _, err := s.Auth.Setup(in.Token, in.Name, in.Password); err != nil {
+		return err
+	}
+	s.Log.Info("已创建管理员账号", "name", in.Name)
+	tok, u, _, err := s.Auth.Login(in.Name, in.Password, s.clientIP(r), r.UserAgent())
+	if err != nil {
+		return err
+	}
+	return s.replyLogin(w, r, tok, u)
+}
+
+func (s *Server) replyLogin(w http.ResponseWriter, r *http.Request, tok string, u *auth.User) error {
+	http.SetCookie(w, s.cookie(r, tok, 30*24*time.Hour))
+	return writeJSON(w, map[string]any{"user": u})
+}
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	var in struct {
+		Name     string `json:"name"`
+		Password string `json:"password"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	tok, u, ticket, err := s.Auth.Login(in.Name, in.Password, s.clientIP(r), r.UserAgent())
+	if err != nil {
+		return err
+	}
+	if ticket != "" {
+		return writeJSON(w, map[string]string{"ticket": ticket})
+	}
+	return s.replyLogin(w, r, tok, u)
+}
+
+func (s *Server) handleLogin2FA(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	var in struct {
+		Ticket string `json:"ticket"`
+		Code   string `json:"code"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	tok, u, err := s.Auth.LoginSecondFactor(in.Ticket, in.Code, s.clientIP(r), r.UserAgent())
+	if err != nil {
+		return err
+	}
+	return s.replyLogin(w, r, tok, u)
+}
+
+func (s *Server) handlePasskeyBegin(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	origin, host := s.origin(r)
+	id, opts, err := s.Auth.PasskeyLoginBegin(origin, host)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, map[string]any{"ceremony": id, "options": opts})
+}
+
+func (s *Server) handlePasskeyFinish(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	origin, host := s.origin(r)
+	tok, u, err := s.Auth.PasskeyLoginFinish(origin, host, r.URL.Query().Get("ceremony"), s.clientIP(r), r.UserAgent(), r.Body)
+	if err != nil {
+		return err
+	}
+	return s.replyLogin(w, r, tok, u)
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		s.Auth.Logout(c.Value)
+	}
+	http.SetCookie(w, s.cookie(r, "", -time.Second))
+	return writeJSON(w, map[string]bool{"ok": true})
+}
+
+// ---- 路径、权限、目录密码 ----
+
+// userPath 把请求里的路径拼到用户根目录下，并判定权限。
+func (s *Server) userPath(u *auth.User, p string, act access.Action) (string, error) {
+	if u == nil {
+		return "", access.ErrDenied
+	}
+	g, err := access.Join(u, p)
+	if err != nil {
+		return "", err
+	}
+	g = vfs.Clean(g)
+	if act == access.List {
+		if !s.Access.CanSee(u, g) {
+			return "", access.ErrDenied
+		}
+		return g, nil
+	}
+	return g, s.Access.Decide(u, g, act)
+}
+
+func pwCookieName(p string) string {
+	h := sha256.Sum256([]byte(p))
+	return "lumibox_pw_" + hex.EncodeToString(h[:8])
+}
+
+// unlocked 报告某个设了密码的目录是否已经被这个浏览器解锁。改了密码之后旧的解锁自动失效。
+func (s *Server) unlocked(r *http.Request, eff *meta.Effective) bool {
+	c, err := r.Cookie(pwCookieName(eff.PasswordPath))
+	if err != nil {
+		return false
+	}
+	exp, sig, ok := strings.Cut(c.Value, ".")
+	if !ok {
+		return false
+	}
+	e, err := strconv.ParseInt(exp, 10, 64)
+	if err != nil || time.Now().Unix() > e {
+		return false
+	}
+	return s.Signer.CheckMAC(sig, "unlock", eff.PasswordPath, eff.PasswordHash, exp)
+}
+
+var errPasswordRequired = &apiError{http.StatusForbidden, "password_required", "这个目录需要密码"}
+
+// checkPassword 检查目录密码。dir 是目录的全局路径（文件用它所在的目录）。管理员不受目录密码限制。
+func (s *Server) checkPassword(r *http.Request, u *auth.User, dir string) error {
+	if u.IsAdmin() {
+		return nil
+	}
+	eff := s.Meta.Resolve(dir)
+	if eff.PasswordHash == "" || s.unlocked(r, eff) {
+		return nil
+	}
+	return errPasswordRequired
+}
+
+func (s *Server) handleUnlock(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	var in struct {
+		Path     string `json:"path"`
+		Password string `json:"password"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	g, err := s.userPath(u, in.Path, access.List)
+	if err != nil {
+		return err
+	}
+	eff := s.Meta.Resolve(g)
+	if eff.PasswordHash == "" {
+		return writeJSON(w, map[string]bool{"ok": true})
+	}
+	ip := s.clientIP(r)
+	if !s.Auth.Allowed(ip) || !auth.CheckPassword(eff.PasswordHash, in.Password) {
+		s.Auth.NoteFailure(ip)
+		return &apiError{http.StatusForbidden, "bad_password", "密码不对"}
+	}
+	exp := strconv.FormatInt(time.Now().Add(7*24*time.Hour).Unix(), 10)
+	http.SetCookie(w, &http.Cookie{Name: pwCookieName(eff.PasswordPath), Value: exp + "." + s.Signer.MAC("unlock", eff.PasswordPath, eff.PasswordHash, exp),
+		Path: "/", HttpOnly: true, Secure: s.secure(r), SameSite: http.SameSiteLaxMode, MaxAge: 7 * 24 * 3600})
+	return writeJSON(w, map[string]bool{"ok": true})
+}
+
+// ---- 列表 ----
+
+type listItem struct {
+	vfs.Item
+	Sign string `json:"sign,omitempty"`
+}
+
+func subjectOf(u *auth.User) string {
+	if u.IsGuest() {
+		return "g"
+	}
+	return "u:" + strconv.FormatInt(u.ID, 10)
+}
+
+func (s *Server) linkTTL() time.Duration {
+	return time.Duration(s.Settings.Links().TTLHours) * time.Hour
+}
+
+var dirActions = []access.Action{access.Write, access.Rename, access.Move, access.Copy, access.Delete, access.Share, access.Offline, access.Archive, access.Read}
+
+func (s *Server) handleList(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	q := r.URL.Query()
+	g, err := s.userPath(u, q.Get("path"), access.List)
+	if err != nil {
+		return err
+	}
+	if err := s.checkPassword(r, u, g); err != nil {
+		return err
+	}
+	items, err := s.FS.List(r.Context(), g, q.Get("refresh") == "1")
+	if err != nil {
+		return err
+	}
+	if s.Settings.Index().AutoSync {
+		s.Search.SyncDir(g, items)
+	}
+	vfs.SortItems(items)
+	eff := s.Meta.Resolve(g)
+	out := make([]listItem, 0, len(items))
+	canRead := s.Access.Decide(u, g, access.Read) == nil
+	ttl := s.linkTTL()
+	for _, it := range items {
+		child := path.Join(g, it.Name)
+		if !u.IsAdmin() && eff.Hidden(it.Name) {
+			continue
+		}
+		if !s.Access.CanSee(u, child) {
+			continue
+		}
+		li := listItem{Item: it}
+		if !it.IsDir && (canRead || s.Access.Decide(u, child, access.Read) == nil) {
+			li.Sign = s.Signer.Query(child, subjectOf(u), ttl)
+		}
+		out = append(out, li)
+	}
+	perms := []access.Action{}
+	for _, a := range dirActions {
+		if s.Access.Decide(u, g, a) == nil {
+			perms = append(perms, a)
+		}
+	}
+	writable := s.Access.Decide(u, g, access.Write) == nil && s.FS.Writable(g)
+	return writeJSON(w, map[string]any{"path": access.Strip(u, g), "items": out, "write": writable, "perms": perms, "meta": eff})
+}
+
+func (s *Server) handleStat(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	g, err := s.userPath(u, r.URL.Query().Get("path"), access.List)
+	if err != nil {
+		return err
+	}
+	if err := s.checkPassword(r, u, path.Dir(g)); err != nil {
+		return err
+	}
+	it, err := s.FS.Stat(r.Context(), g)
+	if err != nil {
+		return err
+	}
+	li := listItem{Item: it}
+	if !it.IsDir && s.Access.Decide(u, g, access.Read) == nil {
+		li.Sign = s.Signer.Query(g, subjectOf(u), s.linkTTL())
+	}
+	return writeJSON(w, li)
+}
+
+// ---- 写操作 ----
+
+func (s *Server) handleMkdir(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	var in struct {
+		Path string `json:"path"`
+		Name string `json:"name"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	if err := checkName(in.Name); err != nil {
+		return err
+	}
+	g, err := s.userPath(u, in.Path, access.Write)
+	if err != nil {
+		return err
+	}
+	if err := s.checkPassword(r, u, g); err != nil {
+		return err
+	}
+	it, err := s.FS.Mkdir(r.Context(), g, in.Name)
+	if err != nil {
+		return err
+	}
+	s.changed(path.Join(g, in.Name))
+	return writeJSON(w, it)
+}
+
+func (s *Server) handleRename(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	var in struct {
+		Path string `json:"path"`
+		Name string `json:"name"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	if err := checkName(in.Name); err != nil {
+		return err
+	}
+	g, err := s.userPath(u, in.Path, access.Rename)
+	if err != nil {
+		return err
+	}
+	if err := s.checkPassword(r, u, path.Dir(g)); err != nil {
+		return err
+	}
+	it, err := s.FS.Rename(r.Context(), g, in.Name)
+	if err != nil {
+		return err
+	}
+	s.changed(g)
+	s.changed(path.Join(path.Dir(g), in.Name))
+	return writeJSON(w, it)
+}
+
+func (s *Server) handleRemove(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	var in struct {
+		Paths []string `json:"paths"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	if len(in.Paths) == 0 || len(in.Paths) > 1000 {
+		return badRequest("一次最多删除 1000 项")
+	}
+	// 先全部判定权限，再动手，避免删到一半才发现没有权限。
+	var targets []string
+	for _, p := range in.Paths {
+		g, err := s.userPath(u, p, access.Delete)
+		if err != nil {
+			return err
+		}
+		if err := s.checkPassword(r, u, path.Dir(g)); err != nil {
+			return err
+		}
+		targets = append(targets, g)
+	}
+	type failure struct {
+		Path  string `json:"path"`
+		Error string `json:"error"`
+	}
+	failed := []failure{}
+	for _, g := range targets {
+		if err := s.FS.Remove(r.Context(), g); err != nil {
+			failed = append(failed, failure{access.Strip(u, g), err.Error()})
+		} else {
+			s.changed(g)
+		}
+	}
+	return writeJSON(w, map[string]any{"failed": failed})
+}
+
+func checkName(n string) error {
+	n = strings.TrimSpace(n)
+	if n == "" || n == "." || n == ".." || strings.ContainsAny(n, "/\\\x00") {
+		return badRequest("名字不合法")
+	}
+	if len(n) > 255 {
+		return badRequest("名字太长")
+	}
+	return nil
+}
+
+// handleUpload 流式上传：请求体就是文件内容，目录和文件名放在查询参数里。
+func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	q := r.URL.Query()
+	name := q.Get("name")
+	if err := checkName(name); err != nil {
+		return err
+	}
+	g, err := s.userPath(u, q.Get("dir"), access.Write)
+	if err != nil {
+		return err
+	}
+	if err := s.checkPassword(r, u, g); err != nil {
+		return err
+	}
+	up := driver.Upload{Name: strings.TrimSpace(name), Size: r.ContentLength, Reader: r.Body, Overwrite: q.Get("overwrite") == "1"}
+	if up.Overwrite {
+		if _, err := s.FS.Stat(r.Context(), path.Join(g, up.Name)); err == nil {
+			if err := s.Access.Decide(u, path.Join(g, up.Name), access.Delete); err != nil {
+				return err
+			}
+		}
+	}
+	if ms, err := strconv.ParseInt(q.Get("mtime"), 10, 64); err == nil && ms > 0 {
+		up.ModTime = time.UnixMilli(ms)
+	}
+	it, err := s.FS.Put(r.Context(), g, up)
+	if err != nil {
+		return err
+	}
+	s.changed(path.Join(g, up.Name))
+	return writeJSON(w, it)
+}
+
+// ---- 下载 ----
+
+// requester 找出下载请求的身份：带签名时用签名里的主体（签名覆盖全局路径），否则用会话或访客。
+// 返回全局路径；签名有效时跳过目录密码检查（签发时已经检查过）。
+func (s *Server) requester(r *http.Request, u *auth.User, userPath string) (*auth.User, string, bool, error) {
+	q := r.URL.Query()
+	if q.Get("s") != "" {
+		subject := q.Get("u")
+		var su *auth.User
+		switch {
+		case subject == "g":
+			gs := s.Settings.Guest()
+			if !gs.Enabled {
+				return nil, "", false, access.ErrDenied
+			}
+			su = auth.Guest(gs.Root)
+		case strings.HasPrefix(subject, "u:"):
+			id, err := strconv.ParseInt(subject[2:], 10, 64)
+			if err != nil {
+				return nil, "", false, access.ErrDenied
+			}
+			if su, err = s.Auth.UserByID(id); err != nil || su.Disabled {
+				return nil, "", false, access.ErrDenied
+			}
+		default:
+			return nil, "", false, access.ErrDenied
+		}
+		g, err := access.Join(su, userPath)
+		if err != nil {
+			return nil, "", false, err
+		}
+		g = vfs.Clean(g)
+		if _, err := s.Signer.Verify(g, q); err != nil {
+			return nil, "", false, err
+		}
+		return su, g, true, nil
+	}
+	if u == nil {
+		return nil, "", false, &apiError{http.StatusUnauthorized, "unauthorized", "没有登录或登录已过期"}
+	}
+	g, err := access.Join(u, userPath)
+	if err != nil {
+		return nil, "", false, err
+	}
+	return u, vfs.Clean(g), false, nil
+}
+
+// handleDownload 下载：能 302 的跳到直链，不能的（或要求代理的）由服务器代理（支持 Range）。
+func (s *Server) handleDownload(forceProxy bool) handler {
+	return func(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+		ru, g, signed, err := s.requester(r, u, "/"+r.PathValue("path"))
+		if err != nil {
+			return err
+		}
+		if err := s.Access.Decide(ru, g, access.Read); err != nil {
+			return err
+		}
+		if !signed {
+			if err := s.checkPassword(r, ru, path.Dir(g)); err != nil {
+				return err
+			}
+		}
+		attach := r.URL.Query().Get("download") == "1"
+		if isPlaylist(g) && !attach && r.Method == http.MethodGet {
+			return s.servePlaylist(w, r, ru, g)
+		}
+		return s.serveFile(w, r, g, forceProxy, attach)
+	}
+}
+
+// serveFile 把全局路径 g 上的文件发给客户端。
+func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, g string, forceProxy, attach bool) error {
+	op, err := s.FS.Open(r.Context(), g, driver.OpenOptions{Redirect: !forceProxy, ClientIP: s.clientIP(r), UserAgent: r.UserAgent()})
+	if err != nil {
+		return err
+	}
+	l := op.Link
+	if l.Closer != nil {
+		defer l.Closer.Close()
+	}
+	if !forceProxy && !op.ProxyOnly && l.URL != "" {
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Cache-Control", "no-store")
+		http.Redirect(w, r, l.URL, http.StatusFound)
+		return nil
+	}
+	rr := l.Reader
+	if rr == nil {
+		rr = s.FS.HTTPRangeReader(l.URL, l.Header)
+	}
+	size := l.Size
+	if size <= 0 {
+		if it, err := s.FS.Stat(r.Context(), g); err == nil {
+			size = it.Size
+		}
+	}
+	serveRange(w, r, op.Name, l.ModTime, size, rr, attach)
+	return nil
+}
+
+func serveRange(w http.ResponseWriter, r *http.Request, name string, mtime time.Time, size int64, rr driver.RangeReader, attach bool) {
+	ctype, disp := contentType(name, attach)
+	h := w.Header()
+	h.Set("Content-Type", ctype)
+	h.Set("Content-Disposition", disp+"; filename*=UTF-8''"+url.PathEscape(name))
+	// 用户上传的内容在本站域名下打开：一律放进沙箱，脚本拿不到本站的任何东西。
+	h.Set("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'")
+	h.Set("X-Frame-Options", "SAMEORIGIN")
+	h.Set("Cache-Control", "private, no-cache")
+	h.Set("Accept-Ranges", "bytes")
+	rs := &rangeSeeker{ctx: r.Context(), rr: rr, size: size}
+	defer rs.Close()
+	http.ServeContent(w, r, "", mtime, rs)
+}
+
+// contentType 决定响应类型和打开方式：只有图片、音视频、PDF、纯文本可以在浏览器里直接打开，其余一律下载。
+func contentType(name string, attach bool) (string, string) {
+	ct := mime.TypeByExtension(strings.ToLower(path.Ext(name)))
+	if ct == "" {
+		ct = "application/octet-stream"
+	}
+	base, _, _ := strings.Cut(ct, ";")
+	inline := false
+	switch {
+	case base == "image/svg+xml":
+		// SVG 能带脚本，当作下载。
+	case strings.HasPrefix(base, "image/"), strings.HasPrefix(base, "video/"), strings.HasPrefix(base, "audio/"), base == "application/pdf":
+		inline = true
+	case strings.HasPrefix(base, "text/") && base != "text/html" && base != "text/xml":
+		inline = true
+		ct = "text/plain; charset=utf-8"
+	}
+	if base == "text/html" || base == "text/xml" || base == "image/svg+xml" || base == "application/xhtml+xml" {
+		ct = "application/octet-stream"
+	}
+	if attach || !inline {
+		return ct, "attachment"
+	}
+	return ct, "inline"
+}
+
+// rangeSeeker 把 RangeReader 适配成 io.ReadSeeker，交给 http.ServeContent 处理条件请求和 Range。
+type rangeSeeker struct {
+	ctx  context.Context
+	rr   driver.RangeReader
+	size int64
+	off  int64
+	cur  io.ReadCloser
+}
+
+func (s *rangeSeeker) Read(p []byte) (int, error) {
+	if s.off >= s.size {
+		return 0, io.EOF
+	}
+	if s.cur == nil {
+		rc, err := s.rr.ReadRange(s.ctx, s.off, -1)
+		if err != nil {
+			return 0, err
+		}
+		s.cur = rc
+	}
+	n, err := s.cur.Read(p)
+	s.off += int64(n)
+	return n, err
+}
+
+func (s *rangeSeeker) Seek(offset int64, whence int) (int64, error) {
+	var abs int64
+	switch whence {
+	case io.SeekStart:
+		abs = offset
+	case io.SeekCurrent:
+		abs = s.off + offset
+	case io.SeekEnd:
+		abs = s.size + offset
+	}
+	if abs < 0 {
+		return 0, errors.New("位置不能是负数")
+	}
+	if abs != s.off && s.cur != nil {
+		s.cur.Close()
+		s.cur = nil
+	}
+	s.off = abs
+	return abs, nil
+}
+
+func (s *rangeSeeker) Close() error {
+	if s.cur != nil {
+		return s.cur.Close()
+	}
+	return nil
+}
+
+// ---- 压缩包 ----
+
+func (s *Server) handleArchiveList(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	g, err := s.userPath(u, r.URL.Query().Get("path"), access.Read)
+	if err != nil {
+		return err
+	}
+	if err := s.checkPassword(r, u, path.Dir(g)); err != nil {
+		return err
+	}
+	if !archive.Supported(g) {
+		return archive.ErrUnsupported
+	}
+	rr, size, done, err := s.FS.RangeReaderFor(r.Context(), g)
+	if err != nil {
+		return err
+	}
+	defer done()
+	entries, err := archive.List(r.Context(), rr, size, path.Base(g))
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, map[string]any{"entries": entries})
+}
+
+func (s *Server) handleArchiveEntry(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	ru, g, signed, err := s.requester(r, u, "/"+r.PathValue("path"))
+	if err != nil {
+		return err
+	}
+	if err := s.Access.Decide(ru, g, access.Read); err != nil {
+		return err
+	}
+	if !signed {
+		if err := s.checkPassword(r, ru, path.Dir(g)); err != nil {
+			return err
+		}
+	}
+	inner := r.URL.Query().Get("inner")
+	rr, size, done, err := s.FS.RangeReaderFor(r.Context(), g)
+	if err != nil {
+		return err
+	}
+	defer done()
+	rc, esize, err := archive.Open(r.Context(), rr, size, path.Base(g), inner)
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+	ctype, disp := contentType(path.Base(inner), r.URL.Query().Get("download") == "1")
+	h := w.Header()
+	h.Set("Content-Type", ctype)
+	h.Set("Content-Disposition", disp+"; filename*=UTF-8''"+url.PathEscape(path.Base(inner)))
+	h.Set("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'")
+	h.Set("Content-Length", strconv.FormatInt(esize, 10))
+	if r.Method == http.MethodHead {
+		return nil
+	}
+	io.Copy(w, rc)
+	return nil
+}
+
+// ---- 搜索 ----
+
+func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	q := r.URL.Query()
+	scope, err := s.userPath(u, q.Get("scope"), access.List)
+	if err != nil {
+		return err
+	}
+	hits, err := s.Search.Search(r.Context(), q.Get("q"), scope, 200, func(p string) bool {
+		if !s.Access.CanSee(u, p) {
+			return false
+		}
+		if !u.IsAdmin() {
+			eff := s.Meta.Resolve(path.Dir(p))
+			if eff.Hidden(path.Base(p)) || (eff.PasswordHash != "" && !s.unlocked(r, eff)) {
+				return false
+			}
+		}
+		return true
+	})
+	if err != nil {
+		return badRequest(err.Error())
+	}
+	for i := range hits {
+		hits[i].Path = access.Strip(u, hits[i].Path)
+	}
+	return writeJSON(w, map[string]any{"hits": hits, "indexed": s.Search.Count()})
+}
+
+// ---- 任务类操作 ----
+
+func (s *Server) submitCopy(w http.ResponseWriter, r *http.Request, u *auth.User, move bool) error {
+	var in struct {
+		Src      []string `json:"src"`
+		Dst      string   `json:"dst"`
+		Conflict string   `json:"conflict"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	if len(in.Src) == 0 || len(in.Src) > 1000 {
+		return badRequest("一次最多 1000 项")
+	}
+	act := access.Copy
+	kind := transfer.KindCopy
+	if move {
+		act, kind = access.Move, transfer.KindMove
+	}
+	dst, err := s.userPath(u, in.Dst, access.Write)
+	if err != nil {
+		return err
+	}
+	var src []string
+	for _, p := range in.Src {
+		g, err := s.userPath(u, p, act)
+		if err != nil {
+			return err
+		}
+		src = append(src, g)
+	}
+	switch in.Conflict {
+	case transfer.ConflictSkip, transfer.ConflictOverwrite, transfer.ConflictRename:
+	default:
+		in.Conflict = transfer.ConflictSkip
+	}
+	title := path.Base(src[0])
+	if len(src) > 1 {
+		title += " 等 " + strconv.Itoa(len(src)) + " 项"
+	}
+	title += " → " + access.Strip(u, dst)
+	id, err := s.Tasks.Submit(kind, u.ID, title, transfer.CopyParams{V: 1, Src: src, Dst: dst, Conflict: in.Conflict})
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, map[string]int64{"task": id})
+}
+
+func (s *Server) handleCopy(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	return s.submitCopy(w, r, u, false)
+}
+
+func (s *Server) handleMove(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	return s.submitCopy(w, r, u, true)
+}
+
+func (s *Server) handleBatchRename(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	var in struct {
+		Dir   string            `json:"dir"`
+		Pairs []transfer.Rename `json:"pairs"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	if len(in.Pairs) == 0 || len(in.Pairs) > 10000 {
+		return badRequest("一次最多 10000 项")
+	}
+	g, err := s.userPath(u, in.Dir, access.Rename)
+	if err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, p := range in.Pairs {
+		if err := checkName(p.From); err != nil {
+			return err
+		}
+		if err := checkName(p.To); err != nil {
+			return err
+		}
+		if seen[p.To] {
+			return badRequest("新名字有重复：" + p.To)
+		}
+		seen[p.To] = true
+	}
+	id, err := s.Tasks.Submit(transfer.KindRename, u.ID, "批量重命名 "+strconv.Itoa(len(in.Pairs))+" 项（"+access.Strip(u, g)+"）",
+		transfer.RenameParams{V: 1, Dir: g, Pairs: in.Pairs})
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, map[string]int64{"task": id})
+}
+
+func (s *Server) handleDecompress(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	var in struct {
+		Path     string `json:"path"`
+		Dst      string `json:"dst"`
+		NewDir   bool   `json:"new_dir"`
+		Conflict string `json:"conflict"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	src, err := s.userPath(u, in.Path, access.Archive)
+	if err != nil {
+		return err
+	}
+	if !archive.Supported(src) {
+		return archive.ErrUnsupported
+	}
+	dst, err := s.userPath(u, in.Dst, access.Write)
+	if err != nil {
+		return err
+	}
+	id, err := s.Tasks.Submit(transfer.KindDecompress, u.ID, "解压 "+path.Base(src)+" → "+access.Strip(u, dst),
+		transfer.DecompressParams{V: 1, Archive: src, Dst: dst, NewDir: in.NewDir, Conflict: in.Conflict})
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, map[string]int64{"task": id})
+}

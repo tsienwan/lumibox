@@ -1,0 +1,42 @@
+name: ci
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - name: 仓库卫生（密钥、非保留 IP、非示例域名、不该提交的文件）
+        run: go run ./tools/hygiene
+      - name: 多语言（英文词典是否齐全、占位符是否一致）
+        run: go run ./tools/i18n
+      # 直接扫描全部历史，不用 gitleaks-action：它按推送前后的范围扫，新仓库第一次推送时范围算错，会以出错结束。
+      - name: 密钥扫描（完整历史）
+        run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.24.3 detect --source /repo --redact -v
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
+      - name: 构建前端
+        working-directory: web
+        run: npm ci && npm run build
+      - name: 检查与测试
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test -race ./...
+      - name: 依赖漏洞扫描
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: 前端依赖审计
+        working-directory: web
+        run: npm audit --omit=dev --audit-level=high

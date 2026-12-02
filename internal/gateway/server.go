@@ -1,0 +1,594 @@
+// Package gateway 是 HTTP 入口：路由、中间件、静态资源。
+// 所有接口都经过同一套中间件：安全响应头、来源校验、会话（或访客）、请求体上限；权限一律由 access 判定。
+package gateway
+
+import (
+	"bytes"
+	"compress/gzip"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"html"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"path"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/tsienwan/lumibox/internal/access"
+	"github.com/tsienwan/lumibox/internal/archive"
+	"github.com/tsienwan/lumibox/internal/auth"
+	"github.com/tsienwan/lumibox/internal/dav"
+	"github.com/tsienwan/lumibox/internal/driver"
+	"github.com/tsienwan/lumibox/internal/linksign"
+	"github.com/tsienwan/lumibox/internal/meta"
+	"github.com/tsienwan/lumibox/internal/offline"
+	"github.com/tsienwan/lumibox/internal/search"
+	"github.com/tsienwan/lumibox/internal/secrets"
+	"github.com/tsienwan/lumibox/internal/settings"
+	"github.com/tsienwan/lumibox/internal/share"
+	"github.com/tsienwan/lumibox/internal/task"
+	"github.com/tsienwan/lumibox/internal/transfer"
+	"github.com/tsienwan/lumibox/internal/update"
+	"github.com/tsienwan/lumibox/internal/vfs"
+)
+
+// Config 是网关的配置。
+type Config struct {
+	// PublicURL 是对外访问的地址（例如 https://files.example.com），用于来源校验；为空时按请求的 Host 推断。
+	PublicURL string
+	// TrustedProxies 是可信的反向代理地址段；只有来自它们的请求才看 X-Forwarded-For。
+	TrustedProxies []netip.Prefix
+	// Dev 是开发模式：额外允许前端开发服务器的来源。
+	Dev     bool
+	Version string
+	DataDir string
+}
+
+// Deps 是网关依赖的服务。
+type Deps struct {
+	DB       *sql.DB
+	Auth     *auth.Service
+	Access   *access.Engine
+	FS       *vfs.Manager
+	Settings *settings.Store
+	Meta     *meta.Store
+	Signer   *linksign.Signer
+	Shares   *share.Store
+	Tasks    *task.Manager
+	Transfer *transfer.Service
+	Search   *search.Index
+	Secrets  *secrets.Store
+	Log      *slog.Logger
+	Static   fs.FS
+	// VideoClient 是代取网盘转码视频用的 HTTP 客户端；为空时用拦截本机和内网地址的客户端（开发模式不拦）。
+	VideoClient *http.Client
+	// Updater 检查更新和升级；为空表示这个构建不支持。
+	Updater *update.Updater
+}
+
+// Server 是 HTTP 服务。
+type Server struct {
+	cfg Config
+	Deps
+	index []byte
+	gz    gzipFiles // 内嵌前端文件的 gzip 缓存
+	mux   *http.ServeMux
+	dav   *dav.Server
+
+	upMu    sync.Mutex
+	uploads map[string]*uploadSession
+
+	videos    videoCache
+	videoHTTP *http.Client
+}
+
+// New 创建 HTTP 服务。Static 为空表示前端还没构建。
+func New(cfg Config, d Deps) *Server {
+	s := &Server{cfg: cfg, Deps: d, mux: http.NewServeMux(), uploads: map[string]*uploadSession{}}
+	if d.Static != nil {
+		s.index, _ = fs.ReadFile(d.Static, "index.html")
+		s.gz.fsys = d.Static
+	}
+	s.videoHTTP = d.VideoClient
+	if s.videoHTTP == nil {
+		s.videoHTTP = offline.SafeClient(cfg.Dev)
+	}
+	s.dav = &dav.Server{Auth: d.Auth, Access: d.Access, FS: d.FS, ClientIP: s.clientIP, OnChange: s.changed}
+	s.cleanUploads()
+	s.routes()
+	return s
+}
+
+const sessionCookie = "lumibox_session"
+
+// ---- 路由 ----
+
+func (s *Server) routes() {
+	m := s.mux
+	// 公开
+	m.HandleFunc("GET /api/v1/boot", s.api(s.handleBoot, anyone))
+	m.HandleFunc("POST /api/v1/setup", s.api(s.handleSetup, anyone))
+	m.HandleFunc("POST /api/v1/auth/login", s.api(s.handleLogin, anyone))
+	m.HandleFunc("POST /api/v1/auth/login/2fa", s.api(s.handleLogin2FA, anyone))
+	m.HandleFunc("POST /api/v1/auth/passkey/begin", s.api(s.handlePasskeyBegin, anyone))
+	m.HandleFunc("POST /api/v1/auth/passkey/finish", s.api(s.handlePasskeyFinish, anyone))
+	m.HandleFunc("GET /api/v1/auth/oidc/{id}/start", s.api(s.handleOIDCStart, anyone))
+	m.HandleFunc("GET /api/v1/auth/oidc/callback", s.api(s.handleOIDCCallback, anyone))
+	m.HandleFunc("POST /api/v1/auth/logout", s.api(s.handleLogout, anyone))
+	m.HandleFunc("GET /theme.css", s.handleThemeCSS)
+
+	// 个人设置
+	m.HandleFunc("GET /api/v1/me", s.api(s.handleMe, loggedIn))
+	m.HandleFunc("POST /api/v1/me/password", s.api(s.handleMyPassword, loggedIn))
+	m.HandleFunc("POST /api/v1/me/totp/begin", s.api(s.handleTOTPBegin, loggedIn))
+	m.HandleFunc("POST /api/v1/me/totp/finish", s.api(s.handleTOTPFinish, loggedIn))
+	m.HandleFunc("POST /api/v1/me/totp/disable", s.api(s.handleTOTPDisable, loggedIn))
+	m.HandleFunc("POST /api/v1/me/recovery", s.api(s.handleRecovery, loggedIn))
+	m.HandleFunc("POST /api/v1/me/passkeys/begin", s.api(s.handleMyPasskeyBegin, loggedIn))
+	m.HandleFunc("POST /api/v1/me/passkeys/finish", s.api(s.handleMyPasskeyFinish, loggedIn))
+	m.HandleFunc("DELETE /api/v1/me/passkeys/{id}", s.api(s.handleMyPasskeyDelete, loggedIn))
+	m.HandleFunc("POST /api/v1/me/app-passwords", s.api(s.handleAppPasswordCreate, loggedIn))
+	m.HandleFunc("DELETE /api/v1/me/app-passwords/{id}", s.api(s.handleAppPasswordDelete, loggedIn))
+	m.HandleFunc("GET /api/v1/me/oidc/{id}/link", s.api(s.handleOIDCLink, loggedIn))
+	m.HandleFunc("DELETE /api/v1/me/oidc/{id}", s.api(s.handleOIDCUnlink, loggedIn))
+	m.HandleFunc("GET /api/v1/me/progress", s.api(s.handleGetProgress, loggedIn))
+	m.HandleFunc("PUT /api/v1/me/progress", s.api(s.handleSetProgress, loggedIn))
+	m.HandleFunc("PUT /api/v1/me/avatar", s.api(s.handleAvatarSet, loggedIn))
+	m.HandleFunc("DELETE /api/v1/me/avatar", s.api(s.handleAvatarDelete, loggedIn))
+	m.HandleFunc("GET /api/v1/avatars/{id}", s.api(s.handleAvatarGet, loggedIn))
+	m.HandleFunc("GET /api/v1/site/logo", s.api(s.handleLogoGet, anyone))
+	m.HandleFunc("PUT /api/v1/admin/site/logo", s.api(s.handleLogoSet, adminOnly))
+	m.HandleFunc("DELETE /api/v1/admin/site/logo", s.api(s.handleLogoDelete, adminOnly))
+
+	// 文件
+	m.HandleFunc("GET /api/v1/fs/list", s.api(s.handleList, viewer))
+	m.HandleFunc("POST /api/v1/fs/unlock", s.api(s.handleUnlock, viewer))
+	m.HandleFunc("GET /api/v1/fs/stat", s.api(s.handleStat, viewer))
+	m.HandleFunc("POST /api/v1/fs/mkdir", s.api(s.handleMkdir, viewer))
+	m.HandleFunc("POST /api/v1/fs/rename", s.api(s.handleRename, viewer))
+	m.HandleFunc("POST /api/v1/fs/remove", s.api(s.handleRemove, viewer))
+	m.HandleFunc("PUT /api/v1/fs/upload", s.api(s.handleUpload, viewer))
+	m.HandleFunc("POST /api/v1/fs/upload/init", s.api(s.handleUploadInit, viewer))
+	m.HandleFunc("PUT /api/v1/fs/upload/{id}/{index}", s.api(s.handleUploadChunk, viewer))
+	m.HandleFunc("POST /api/v1/fs/upload/{id}/complete", s.api(s.handleUploadComplete, viewer))
+	m.HandleFunc("DELETE /api/v1/fs/upload/{id}", s.api(s.handleUploadAbort, viewer))
+	m.HandleFunc("POST /api/v1/fs/copy", s.api(s.handleCopy, loggedIn))
+	m.HandleFunc("POST /api/v1/fs/move", s.api(s.handleMove, loggedIn))
+	m.HandleFunc("POST /api/v1/fs/batch-rename", s.api(s.handleBatchRename, loggedIn))
+	m.HandleFunc("GET /api/v1/fs/archive", s.api(s.handleArchiveList, viewer))
+	m.HandleFunc("GET /api/v1/fs/video", s.api(s.handleVideoStreams, viewer))
+	m.HandleFunc("GET /api/v1/fs/video/play", s.api(s.handleVideoPlay, viewer))
+	m.HandleFunc("GET /api/v1/fs/video/seg", s.api(s.handleVideoSeg, viewer))
+	m.HandleFunc("POST /api/v1/fs/decompress", s.api(s.handleDecompress, loggedIn))
+	m.HandleFunc("GET /api/v1/fs/search", s.api(s.handleSearch, viewer))
+	m.HandleFunc("POST /api/v1/fs/offline", s.api(s.handleOffline, loggedIn))
+	m.HandleFunc("PUT /api/v1/fs/offline/torrent", s.api(s.handleOfflineTorrent, loggedIn))
+	m.HandleFunc("GET /api/v1/fs/offline/tools", s.api(s.handleOfflineTools, loggedIn))
+	for _, method := range []string{"GET", "HEAD"} {
+		m.HandleFunc(method+" /d/{path...}", s.api(s.handleDownload(false), signedOrViewer))
+		m.HandleFunc(method+" /p/{path...}", s.api(s.handleDownload(true), signedOrViewer))
+		m.HandleFunc(method+" /ad/{path...}", s.api(s.handleArchiveEntry, signedOrViewer))
+		m.HandleFunc(method+" /sd/{id}/{path...}", s.api(s.handleShareDownload, anyone))
+	}
+
+	// 任务
+	m.HandleFunc("GET /api/v1/tasks", s.api(s.handleTasks, loggedIn))
+	m.HandleFunc("GET /api/v1/tasks/{id}", s.api(s.handleTask, loggedIn))
+	m.HandleFunc("POST /api/v1/tasks/{id}/cancel", s.api(s.handleTaskCancel, loggedIn))
+	m.HandleFunc("POST /api/v1/tasks/{id}/retry", s.api(s.handleTaskRetry, loggedIn))
+	m.HandleFunc("DELETE /api/v1/tasks/{id}", s.api(s.handleTaskDelete, loggedIn))
+	m.HandleFunc("POST /api/v1/tasks/clear", s.api(s.handleTaskClear, loggedIn))
+
+	// 分享
+	m.HandleFunc("GET /api/v1/shares", s.api(s.handleShares, loggedIn))
+	m.HandleFunc("POST /api/v1/shares", s.api(s.handleShareCreate, loggedIn))
+	m.HandleFunc("PUT /api/v1/shares/{id}", s.api(s.handleShareUpdate, loggedIn))
+	m.HandleFunc("DELETE /api/v1/shares/{id}", s.api(s.handleShareDelete, loggedIn))
+	m.HandleFunc("GET /api/v1/s/{id}", s.api(s.handleShareInfo, anyone))
+	m.HandleFunc("POST /api/v1/s/{id}/unlock", s.api(s.handleShareUnlock, anyone))
+	m.HandleFunc("GET /api/v1/s/{id}/list", s.api(s.handleShareList, anyone))
+
+	// 管理
+	m.HandleFunc("GET /api/v1/admin/users", s.api(s.handleUsers, adminOnly))
+	m.HandleFunc("POST /api/v1/admin/users", s.api(s.handleUserSave, adminOnly))
+	m.HandleFunc("PUT /api/v1/admin/users/{id}", s.api(s.handleUserSave, adminOnly))
+	m.HandleFunc("DELETE /api/v1/admin/users/{id}", s.api(s.handleUserDelete, adminOnly))
+	m.HandleFunc("GET /api/v1/admin/groups", s.api(s.handleGroups, adminOnly))
+	m.HandleFunc("POST /api/v1/admin/groups", s.api(s.handleGroupSave, adminOnly))
+	m.HandleFunc("PUT /api/v1/admin/groups/{id}", s.api(s.handleGroupSave, adminOnly))
+	m.HandleFunc("DELETE /api/v1/admin/groups/{id}", s.api(s.handleGroupDelete, adminOnly))
+	m.HandleFunc("GET /api/v1/admin/rules", s.api(s.handleRules, adminOnly))
+	m.HandleFunc("POST /api/v1/admin/rules", s.api(s.handleRuleSave, adminOnly))
+	m.HandleFunc("PUT /api/v1/admin/rules/{id}", s.api(s.handleRuleSave, adminOnly))
+	m.HandleFunc("DELETE /api/v1/admin/rules/{id}", s.api(s.handleRuleDelete, adminOnly))
+	m.HandleFunc("GET /api/v1/admin/actions", s.api(s.handleActions, adminOnly))
+	m.HandleFunc("GET /api/v1/admin/metas", s.api(s.handleMetas, adminOnly))
+	m.HandleFunc("PUT /api/v1/admin/metas", s.api(s.handleMetaSave, adminOnly))
+	m.HandleFunc("DELETE /api/v1/admin/metas", s.api(s.handleMetaDelete, adminOnly))
+	m.HandleFunc("GET /api/v1/admin/drivers", s.api(s.handleDrivers, adminOnly))
+	m.HandleFunc("GET /api/v1/admin/storages", s.api(s.handleStorages, adminOnly))
+	m.HandleFunc("POST /api/v1/admin/storages", s.api(s.handleCreateStorage, adminOnly))
+	m.HandleFunc("PUT /api/v1/admin/storages/{id}", s.api(s.handleUpdateStorage, adminOnly))
+	m.HandleFunc("DELETE /api/v1/admin/storages/{id}", s.api(s.handleDeleteStorage, adminOnly))
+	m.HandleFunc("GET /api/v1/admin/settings/{section}", s.api(s.handleGetSection, adminOnly))
+	m.HandleFunc("PUT /api/v1/admin/settings/{section}", s.api(s.handleSetSection, adminOnly))
+	m.HandleFunc("GET /api/v1/admin/oidc", s.api(s.handleGetOIDC, adminOnly))
+	m.HandleFunc("PUT /api/v1/admin/oidc", s.api(s.handleSetOIDC, adminOnly))
+	m.HandleFunc("GET /api/v1/admin/offline", s.api(s.handleGetOffline, adminOnly))
+	m.HandleFunc("PUT /api/v1/admin/offline", s.api(s.handleSetOffline, adminOnly))
+	m.HandleFunc("GET /api/v1/admin/index", s.api(s.handleIndexInfo, adminOnly))
+	m.HandleFunc("POST /api/v1/admin/index/build", s.api(s.handleIndexBuild, adminOnly))
+	m.HandleFunc("POST /api/v1/admin/index/clear", s.api(s.handleIndexClear, adminOnly))
+	m.HandleFunc("POST /api/v1/admin/links/revoke", s.api(s.handleRevokeLinks, adminOnly))
+	m.HandleFunc("POST /api/v1/admin/backup", s.api(s.handleBackup, adminOnly))
+	m.HandleFunc("POST /api/v1/admin/restore", s.api(s.handleRestore, adminOnly))
+	m.HandleFunc("GET /api/v1/admin/update", s.api(s.handleUpdateStatus, adminOnly))
+	m.HandleFunc("PUT /api/v1/admin/update", s.api(s.handleUpdateSet, adminOnly))
+	m.HandleFunc("POST /api/v1/admin/update/check", s.api(s.handleUpdateCheck, adminOnly))
+	m.HandleFunc("POST /api/v1/admin/update/apply", s.api(s.handleUpdateApply, adminOnly))
+
+	m.HandleFunc("GET /api/v1/me/mcp-tokens", s.api(s.handleMCPTokens, loggedIn))
+	m.HandleFunc("POST /api/v1/me/mcp-tokens", s.api(s.handleMCPTokenCreate, loggedIn))
+	m.HandleFunc("DELETE /api/v1/me/mcp-tokens/{id}", s.api(s.handleMCPTokenDelete, loggedIn))
+	m.HandleFunc("/mcp", s.handleMCP)
+	// 健康检查：给 Docker、反向代理用，不需要登录，只说明进程在运行。
+	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok\n") })
+	m.Handle(dav.Prefix+"/", s.dav)
+	m.Handle(dav.Prefix, http.RedirectHandler(dav.Prefix+"/", http.StatusMovedPermanently))
+	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		writeErr(w, http.StatusNotFound, "not_found", "接口不存在")
+	})
+	m.HandleFunc("/", s.handleStatic)
+}
+
+// 页面的内容安全策略：只允许本站资源；不加载任何第三方 CDN。wasm（HEIC 解码、PDF）需要 wasm-unsafe-eval。
+const pageCSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'; object-src 'none'"
+
+// ServeHTTP 加上全站通用的安全响应头。
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "same-origin")
+	h.Set("Cross-Origin-Opener-Policy", "same-origin")
+	if !isFilePath(r.URL.Path) {
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Content-Security-Policy", pageCSP)
+	}
+	s.mux.ServeHTTP(w, r)
+}
+
+// isFilePath 报告是不是用户文件的地址（它们有自己的沙箱策略，并且允许被本站页面嵌入预览）。
+func isFilePath(p string) bool {
+	if p == "/mcp" || p == "/healthz" {
+		return true
+	}
+	for _, pre := range []string{"/d/", "/p/", "/ad/", "/sd/", dav.Prefix + "/"} {
+		if strings.HasPrefix(p, pre) {
+			return true
+		}
+	}
+	return false
+}
+
+// ---- 中间件 ----
+
+type guard int
+
+const (
+	anyone         guard = iota // 谁都可以（u 可能为空）
+	viewer                      // 登录用户，或者开启访客时的访客
+	signedOrViewer              // 同上，另外接受签名链接（由处理函数自己校验签名）
+	loggedIn                    // 必须登录
+	adminOnly                   // 必须是管理员
+)
+
+type handler func(w http.ResponseWriter, r *http.Request, u *auth.User) error
+
+// api 套上来源校验、请求体上限、会话和权限检查，并统一处理错误。
+func (s *Server) api(h handler, g guard) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && !s.sameOrigin(r) {
+			writeErr(w, http.StatusForbidden, "bad_origin", "请求来源不对")
+			return
+		}
+		if !isUploadPath(r) {
+			r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		}
+		var u *auth.User
+		if c, err := r.Cookie(sessionCookie); err == nil {
+			u, _ = s.Auth.Session(c.Value)
+		}
+		if u == nil && (g == viewer || g == signedOrViewer) {
+			if gs := s.Settings.Guest(); gs.Enabled {
+				u = auth.Guest(gs.Root)
+			}
+		}
+		switch {
+		case g == viewer && u == nil, g >= loggedIn && (u == nil || u.IsGuest()):
+			writeErr(w, http.StatusUnauthorized, "unauthorized", "没有登录或登录已过期")
+			return
+		case g == adminOnly && !u.IsAdmin():
+			writeErr(w, http.StatusForbidden, "forbidden", "需要管理员权限")
+			return
+		}
+		if err := h(w, r, u); err != nil {
+			s.fail(w, r, err)
+		}
+	}
+}
+
+func isUploadPath(r *http.Request) bool {
+	p := r.URL.Path
+	return (r.Method == http.MethodPut && (strings.HasPrefix(p, "/api/v1/fs/upload") || strings.HasPrefix(p, "/api/v1/fs/offline/torrent"))) ||
+		(r.Method == http.MethodPost && p == "/api/v1/admin/restore")
+}
+
+// sameOrigin 校验写请求的来源：必须来自本站（或配置的对外地址、开发服务器）。
+func (s *Server) sameOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return r.Header.Get("Sec-Fetch-Site") == "same-origin"
+	}
+	o, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	if s.cfg.PublicURL != "" {
+		if p, err := url.Parse(s.cfg.PublicURL); err == nil && strings.EqualFold(p.Scheme+"://"+p.Host, o.Scheme+"://"+o.Host) {
+			return true
+		}
+	}
+	if s.cfg.Dev && (o.Host == "localhost:5173" || o.Host == "127.0.0.1:5173") {
+		return true
+	}
+	return strings.EqualFold(o.Host, r.Host)
+}
+
+// origin 返回本站的访问地址（WebAuthn、单点登录回调用）。
+func (s *Server) origin(r *http.Request) (origin, host string) {
+	if s.cfg.PublicURL != "" {
+		if p, err := url.Parse(s.cfg.PublicURL); err == nil {
+			return p.Scheme + "://" + p.Host, p.Host
+		}
+	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	if o := r.Header.Get("Origin"); o != "" && s.sameOrigin(r) {
+		if p, err := url.Parse(o); err == nil {
+			return p.Scheme + "://" + p.Host, p.Host
+		}
+	}
+	return scheme + "://" + r.Host, r.Host
+}
+
+// clientIP 返回真实客户端地址：只有直连方是可信代理时才看 X-Forwarded-For，并从右往左取第一个不可信的地址。
+func (s *Server) clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil || !s.trusted(addr) {
+		return host
+	}
+	parts := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	for i := len(parts) - 1; i >= 0; i-- {
+		a, err := netip.ParseAddr(strings.TrimSpace(parts[i]))
+		if err != nil {
+			break
+		}
+		if !s.trusted(a) {
+			return a.String()
+		}
+	}
+	return host
+}
+
+func (s *Server) trusted(a netip.Addr) bool {
+	a = a.Unmap()
+	for _, p := range s.cfg.TrustedProxies {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) secure(r *http.Request) bool {
+	return r.TLS != nil || strings.HasPrefix(s.cfg.PublicURL, "https://")
+}
+
+// ---- 响应 ----
+
+type apiError struct {
+	status int
+	code   string
+	msg    string
+}
+
+func (e *apiError) Error() string { return e.msg }
+
+func badRequest(msg string) error { return &apiError{http.StatusBadRequest, "bad_request", msg} }
+
+func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
+	var ae *apiError
+	var mbe *http.MaxBytesError
+	switch {
+	case errors.As(err, &ae):
+		writeErr(w, ae.status, ae.code, ae.msg)
+	case errors.As(err, &mbe):
+		writeErr(w, http.StatusRequestEntityTooLarge, "too_large", "请求太大")
+	case errors.Is(err, access.ErrDenied):
+		writeErr(w, http.StatusForbidden, "forbidden", "没有权限")
+	case errors.Is(err, linksign.ErrBadSignature):
+		writeErr(w, http.StatusForbidden, "bad_signature", err.Error())
+	case errors.Is(err, driver.ErrNotFound), errors.Is(err, share.ErrNotFound), errors.Is(err, task.ErrNotFound):
+		writeErr(w, http.StatusNotFound, "not_found", err.Error())
+	case errors.Is(err, driver.ErrExists), errors.Is(err, share.ErrIDTaken):
+		writeErr(w, http.StatusConflict, "exists", err.Error())
+	case errors.Is(err, driver.ErrNotSupported):
+		writeErr(w, http.StatusNotImplemented, "not_supported", err.Error())
+	case errors.Is(err, vfs.ErrMountPoint), errors.Is(err, vfs.ErrVirtual), errors.Is(err, share.ErrBadID), errors.Is(err, archive.ErrUnsupported), errors.Is(err, archive.ErrEncrypted):
+		writeErr(w, http.StatusBadRequest, "bad_target", err.Error())
+	case errors.Is(err, vfs.ErrBroken):
+		writeErr(w, http.StatusBadGateway, "storage_error", err.Error())
+	case errors.Is(err, auth.ErrRateLimit):
+		writeErr(w, http.StatusTooManyRequests, "rate_limited", err.Error())
+	case errors.Is(err, auth.ErrBadLogin), errors.Is(err, auth.ErrBadSetup), errors.Is(err, auth.ErrBadCode), errors.Is(err, auth.ErrTicket),
+		errors.Is(err, auth.ErrVerification), errors.Is(err, auth.ErrCeremony):
+		writeErr(w, http.StatusUnauthorized, "bad_login", err.Error())
+	case errors.Is(err, auth.ErrSetupDone), errors.Is(err, auth.ErrNameTaken):
+		writeErr(w, http.StatusConflict, "conflict", err.Error())
+	case errors.Is(err, auth.ErrBadName), errors.Is(err, auth.ErrWeakPassword), errors.Is(err, auth.ErrNoPasskey), errors.Is(err, auth.ErrTOTPPending):
+		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+	default:
+		if r.Context().Err() != nil {
+			return // 客户端已经断开
+		}
+		s.Log.Warn("请求失败", "path", r.URL.Path, "err", err)
+		writeErr(w, http.StatusBadGateway, "upstream", err.Error())
+	}
+}
+
+func writeErr(w http.ResponseWriter, status int, code, msg string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": code, "message": msg}})
+}
+
+func writeJSON(w http.ResponseWriter, v any) error {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	return json.NewEncoder(w).Encode(v)
+}
+
+func readJSON(r *http.Request, v any) error {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			return err
+		}
+		return badRequest("请求格式不对")
+	}
+	return nil
+}
+
+func pathID(r *http.Request) (int64, error) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, badRequest("编号不对")
+	}
+	return id, nil
+}
+
+// ---- 静态资源和外观 ----
+
+// handleThemeCSS 返回站点的自定义样式。所有页面（登录、文件、管理、分享）都通过同一个外壳引用它，
+// 所以直接打开任何一个地址都会套用自定义样式。
+func (s *Server) handleThemeCSS(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	if r.URL.Query().Get("v") == "" {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
+	io.WriteString(w, s.Settings.Site().CustomCSS)
+}
+
+func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.Static == nil {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		io.WriteString(w, "前端还没有构建：在 web 目录运行 npm run build，或者用开发模式访问前端开发服务器。\n")
+		return
+	}
+	p := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+	if p != "" && p != "index.html" {
+		if st, err := fs.Stat(s.Static, p); err == nil && !st.IsDir() {
+			if strings.HasPrefix(p, "assets/") {
+				// 文件名带内容哈希，内容变了地址就变，可以一直缓存。
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else {
+				// 图标这类不带哈希的文件：缓存一天，换版本后最多晚一天更新。
+				w.Header().Set("Cache-Control", "public, max-age=86400")
+			}
+			if s.gz.serve(w, r, p) {
+				return
+			}
+			http.ServeFileFS(w, r, s.Static, p)
+			return
+		}
+		// 构建产物目录里不存在的资源直接 404；其余路径（目录名里可能带点）都回退到页面。
+		if strings.HasPrefix(p, "assets/") {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	s.serveIndex(w, r)
+}
+
+// serveIndex 返回唯一的页面外壳：注入站点名和自定义样式的链接（带版本号，改了设置立即生效）。
+// 页面外壳每次按设置现拼，所以不进 gzipFiles 的缓存，按需现压（只有几 KB）。
+func (s *Server) serveIndex(w http.ResponseWriter, r *http.Request) {
+	site := s.Settings.Site()
+	page := s.index
+	link := `<link rel="stylesheet" href="/theme.css?v=` + strconv.FormatInt(s.Settings.Revision(), 36) + `">`
+	page = bytes.Replace(page, []byte("</head>"), []byte(link+"</head>"), 1)
+	title := site.Title
+	if title == "" {
+		title = "​" // 空标题时浏览器会显示地址；放一个零宽字符，标签页上什么都不露
+	}
+	page = bytes.Replace(page, []byte("<title>Lumibox</title>"), []byte("<title>"+html.EscapeString(title)+"</title>"), 1)
+	// 设了站点标志就用它做浏览器标签的图标。
+	if v := s.Settings.LogoVersion(); v > 0 {
+		page = bytes.Replace(page, []byte(`<link rel="icon" type="image/svg+xml" href="/blank.svg" />`),
+			[]byte(`<link rel="icon" type="image/png" href="/api/v1/site/logo?v=`+strconv.FormatInt(v, 36)+`" />`), 1)
+	}
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Add("Vary", "Accept-Encoding")
+	if acceptsGzip(r) {
+		writeGzipped(w, r, "text/html; charset=utf-8", gzipBytes(page, gzip.DefaultCompression))
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Write(page)
+}
+
+// cookie 生成会话 cookie。
+func (s *Server) cookie(r *http.Request, value string, maxAge time.Duration) *http.Cookie {
+	return &http.Cookie{
+		Name: sessionCookie, Value: value, Path: "/", HttpOnly: true, Secure: s.secure(r),
+		SameSite: http.SameSiteLaxMode, MaxAge: int(maxAge.Seconds()),
+	}
+}
+
+// changed 在写操作之后调用：更新搜索索引。
+func (s *Server) changed(global string) {
+	if s.Search == nil {
+		return
+	}
+	go func() {
+		ctx := contextBackground()
+		if it, err := s.FS.Stat(ctx, global); err == nil {
+			s.Search.Upsert(global, it.IsDir, it.Size, it.ModTime)
+		} else {
+			s.Search.Remove(global)
+		}
+	}()
+}

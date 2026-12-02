@@ -1,0 +1,119 @@
+// 预览浮层：全屏的深色玻璃底，顶部栏有文件名、预览器切换、下载和关闭；Esc 关闭，左右方向键切换同目录的同类文件。
+import { Select } from "../components/Select";
+import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from "react";
+import { ChevronLeft, ChevronRight, Download, X } from "lucide-react";
+import { useT } from "../i18n";
+import { FileIcon } from "../fileicon";
+import { fmtSize } from "../components/ui";
+import { Failed, Loading } from "./common";
+import { HostContext, type PreviewHost } from "./host";
+import { lazyOf, pickPreviewers } from "./index";
+import type { PreviewProps } from "./types";
+import { sameKind } from "./util";
+import "./previews.css";
+
+export function PreviewDialog({ onClose, ...props }: PreviewProps & { onClose: () => void }) {
+  const t = useT();
+  const { item, path, downloadURL, siblings, open } = props;
+  const list = useMemo(() => pickPreviewers(item), [item]);
+  const [key, setKey] = useState(list[0].key);
+  // 换了文件：如果当前预览器还适用就保留，否则回到首选。
+  useEffect(() => {
+    setKey((k) => (list.some((p) => p.key === k) ? k : list[0].key));
+  }, [list]);
+  const current = list.find((p) => p.key === key) ?? list[0];
+  const Comp = lazyOf(current);
+
+  const dirty = useRef<(() => boolean) | null>(null);
+  const ownArrows = useRef(false);
+  const host = useMemo<PreviewHost>(() => ({
+    setDirty: (f) => { dirty.current = f; },
+    setOwnArrows: (v) => { ownArrows.current = v; },
+  }), []);
+  const canLeave = useCallback(() => !dirty.current?.() || confirm(t("有没保存的改动，确定离开吗？")), [t]);
+
+  const close = useCallback(() => { if (canLeave()) onClose(); }, [canLeave, onClose]);
+
+  // 同类文件：和当前预览器匹配的同目录文件。
+  const peers = useMemo(() => sameKind(siblings, current.key === "download" ? () => false : current.match), [siblings, current]);
+  const idx = peers.findIndex((p) => p.name === item.name);
+  const go = useCallback((d: number) => {
+    if (idx < 0 || !peers.length) return;
+    const next = peers[(idx + d + peers.length) % peers.length];
+    if (next.name !== item.name && canLeave()) open(next.name);
+  }, [idx, peers, item.name, canLeave, open]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if (e.key === "Escape") {
+        // 全屏时 Esc 交给浏览器退出全屏。
+        if (document.fullscreenElement) return;
+        e.preventDefault();
+        close();
+        return;
+      }
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      if (ownArrows.current || e.altKey || e.ctrlKey || e.metaKey) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.closest(".cm-editor"))) return;
+      e.preventDefault();
+      go(e.key === "ArrowLeft" ? -1 : 1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [close, go]);
+
+  // 关闭页面前，有没保存的改动时让浏览器提醒。
+  useEffect(() => {
+    const onBefore = (e: BeforeUnloadEvent) => { if (dirty.current?.()) e.preventDefault(); };
+    window.addEventListener("beforeunload", onBefore);
+    return () => window.removeEventListener("beforeunload", onBefore);
+  }, []);
+
+  const switchTo = (k: string) => { if (k !== key && canLeave()) { dirty.current = null; setKey(k); } };
+
+  return (
+    <div className="pv-wrap" role="dialog" aria-modal="true" aria-label={item.name}>
+      <header className="pv-top">
+        <FileIcon item={item} />
+        <div className="pv-title">
+          <b className="ellipsis" title={path}>{item.name}</b>
+          <span className="muted num">{fmtSize(item.size)}{peers.length > 1 && idx >= 0 ? ` · ${idx + 1} / ${peers.length}` : ""}</span>
+        </div>
+        {peers.length > 1 && idx >= 0 && <>
+          <button className="icon-btn sm" onClick={() => go(-1)} aria-label={t("上一个")} title={t("上一个")}><ChevronLeft /></button>
+          <button className="icon-btn sm" onClick={() => go(1)} aria-label={t("下一个")} title={t("下一个")}><ChevronRight /></button>
+        </>}
+        {list.length > 1 && (
+          <Select className="select pv-picker" value={current.key} onChange={(e) => switchTo(e.target.value)} aria-label={t("打开方式")} title={t("打开方式")}>
+            {list.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
+          </Select>
+        )}
+        <a className="btn sm" href={downloadURL} download={item.name}><Download />{t("下载")}</a>
+        <button className="icon-btn" onClick={close} aria-label={t("关闭")} title={t("关闭")}><X /></button>
+      </header>
+      <main className="pv-body">
+        <HostContext.Provider value={host}>
+          <Boundary key={current.key + "\n" + path} downloadURL={downloadURL} name={item.name}>
+            <Suspense fallback={<Loading />}>
+              <Comp {...props} />
+            </Suspense>
+          </Boundary>
+        </HostContext.Provider>
+      </main>
+    </div>
+  );
+}
+
+export default PreviewDialog;
+
+class Boundary extends Component<{ children: ReactNode; downloadURL: string; name: string }, { error: unknown }> {
+  state = { error: null as unknown };
+  static getDerivedStateFromError(error: unknown) { return { error }; }
+  componentDidCatch(error: unknown, info: ErrorInfo) { console.error("预览失败", error, info.componentStack); }
+  render() {
+    if (this.state.error) return <Failed error={this.state.error} downloadURL={this.props.downloadURL} name={this.props.name} />;
+    return this.props.children;
+  }
+}

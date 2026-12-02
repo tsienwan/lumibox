@@ -1,0 +1,161 @@
+# Lumibox
+
+[English](README.md) | **简体中文**
+
+**自托管的文件之家。** Lumibox 把本地目录、对象存储和各家网盘挂到同一棵目录树下，在一个地方浏览、预览、分享和搬运所有文件；还可以在任意存储上加一层兼容 rclone 的加密。
+
+![深色主题下的文件列表](docs/images/screenshots/zh-CN/files-dark.jpg)
+
+名字来自 lumi（光）和 box（盒子）：一只发光的盒子。
+
+当前版本：**v0.1.0**（见 [CHANGELOG.md](CHANGELOG.md)）。项目还很年轻，在通过外部安全审查之前，请放在 HTTPS 后面使用，并定期备份数据目录。
+
+## 功能
+
+| 方面 | 能做什么 |
+| --- | --- |
+| 存储 | 本地目录；S3 兼容对象存储，以及 Amazon S3、Cloudflare R2、Backblaze B2、Wasabi、DigitalOcean Spaces、MinIO、阿里云 OSS、腾讯云 COS、七牛云 Kodo、华为云 OBS 的预设；WebDAV、SFTP、FTP、SMB；OneDrive（含世纪互联和 SharePoint）、Google Drive、Dropbox、阿里云盘开放平台、百度网盘、夸克网盘、115、123 云盘、天翼云盘、另一台 OpenList / AList；别名（把几个目录合成一个）。凭据加密保存，保存后不再显示。每个存储可以设自己的图标和颜色 |
+| 加密存储 | 套在任意存储上的加密层，兼容 rclone crypt（rclone 能直接读写同一个目录）。文件名和内容在服务器上加密后才写进网盘；新建加密存储时自动生成随机盐，表单上可以一键生成随机长口令 |
+| 在线预览 | 视频（HLS、字幕、续播、清晰度切换、外部播放器；阿里云盘、夸克、115、百度网盘的转码画质）、音频（歌词、封面）、图片（含 HEIC）、PDF、Word / Excel、Markdown、代码、文本（自动识别编码，可在线编辑）、压缩包浏览（zip、7z、rar、tar）。加密的文件照样预览，加密的视频也能拖动进度条 |
+| 文件管理 | 列表和网格视图、全选、右键菜单和详情、拖拽上传文件夹、分片断点续传、跨存储复制和移动（后台任务；剪切或复制后粘贴，也可以拖到文件夹或路径上）、批量重命名、解压、搜索（中文按子串匹配）、离线下载（aria2、qBittorrent、Transmission、内置下载） |
+| 分享 | 密码、有效期、访问次数上限、是否允许下载和预览 |
+| 权限 | 用户和组、按路径的授权规则（取最长前缀，拒绝优先）、存储可以只给指定的组用、目录密码、隐藏规则、说明文件（逐字段继承）、访客 |
+| 登录 | 两步验证（动态码、恢复码）、Passkey、OIDC 单点登录；WebDAV 只能用应用密码，不会绕过两步验证。登录页不显示程序名和标识 |
+| AI 客户端（MCP） | 内置 MCP 服务：用单独的令牌让 AI 浏览、搜索、读写、整理文件，管理分享和任务 |
+| 下载 | 签名链接（独立密钥、默认会过期、可以一次作废）、302 跳转和服务器代理、WebDAV 服务 |
+| 运维 | 备份和还原（凭据用备份口令重新加密，换机器也能还原）、验签后自我升级（自动或手动）、自定义站点名和标志、自定义样式、静态资源 gzip 压缩、深色和浅色主题、简体中文和英文 |
+
+## 截图
+
+截图来自演示实例。
+
+| **右键菜单** | **详情** |
+| --- | --- |
+| ![存储上的右键菜单](docs/images/screenshots/zh-CN/context-menu.jpg) | ![加密存储的详情](docs/images/screenshots/zh-CN/details.jpg) |
+| **存储** | **添加存储：按类型分组** |
+| ![存储列表](docs/images/screenshots/zh-CN/storages.jpg) | ![按类别分组的存储类型](docs/images/screenshots/zh-CN/storage-types.jpg) |
+| **网格视图** | **播放加密存储里的视频** |
+| ![浅色主题下的网格视图](docs/images/screenshots/zh-CN/grid-light.jpg) | ![播放加密保存的视频](docs/images/screenshots/zh-CN/encrypted-video.jpg) |
+
+<p align="center"><img src="docs/images/screenshots/zh-CN/mobile.jpg" alt="手机上的 Lumibox" width="300"></p>
+
+## 快速开始（Docker）
+
+官方镜像发布在 GitHub Container Registry，支持 linux/amd64 和 linux/arm64：`ghcr.io/tsienwan/lumibox:0.1.0`。`0` 和 `latest` 两个标签总是指向最新版本；想手动控制升级，就在生产环境里写死具体版本。
+
+```bash
+mkdir -p ~/lumibox && cd ~/lumibox
+curl -fsSLO https://raw.githubusercontent.com/tsienwan/lumibox/main/docker-compose.yml
+docker compose up -d
+docker compose logs lumibox
+```
+
+日志里会打印一次性的初始化链接（`http://…/@setup#…`），打开它创建管理员。链接只能用一次，服务重启后失效，重启一下就会打印新的。然后在“存储”里添加存储。
+
+- 这份 compose 文件把数据放在 `lumibox-data` 卷里，只监听 `127.0.0.1:8650`。服务器在远端时，先开一条 SSH 隧道：`ssh -L 8650:127.0.0.1:8650 user@your-server`。
+- 要访问宿主机上的目录，把它挂进容器（例如 `/srv/files:/mnt/files`），再在“存储”里添加“本地目录”，目录填 `/mnt/files`。
+- 镜像里只有静态链接的程序（没有 shell），以 uid 65532 运行，数据放在 `/data`，带健康检查（`lumibox healthcheck`）。
+
+### 用 HTTPS 访问
+
+在 Lumibox 前面放一个提供 TLS 的反向代理，把 compose 文件里的 `LUMIBOX_PUBLIC_URL` 改成对外的地址（例如 `https://files.example.com`），再运行一次 `docker compose up -d`。用 Caddy 的话，整个站点配置就是：
+
+```
+files.example.com {
+    reverse_proxy 127.0.0.1:8650
+}
+```
+
+反向代理在另一个容器里时，还要把它的地址填进 `LUMIBOX_TRUSTED_PROXIES`，这样才会采信 `X-Forwarded-For`。
+
+### 备份
+
+备份整个数据目录：里面有数据库，以及能解开所有凭据的主密钥。想把主密钥和数据分开保管，就自己生成（`openssl rand -base64 32 > master.key`），让 uid 65532 能读，作为 secret 挂进去并设置 `LUMIBOX_MASTER_KEY_FILE`（见 `docker-compose.yml` 里的注释）。“设置 → 备份与还原”会把所有内容导出，凭据用备份口令重新加密，换一台机器也能还原。
+
+忘了密码：`docker compose exec -T lumibox lumibox admin reset-password <用户名>`，从标准输入读新密码。
+
+## 直接运行程序
+
+从[发布页](https://github.com/tsienwan/lumibox/releases)下载本平台的 `lumibox_<系统>_<架构>`（Linux 和 macOS 有 amd64、arm64，Windows 有 amd64），然后：
+
+```bash
+chmod +x lumibox_linux_amd64
+./lumibox_linux_amd64 -listen 127.0.0.1:8650 -data ./data
+```
+
+| 参数 | 环境变量 | 说明 |
+| --- | --- | --- |
+| `-listen` | `LUMIBOX_LISTEN` | 监听地址，默认 `127.0.0.1:8650` |
+| `-data` | `LUMIBOX_DATA` | 数据目录，默认 `data` |
+| `-public-url` | `LUMIBOX_PUBLIC_URL` | 对外地址，例如 `https://files.example.com`，用于来源校验和安全 Cookie |
+| `-trusted-proxies` | `LUMIBOX_TRUSTED_PROXIES` | 信任的反向代理地址或网段，逗号分隔；只采信它们的 `X-Forwarded-For` |
+| | `LUMIBOX_MASTER_KEY_FILE` | 凭据库主密钥文件。不设置时自动生成在数据目录里，建议移到别处 |
+
+发布页上的 `SHA256SUMS` 列出了每个文件的校验值。忘了密码：`lumibox admin -data ./data reset-password <用户名>`。
+
+## 升级
+
+“设置 → 更新”显示当前版本和发布页上的最新版本，有“检查更新”按钮，并且可以选择升级方式：
+
+- **手动升级**（默认）：每 6 小时检查一次，有新版本只在这里提示，管理员点“立即升级”才开始。
+- **自动升级**：每 6 小时检查一次，有新版本就自动升级。
+
+升级时下载发布页上本平台的程序和它的签名（`.sig`），用构建时编译进来的发布公钥校验签名，再确认程序自己报告的版本就是发布页上的版本，都通过后才放进数据目录的 `update/` 下，优雅停下服务、原地切换过去。原来的程序文件不会被改动：以后每次启动时，原来的程序会重新校验新版本再接力过去，所以容器重建后仍然是升级过的版本。如果新版本没能启动，下次启动时会丢掉它、继续用原来的版本。数据目录要允许执行程序（不能用 `noexec` 挂载）。
+
+只有官方发布的构建能自我升级（Linux 和 macOS）。自己编译的版本、开发版和 Windows 版能检查更新，但要手动替换。升级后，已经打开的页面请强制刷新（`Ctrl+F5`）。
+
+## 让 AI 客户端管理文件（MCP）
+
+Lumibox 自带一个 MCP 服务（Streamable HTTP），地址是 `https://你的地址/mcp`。在“设置 → 应用接入 → MCP（AI 客户端）”里新建令牌，可以限定目录、只读和有效期，随时吊销。令牌只能用于 MCP，权限不会超过创建它的用户。
+
+```json
+{
+  "mcpServers": {
+    "lumibox": {
+      "type": "http",
+      "url": "https://files.example.com/mcp",
+      "headers": { "Authorization": "Bearer lbx_…" }
+    }
+  }
+}
+```
+
+提供的工具：浏览、查看信息、搜索、读取文件（1 MiB 以内）、获取下载链接；新建目录、写入文件（32 MiB 以内）、重命名、复制、移动、删除、离线下载；管理分享和任务。管理员创建令牌时勾选“允许修改设置”后，还可以读写站点、访客、链接、任务和搜索相关的设置，启用或停用存储，重建搜索索引、作废全部签名链接。任何工具都碰不到凭据，普通用户的令牌不能访问设了访问密码的目录。
+
+## 文档
+
+| 文档 | 内容 |
+| --- | --- |
+| [docs/api.md](docs/api.md) | HTTP 接口 |
+| [docs/design.md](docs/design.md) | 设计：存储驱动、下载和签名链接、加密、权限、任务、预览，以及和设计不一样的地方 |
+| [CHANGELOG.md](CHANGELOG.md) | 变更记录 |
+| [SECURITY.md](SECURITY.md) | 如何私下报告安全问题 |
+| [AGENTS.md](AGENTS.md) | 项目规则，人和 AI 编码助手都要遵守 |
+
+## 开发
+
+```bash
+cd web && npm ci && npm run build && cd ..   # 构建前端（会编译进程序）
+go run ./cmd/lumibox -dev                    # 开发模式，只能监听本机
+go test ./...
+go run ./tools/hygiene                       # 仓库卫生：密钥、非保留 IP、非示例域名
+go run ./tools/i18n                          # 漏译检查
+cd web && npm run dev                        # 前端热更新
+```
+
+用 `git config core.hooksPath .githooks` 打开提交前检查。构建只需要 Go 和 Node，`CGO_ENABLED=0` 可以构建。项目规则（安全约束、兼容、仓库卫生、多语言、版本）写在 [AGENTS.md](AGENTS.md)；`CLAUDE.md` 给 Claude Code 引入同一份规则。
+
+发布时推一个 `vX.Y.Z` 标签：[发布流程](.github/workflows/release.yml)会构建各平台程序、用发布私钥签名、连同 `SHA256SUMS` 发布，并推送多架构镜像。
+
+## 已知限制
+
+- 网盘驱动（OneDrive、Google Drive、Dropbox、阿里云盘、百度、夸克、115、123 云盘、天翼云盘）只对模拟服务器测试过，没有对真实账号验证。
+- WebDAV 锁存在内存里，重启后会丢；内置 HTTP 离线下载重启后会从头下载。
+- 有密码的压缩包不能在线浏览和解压；PPT 只能下载。
+- 服务端只输出中文原文，界面在显示时翻译。
+
+## 许可证
+
+[AGPL-3.0-only](LICENSE)。功能参照 [OpenList](https://github.com/OpenListTeam/OpenList)，与它没有隶属关系。
+
+界面里各存储服务的图标只用来标明是哪家服务，商标归各自所有者：都按同一规格重新制作成 SVG，依据是 [Simple Icons](https://simpleicons.org)（CC0）、各家发布的矢量标志（包括 AWS Architecture Icons 和 Wikimedia Commons 上的官方标志），没有公开矢量图的照官方应用图标重画。

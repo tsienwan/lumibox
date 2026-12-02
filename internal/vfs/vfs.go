@@ -1,0 +1,499 @@
+// Package vfs 把各个存储挂到同一棵目录树上：路径解析、虚拟目录、目录缓存，以及文件操作的统一入口。
+// 上层只认全局路径（/存储/目录/文件），不直接碰驱动。
+package vfs
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"path"
+	"runtime/debug"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/sync/singleflight"
+
+	"github.com/tsienwan/lumibox/internal/driver"
+	"github.com/tsienwan/lumibox/internal/secrets"
+)
+
+// 错误。
+var (
+	ErrNotFound   = driver.ErrNotFound
+	ErrMountPoint = errors.New("这是挂载点，请到“存储”里修改")
+	ErrVirtual    = errors.New("这里没有挂载存储，不能写入")
+	ErrBroken     = errors.New("存储没有正常加载")
+)
+
+// Item 是目录里的一项。
+type Item struct {
+	driver.Entry
+	// Mount 不为空表示这一项是挂载点或通往挂载点的中间层（虚拟目录）。
+	Mount   bool   `json:"mount,omitempty"`
+	Virtual bool   `json:"virtual,omitempty"`
+	Status  string `json:"status,omitempty"` // 挂载点的存储状态
+	Driver  string `json:"driver,omitempty"` // 挂载点的存储类型（界面上显示对应的图标）
+	// DriverName 是存储类型的显示名（中文原文，界面显示时翻译）；普通用户和访客拿不到存储类型列表，所以随列表带上。
+	DriverName string `json:"driver_name,omitempty"`
+	Icon       string `json:"icon,omitempty"` // 挂载点的自定义图标，空表示按存储类型
+}
+
+// Manager 管理全部存储。
+type Manager struct {
+	db      *sql.DB
+	secrets *secrets.Store
+	log     *slog.Logger
+	http    *http.Client
+
+	mu   sync.RWMutex
+	tree *tree
+	byID map[int64]*Mount
+
+	cache *dirCache
+	sf    singleflight.Group
+}
+
+// New 创建存储管理器（还没加载存储，调用 Reload）。
+func New(db *sql.DB, sec *secrets.Store, log *slog.Logger) *Manager {
+	return &Manager{db: db, secrets: sec, log: log, http: newHTTPClient(), tree: newTree(), byID: map[int64]*Mount{}, cache: newDirCache()}
+}
+
+// Reload 从数据库重新加载全部存储。配置没变的存储也会重建（第一版足够简单可靠）。
+func (m *Manager) Reload(ctx context.Context) {
+	rows, err := m.loadRows()
+	if err != nil {
+		m.log.Error("加载存储列表失败", "err", err)
+		return
+	}
+	t := newTree()
+	byID := map[int64]*Mount{}
+	for _, r := range rows {
+		mt := &Mount{ID: r.id, Path: r.mountPath, Slug: r.driver, Icon: r.icon, CacheTTL: time.Duration(r.cacheTTL) * time.Second}
+		byID[r.id] = mt
+		if r.disabled {
+			mt.Status = StatusDisabled
+			continue
+		}
+		m.initMount(ctx, mt, r)
+		t.insert(mt)
+	}
+	m.mu.Lock()
+	old := m.byID
+	m.tree, m.byID = t, byID
+	m.mu.Unlock()
+	m.cache.clear()
+	for _, mt := range old {
+		if mt.Driver != nil {
+			go func(d driver.Driver) {
+				defer func() { recover() }()
+				d.Close()
+			}(mt.Driver)
+		}
+	}
+}
+
+// initMount 初始化一个存储。驱动的 panic 会被兜住，存储标记为出错，不影响别的存储。
+func (m *Manager) initMount(ctx context.Context, mt *Mount, r storageRow) {
+	info, ok := driver.Lookup(r.driver)
+	if !ok {
+		mt.Status, mt.Error = StatusError, "不认识的存储类型："+r.driver
+		return
+	}
+	mt.Info = info
+	if info.NoCache {
+		mt.CacheTTL = 0
+	}
+	d := info.New()
+	e := &env{m: m, id: r.id, info: info, config: r.config, log: m.log.With("storage", r.id, "driver", r.driver)}
+	err := func() (err error) {
+		defer func() {
+			if p := recover(); p != nil {
+				m.log.Error("存储初始化时崩溃", "storage", r.id, "panic", p, "stack", string(debug.Stack()))
+				err = fmt.Errorf("驱动崩溃：%v", p)
+			}
+		}()
+		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		return d.Init(cctx, e)
+	}()
+	if err != nil {
+		mt.Status, mt.Error = StatusError, err.Error()
+		m.log.Warn("存储加载失败", "storage", r.id, "mount", r.mountPath, "err", err)
+		return
+	}
+	mt.Driver, mt.Status = d, StatusOK
+}
+
+// resolve 找到路径所在的存储和存储内路径。
+func (m *Manager) resolve(p string) (*Mount, string) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.tree.lookup(p)
+}
+
+func (m *Manager) usable(mt *Mount) error {
+	if mt == nil {
+		return ErrVirtual
+	}
+	if mt.Status != StatusOK || mt.Driver == nil {
+		if mt.Error != "" {
+			return fmt.Errorf("%w：%s", ErrBroken, mt.Error)
+		}
+		return ErrBroken
+	}
+	return nil
+}
+
+// List 列出目录：存储里的内容加上挂载树上的虚拟目录，同名时挂载点优先。
+func (m *Manager) List(ctx context.Context, p string, refresh bool) ([]Item, error) {
+	p = Clean(p)
+	m.mu.RLock()
+	virt, isNode := m.tree.virtualChildren(p)
+	mt, inner := m.tree.lookup(p)
+	var virtItems []Item
+	for _, name := range virt {
+		it := Item{Entry: driver.Entry{Name: name, IsDir: true}, Virtual: true}
+		if n := m.tree.child(p, name); n != nil && n.mount != nil {
+			it.Mount, it.Virtual, it.Status, it.Driver, it.Icon = true, false, n.mount.Status, n.mount.Slug, n.mount.Icon
+			if info, ok := driver.Lookup(n.mount.Slug); ok {
+				it.DriverName = info.Name
+			}
+		}
+		virtItems = append(virtItems, it)
+	}
+	m.mu.RUnlock()
+
+	var real []driver.Entry
+	if mt != nil {
+		if err := m.usable(mt); err != nil {
+			if !isNode || len(virtItems) == 0 {
+				return nil, err
+			}
+		} else {
+			ents, err := m.listMount(ctx, mt, inner, refresh)
+			if err != nil {
+				if !isNode {
+					return nil, err
+				}
+				m.log.Warn("列目录失败", "path", p, "err", err)
+			}
+			real = ents
+		}
+	} else if !isNode {
+		return nil, ErrNotFound
+	}
+	seen := map[string]bool{}
+	out := make([]Item, 0, len(real)+len(virtItems))
+	for _, v := range virtItems {
+		seen[v.Name] = true
+		out = append(out, v)
+	}
+	for _, e := range real {
+		if !seen[e.Name] {
+			out = append(out, Item{Entry: e})
+		}
+	}
+	return out, nil
+}
+
+func (m *Manager) listMount(ctx context.Context, mt *Mount, inner string, refresh bool) ([]driver.Entry, error) {
+	key := fmt.Sprintf("%d:%s", mt.ID, inner)
+	if mt.CacheTTL > 0 && !refresh {
+		if ents, ok := m.cache.get(key); ok {
+			return ents, nil
+		}
+	}
+	v, err, _ := m.sf.Do("list:"+key, func() (any, error) {
+		ents, err := mt.Driver.List(ctx, driver.Ref{Path: inner})
+		if err != nil {
+			return nil, err
+		}
+		if mt.CacheTTL > 0 {
+			m.cache.put(key, ents, mt.CacheTTL)
+		}
+		return ents, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return v.([]driver.Entry), nil
+}
+
+// Stat 取单个对象的信息。
+func (m *Manager) Stat(ctx context.Context, p string) (Item, error) {
+	p = Clean(p)
+	m.mu.RLock()
+	_, isNode := m.tree.virtualChildren(p)
+	mt, inner := m.tree.lookup(p)
+	m.mu.RUnlock()
+	name := path.Base(p)
+	if p == "/" {
+		name = ""
+	}
+	if mt == nil || (isNode && inner == "/") || m.usable(mt) != nil {
+		if isNode {
+			return Item{Entry: driver.Entry{Name: name, IsDir: true}, Virtual: mt == nil || inner != "/", Mount: mt != nil && inner == "/"}, nil
+		}
+		if mt == nil {
+			return Item{}, ErrNotFound
+		}
+		return Item{}, m.usable(mt)
+	}
+	if st, ok := mt.Driver.(driver.Stater); ok {
+		e, err := st.Stat(ctx, driver.Ref{Path: inner})
+		if err != nil {
+			if isNode && errors.Is(err, driver.ErrNotFound) {
+				return Item{Entry: driver.Entry{Name: name, IsDir: true}, Virtual: true}, nil
+			}
+			return Item{}, err
+		}
+		e.Name = name
+		return Item{Entry: e}, nil
+	}
+	ents, err := m.listMount(ctx, mt, path.Dir(inner), false)
+	if err != nil {
+		return Item{}, err
+	}
+	for _, e := range ents {
+		if e.Name == name {
+			return Item{Entry: e}, nil
+		}
+	}
+	if isNode {
+		return Item{Entry: driver.Entry{Name: name, IsDir: true}, Virtual: true}, nil
+	}
+	return Item{}, ErrNotFound
+}
+
+// Opened 是打开后的文件。
+type Opened struct {
+	Link      *driver.Link
+	ProxyOnly bool
+	Name      string
+}
+
+// Open 取文件的访问方式。
+func (m *Manager) Open(ctx context.Context, p string, opt driver.OpenOptions) (*Opened, error) {
+	p = Clean(p)
+	mt, inner := m.resolve(p)
+	if err := m.usable(mt); err != nil {
+		return nil, err
+	}
+	if mt.Info.ProxyOnly {
+		opt.Redirect = false
+	}
+	l, err := mt.Driver.Open(ctx, driver.Ref{Path: inner}, opt)
+	if err != nil {
+		return nil, err
+	}
+	if l.URL == "" && l.Reader == nil {
+		return nil, errors.New("驱动没有返回可用的链接")
+	}
+	return &Opened{Link: l, ProxyOnly: mt.Info.ProxyOnly || l.URL == "", Name: path.Base(p)}, nil
+}
+
+// writeTarget 找到可写的存储；挂载点本身和虚拟目录不能作为被修改的对象。
+func (m *Manager) writeTarget(p string, self bool) (*Mount, string, error) {
+	p = Clean(p)
+	m.mu.RLock()
+	_, isNode := m.tree.virtualChildren(p)
+	mt, inner := m.tree.lookup(p)
+	m.mu.RUnlock()
+	if self && (isNode || p == "/") {
+		if mt != nil && inner == "/" {
+			return nil, "", ErrMountPoint
+		}
+		return nil, "", ErrVirtual
+	}
+	if err := m.usable(mt); err != nil {
+		return nil, "", err
+	}
+	return mt, inner, nil
+}
+
+func (m *Manager) invalidate(mt *Mount, innerDir string) {
+	m.cache.dropPrefix(fmt.Sprintf("%d:%s", mt.ID, innerDir))
+}
+
+// Writable 报告目录 p 能不能写入（落在一个正常加载的存储里）。虚拟目录不能写。
+func (m *Manager) Writable(p string) bool {
+	_, _, err := m.writeTarget(p, false)
+	return err == nil
+}
+
+// Mkdir 新建目录。
+func (m *Manager) Mkdir(ctx context.Context, parent, name string) (Item, error) {
+	mt, inner, err := m.writeTarget(parent, false)
+	if err != nil {
+		return Item{}, err
+	}
+	mk, ok := mt.Driver.(driver.Mkdirer)
+	if !ok {
+		return Item{}, driver.ErrNotSupported
+	}
+	e, err := mk.Mkdir(ctx, driver.Ref{Path: inner}, strings.TrimSpace(name))
+	m.invalidate(mt, inner)
+	return Item{Entry: e}, err
+}
+
+// Rename 改名。
+func (m *Manager) Rename(ctx context.Context, p, newName string) (Item, error) {
+	mt, inner, err := m.writeTarget(p, true)
+	if err != nil {
+		return Item{}, err
+	}
+	rn, ok := mt.Driver.(driver.Renamer)
+	if !ok {
+		return Item{}, driver.ErrNotSupported
+	}
+	e, err := rn.Rename(ctx, driver.Ref{Path: inner}, strings.TrimSpace(newName))
+	m.invalidate(mt, path.Dir(inner))
+	return Item{Entry: e}, err
+}
+
+// Remove 删除文件或目录。
+func (m *Manager) Remove(ctx context.Context, p string) error {
+	mt, inner, err := m.writeTarget(p, true)
+	if err != nil {
+		return err
+	}
+	rm, ok := mt.Driver.(driver.Remover)
+	if !ok {
+		return driver.ErrNotSupported
+	}
+	err = rm.Remove(ctx, driver.Ref{Path: inner})
+	m.invalidate(mt, path.Dir(inner))
+	return err
+}
+
+// Put 上传文件到目录 dir。
+func (m *Manager) Put(ctx context.Context, dir string, up driver.Upload) (Item, error) {
+	mt, inner, err := m.writeTarget(dir, false)
+	if err != nil {
+		return Item{}, err
+	}
+	pt, ok := mt.Driver.(driver.Putter)
+	if !ok {
+		return Item{}, driver.ErrNotSupported
+	}
+	e, err := pt.Put(ctx, driver.Ref{Path: inner}, up)
+	m.invalidate(mt, inner)
+	return Item{Entry: e}, err
+}
+
+// Drivers 列出可用的驱动和它们的配置表单。
+type DriverView struct {
+	Slug     string         `json:"slug"`
+	Name     string         `json:"name"`
+	Category string         `json:"category"`
+	Fields   []driver.Field `json:"fields"`
+}
+
+// Drivers 返回全部驱动。
+func Drivers() []DriverView {
+	var out []DriverView
+	for _, i := range driver.All() {
+		out = append(out, DriverView{Slug: i.Slug, Name: i.Name, Category: string(i.Category), Fields: driver.Fields(i.Config)})
+	}
+	return out
+}
+
+// ---- 目录缓存 ----
+
+type dirCache struct {
+	mu sync.Mutex
+	m  map[string]cacheEntry
+}
+
+type cacheEntry struct {
+	ents []driver.Entry
+	exp  time.Time
+}
+
+func newDirCache() *dirCache { return &dirCache{m: map[string]cacheEntry{}} }
+
+func (c *dirCache) get(k string) ([]driver.Entry, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.m[k]
+	if !ok || time.Now().After(e.exp) {
+		delete(c.m, k)
+		return nil, false
+	}
+	return e.ents, true
+}
+
+func (c *dirCache) put(k string, ents []driver.Entry, ttl time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.m) > 5000 {
+		now := time.Now()
+		for key, e := range c.m {
+			if now.After(e.exp) {
+				delete(c.m, key)
+			}
+		}
+	}
+	c.m[k] = cacheEntry{ents: ents, exp: time.Now().Add(ttl)}
+}
+
+// dropPrefix 让某个目录及其下所有子目录的缓存失效。
+func (c *dirCache) dropPrefix(k string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	sub := strings.TrimSuffix(k, "/") + "/"
+	for key := range c.m {
+		if key == k || strings.HasPrefix(key, sub) {
+			delete(c.m, key)
+		}
+	}
+}
+
+func (c *dirCache) clear() {
+	c.mu.Lock()
+	c.m = map[string]cacheEntry{}
+	c.mu.Unlock()
+}
+
+// SortItems 按名字排序（目录在前），给需要稳定顺序的调用方用；界面上的排序在前端做。
+func SortItems(items []Item) {
+	sort.SliceStable(items, func(a, b int) bool {
+		if items[a].IsDir != items[b].IsDir {
+			return items[a].IsDir
+		}
+		return strings.ToLower(items[a].Name) < strings.ToLower(items[b].Name)
+	})
+}
+
+// VideoStreams 列出网盘转码好的清晰度；存储不支持时返回 nil。
+func (m *Manager) VideoStreams(ctx context.Context, p string) ([]driver.VideoStream, error) {
+	p = Clean(p)
+	mt, inner := m.resolve(p)
+	if err := m.usable(mt); err != nil {
+		return nil, err
+	}
+	vs, ok := mt.Driver.(driver.VideoStreamer)
+	if !ok {
+		return nil, nil
+	}
+	return vs.VideoStreams(ctx, driver.Ref{Path: inner})
+}
+
+// VideoSource 取某个清晰度的播放来源。
+func (m *Manager) VideoSource(ctx context.Context, p, key string) (*driver.VideoSource, error) {
+	p = Clean(p)
+	mt, inner := m.resolve(p)
+	if err := m.usable(mt); err != nil {
+		return nil, err
+	}
+	vs, ok := mt.Driver.(driver.VideoStreamer)
+	if !ok {
+		return nil, driver.ErrNotSupported
+	}
+	return vs.VideoSource(ctx, driver.Ref{Path: inner}, key)
+}

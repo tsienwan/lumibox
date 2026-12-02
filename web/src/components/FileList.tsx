@@ -1,0 +1,207 @@
+// 文件列表的两种展示（列表、网格），文件页和分享页共用。
+// 选择逻辑和操作都由调用方给：这里只负责展示、虚拟滚动、排序表头和右键 / 键盘菜单的触发。
+// 打开文件或文件夹都要双击（或在名字上按回车）；单击名字和单击这一行一样，只是选择。
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { ArrowDown, ArrowUp } from "lucide-react";
+import type { Item } from "../api";
+import { useT } from "../i18n";
+import { FileIcon, kindLabel } from "../fileicon";
+import { fmtSize, fmtTime } from "./ui";
+
+export type SortKey = "name" | "size" | "mtime";
+export interface SortState { key: SortKey; desc: boolean }
+
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+/** 目录在前，再按选定的列排。 */
+export function sortItems(items: Item[], sort: SortState): Item[] {
+  const out = [...items];
+  out.sort((a, b) => {
+    if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1;
+    let c = 0;
+    if (sort.key === "size") c = a.size - b.size;
+    else if (sort.key === "mtime") c = new Date(a.mtime).getTime() - new Date(b.mtime).getTime();
+    if (c === 0) c = collator.compare(a.name, b.name);
+    return sort.desc ? -c : c;
+  });
+  return out;
+}
+
+/** 解析目录设置里的默认排序（name / size / mtime，可加 :desc）。 */
+export function parseSort(s?: string): SortState | null {
+  if (!s) return null;
+  const [k, d] = s.split(":");
+  if (k !== "name" && k !== "size" && k !== "mtime") return null;
+  return { key: k, desc: d === "desc" };
+}
+
+export interface FileListProps {
+  items: Item[];
+  /** 选中的名字；不给时不显示勾选框 */
+  sel?: Set<string>;
+  click?: (e: React.MouseEvent, idx: number) => void;
+  toggle?: (name: string) => void;
+  allSelected?: boolean;
+  selectAll?: () => void;
+  open: (it: Item) => void;
+  /** 右键或 Shift+F10 / 菜单键：给出菜单要出现的位置 */
+  onMenu?: (it: Item, x: number, y: number) => void;
+  rowMenu?: (it: Item) => ReactNode;
+  sort: SortState;
+  setSort?: (s: SortState) => void;
+  /** 滚动到这一项并让它获得焦点（搜索结果跳转后用） */
+  focusName?: string;
+  label: string;
+  /** 拖动文件到文件夹上（移动或复制）；不给时不能拖 */
+  drag?: DragHandlers;
+}
+
+/** 拖放：start 决定能不能拖这一项（返回 false 取消），accepts 决定这个文件夹能不能放，drop 处理放下。 */
+export interface DragHandlers {
+  start: (it: Item, e: React.DragEvent) => boolean;
+  accepts: (it: Item, e: React.DragEvent) => boolean;
+  drop: (it: Item, e: React.DragEvent) => void;
+  end?: () => void;
+}
+
+/** 给一行（或一格）加上拖放的事件；over 是当前悬停的放置目标。 */
+function useDnd(drag?: DragHandlers) {
+  const [over, setOver] = useState<string | null>(null);
+  const props = (it: Item) => !drag ? {} : {
+    draggable: true,
+    onDragStart: (e: React.DragEvent) => { if (!drag.start(it, e)) e.preventDefault(); },
+    onDragEnd: () => { setOver(null); drag.end?.(); },
+    onDragOver: (e: React.DragEvent) => {
+      if (!it.is_dir || !drag.accepts(it, e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = e.ctrlKey || e.altKey || e.metaKey ? "copy" : "move";
+      if (over !== it.name) setOver(it.name);
+    },
+    onDragLeave: (e: React.DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver((o) => (o === it.name ? null : o)); },
+    onDrop: (e: React.DragEvent) => {
+      setOver(null);
+      if (!it.is_dir || !drag.accepts(it, e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      drag.drop(it, e);
+    },
+  };
+  return { over, props };
+}
+
+/** 键盘打开菜单：Shift+F10 或菜单键，菜单出现在这一行的左下方。 */
+function menuKey(e: React.KeyboardEvent, it: Item, onMenu?: FileListProps["onMenu"]) {
+  if (!onMenu) return;
+  if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+    e.preventDefault();
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    onMenu(it, r.left + 40, r.top + Math.min(r.height, 40));
+  }
+}
+
+export function ListView({ items, sel, click, toggle, allSelected, selectAll, open, onMenu, rowMenu, sort, setSort, focusName, label, drag }: FileListProps) {
+  const t = useT();
+  const dnd = useDnd(drag);
+  const scroller = useRef<HTMLDivElement>(null);
+  const v = useVirtualizer({ count: items.length, getScrollElement: () => scroller.current, estimateSize: () => 52, overscan: 12 });
+  const selectable = !!sel;
+  useEffect(() => {
+    if (!focusName) return;
+    const i = items.findIndex((x) => x.name === focusName);
+    if (i < 0) return;
+    v.scrollToIndex(i, { align: "center" });
+    const id = setTimeout(() => scroller.current?.querySelector<HTMLElement>(`[data-name="${CSS.escape(focusName)}"] button.link`)?.focus(), 60);
+    return () => clearTimeout(id);
+  }, [focusName, items]);
+  const head = (key: SortKey, text: string) => setSort ? (
+    <button onClick={() => setSort({ key, desc: sort.key === key ? !sort.desc : false })}>
+      {text}{sort.key === key && (sort.desc ? <ArrowDown aria-label={t("降序")} /> : <ArrowUp aria-label={t("升序")} />)}
+    </button>
+  ) : text;
+  const ariaSort = (key: SortKey) => (sort.key === key ? (sort.desc ? "descending" : "ascending") : "none") as "descending" | "ascending" | "none";
+  const cls = "lb-filehead" + (selectable ? "" : " nosel") + (rowMenu ? "" : " noacts");
+  return (
+    <div className="lb-listwrap" role="grid" aria-label={label} aria-rowcount={items.length + 1} aria-multiselectable={selectable || undefined}>
+      <div className={cls} role="row" aria-rowindex={1}>
+        {selectable && <span role="columnheader"><label className="check"><input type="checkbox" checked={!!allSelected} ref={(el) => { if (el) el.indeterminate = (sel?.size ?? 0) > 0 && !allSelected; }} onChange={selectAll} aria-label={t("全选")} /></label></span>}
+        <span role="columnheader" aria-sort={ariaSort("name")}>{head("name", t("名称"))}</span>
+        <span role="columnheader" className="c-kind">{t("类型")}</span>
+        <span role="columnheader" aria-sort={ariaSort("size")} className="right">{head("size", t("大小"))}</span>
+        <span role="columnheader" aria-sort={ariaSort("mtime")} className="c-time">{head("mtime", t("修改时间"))}</span>
+        {rowMenu && <span role="columnheader"><span className="sr-only">{t("操作")}</span></span>}
+      </div>
+      <div className="lb-filelist" ref={scroller}>
+        <div style={{ height: v.getTotalSize() + 12, position: "relative" }} role="rowgroup">
+          {v.getVirtualItems().map((r) => {
+            const it = items[r.index];
+            const on = !!sel?.has(it.name);
+            return (
+              <div key={it.name} role="row" aria-rowindex={r.index + 2} aria-selected={selectable ? on : undefined} data-name={it.name}
+                className={"lb-file-row" + (on ? " selected" : "") + (selectable ? "" : " nosel") + (rowMenu ? "" : " noacts") + (dnd.over === it.name ? " drop-target" : "")}
+                {...dnd.props(it)}
+                style={{ position: "absolute", top: 6 + r.start, left: 0, right: 0 }}
+                onClick={(e) => click?.(e, r.index)} onDoubleClick={() => open(it)}
+                onContextMenu={onMenu ? (e) => { e.preventDefault(); onMenu(it, e.clientX, e.clientY); } : undefined}
+                onKeyDown={(e) => menuKey(e, it, onMenu)}>
+                {selectable && <span role="gridcell"><label className="check" onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={on} onChange={() => toggle?.(it.name)} aria-label={t("选择 {name}", { name: it.name })} /></label></span>}
+                <span className="name" role="gridcell">
+                  <FileIcon item={it} />
+                  <button className="link" onClick={(e) => { if (e.detail === 0) { e.stopPropagation(); open(it); } }} title={it.name}>{it.name}</button>
+                  {it.status === "error" && <span className="badge crit">{t("出错")}</span>}
+                </span>
+                <span className="meta c-kind ellipsis" role="gridcell">{kindLabel(it)}</span>
+                <span className="meta right" role="gridcell">{it.is_dir ? <span className="dim">—</span> : fmtSize(it.size)}</span>
+                <span className="meta c-time" role="gridcell">{fmtTime(it.mtime) === "—" ? <span className="dim">—</span> : fmtTime(it.mtime)}</span>
+                {rowMenu && <span className="acts right" role="gridcell" onClick={(e) => e.stopPropagation()}>{rowMenu(it)}</span>}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function GridView({ items, sel, click, toggle, allSelected, selectAll, open, onMenu, focusName, label, drag }: FileListProps) {
+  const t = useT();
+  const dnd = useDnd(drag);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!focusName) return;
+    const el = box.current?.querySelector<HTMLElement>(`[data-name="${CSS.escape(focusName)}"]`);
+    el?.scrollIntoView({ block: "center" });
+    el?.querySelector<HTMLElement>("button.tname")?.focus();
+  }, [focusName, items]);
+  return (
+    <div className="lb-filelist" ref={box}>
+      {sel && selectAll && (
+        <div className="lb-gridbar">
+          <label className="check">
+            <input type="checkbox" checked={!!allSelected} ref={(el) => { if (el) el.indeterminate = sel.size > 0 && !allSelected; }} onChange={selectAll} />
+            <span>{allSelected ? t("取消全选") : t("全选")}</span>
+          </label>
+          <span className="muted">{sel.size > 0 ? t("已选 {n} / {total} 项", { n: sel.size, total: items.length }) : t("共 {n} 项", { n: items.length })}</span>
+        </div>
+      )}
+      <div className="lb-grid" role="listbox" aria-multiselectable={sel ? true : undefined} aria-label={label}>
+        {items.map((it, i) => {
+          const on = !!sel?.has(it.name);
+          return (
+            <div key={it.name} data-name={it.name} className={"lb-tile" + (on ? " selected" : "") + (dnd.over === it.name ? " drop-target" : "")} role="option" aria-selected={on}
+              {...dnd.props(it)}
+              onClick={(e) => click?.(e, i)} onDoubleClick={() => open(it)}
+              onContextMenu={onMenu ? (e) => { e.preventDefault(); onMenu(it, e.clientX, e.clientY); } : undefined}
+              onKeyDown={(e) => menuKey(e, it, onMenu)}>
+              {sel && <label className="check" onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={on} onChange={() => toggle?.(it.name)} aria-label={t("选择 {name}", { name: it.name })} /></label>}
+              <FileIcon item={it} size={64} />
+              <button className="tname link" onClick={(e) => { if (e.detail === 0) { e.stopPropagation(); open(it); } }} title={it.name}>{it.name}</button>
+              {!it.is_dir && <span className="tmeta">{fmtSize(it.size)}</span>}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

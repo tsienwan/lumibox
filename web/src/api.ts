@@ -1,0 +1,461 @@
+// 接口封装：失败一律抛出 ApiError，不把错误伪装成正常返回。接口契约见 docs/api.md。
+import { t } from "./i18n";
+
+export class ApiError extends Error {
+  constructor(public status: number, public code: string, message: string) { super(message); }
+}
+
+// ---------- 类型 ----------
+
+export interface User { id: number; name: string; role: "admin" | "user"; root: string; disabled: boolean }
+export interface Provider { id: string; name: string }
+export interface Boot {
+  needs_setup: boolean; site: { title: string; welcome: string; logo?: number };
+  guest: boolean; passkey: boolean; oidc: Provider[];
+  user?: User; avatar?: number; version?: string; restore_pending?: boolean;
+}
+export interface Item {
+  name: string; size: number; mtime: string; is_dir: boolean;
+  mount?: boolean; virtual?: boolean; status?: string; driver?: string; driver_name?: string; icon?: string; hashes?: Record<string, string>;
+  /** 签名查询串，拼成 /d/<路径>?<sign> 就能在外部直接访问 */
+  sign?: string;
+}
+export interface DirMeta { readme?: string; header?: string; sort?: string; view?: string }
+export interface ListReply { path: string; items: Item[]; write: boolean; perms?: string[]; meta?: DirMeta }
+export interface Field {
+  name: string; label: string; type: "string" | "number" | "bool" | "select" | "text";
+  default?: string; options?: string[]; required?: boolean; secret?: boolean; help?: string;
+  /** 凭据可以随机生成："auto" 新建时预先填好（留空服务器也会生成），"offer" 只给一个生成按钮。 */
+  generate?: "auto" | "offer";
+}
+export interface DriverInfo { slug: string; name: string; category: string; fields: Field[] }
+export interface Storage {
+  id: number; mount_path: string; driver: string; config: Record<string, unknown>; secrets_set: string[];
+  remark: string; icon: string; order: number; cache_ttl: number; disabled: boolean; groups: number[]; status: string; error?: string;
+}
+export type StorageInput = Omit<Storage, "id" | "secrets_set" | "status" | "error">;
+export interface Site { title: string; welcome: string; custom_css: string }
+
+export interface Passkey { id: string; name: string; created_at: number; last_used: number }
+export interface VideoQuality { key: string; label: string; height: number; hls: boolean; url: string }
+export interface MCPToken { id: number; name: string; prefix: string; read_only: boolean; path: string; allow_settings: boolean; expires_at: number; created_at: number; last_used: number }
+export interface AppPassword { id: number; name: string; prefix: string; read_only: boolean; path: string; created_at: number; last_used: number }
+export interface Me {
+  user: User; totp: boolean; recovery_left: number; passkeys: Passkey[] | null; app_passwords: AppPassword[] | null;
+  oidc_links: string[] | null; providers: Provider[] | null;
+}
+
+export type Conflict = "skip" | "overwrite" | "rename";
+export interface ArchiveEntry { path: string; size: number; mtime: string; is_dir: boolean }
+export interface SearchHit { path: string; name: string; is_dir: boolean; size: number; mtime: string }
+export interface Tool { slug: string; name: string }
+
+export type TaskState = "waiting" | "running" | "succeeded" | "failed" | "canceled";
+export interface Task {
+  id: number; kind: string; state: TaskState; title: string;
+  done_items: number; total_items: number; done_bytes: number; total_bytes: number; speed?: number;
+  error?: string; created_at: number; started_at: number; finished_at: number;
+  failures?: { path: string; error: string }[] | null;
+  creator?: string;
+}
+
+export interface Share {
+  id: string; creator?: string; paths: string[]; has_password: boolean; expires_at: number; max_access: number; accessed: number;
+  allow_download: boolean; allow_preview: boolean; proxy: boolean; remark: string; disabled: boolean; created_at: number; valid: boolean;
+}
+export interface ShareInput {
+  id?: string; paths: string[];
+  /** 新建：不传或 null 表示不设密码；修改：null 表示不改，空字符串表示去掉 */
+  password?: string | null;
+  expires_at: number; max_access: number; allow_download: boolean; allow_preview: boolean; proxy: boolean; remark: string; disabled?: boolean;
+}
+export interface PublicShare {
+  id: string; has_password: boolean; unlocked: boolean; expires_at: number; allow_download: boolean; allow_preview: boolean; creator: string; title: string;
+}
+export interface ShareList { path: string; items: Item[]; readme?: string }
+
+export interface AdminUser { id: number; name: string; role: "admin" | "user"; root: string; disabled: boolean; groups: number[] | null; totp: boolean; passkeys: number; avatar: number; created_at: number }
+export interface UserInput { name: string; password: string; role: "admin" | "user"; root: string; disabled: boolean; groups: number[] }
+export interface Group { id: number; name: string }
+export type SubjectKind = "user" | "group" | "guest" | "everyone";
+export interface Rule { id: number; subject_kind: SubjectKind; subject_id: number; path: string; actions: string[]; effect: "allow" | "deny" }
+export type RuleInput = Omit<Rule, "id">;
+
+export interface MetaField<T> { value: T; self: boolean }
+export interface MetaRecord {
+  path: string;
+  password?: MetaField<string>; hide?: MetaField<string[]>; readme?: MetaField<string>; header?: MetaField<string>;
+  sort?: MetaField<string>; view?: MetaField<string>;
+}
+
+export interface GuestSettings { enabled: boolean; root: string }
+export interface LinkSettings { ttl_hours: number }
+export interface TaskSettings { transfer_workers: number; offline_workers: number; decompress_workers: number }
+export interface IndexSettings { auto_sync: boolean }
+/** 检查更新和升级的状态。state：idle 空闲 | checking 检查中 | downloading 下载校验中 | restarting 正在切换到新版本。 */
+export interface UpdateStatus {
+  current: string; latest?: string; url?: string; newer: boolean; checked_at?: number;
+  can_apply: boolean; reason?: string; dev: boolean; auto: boolean;
+  state: "idle" | "checking" | "downloading" | "restarting"; error?: string; notice?: string;
+}
+export interface OIDCProvider { id: string; name: string; issuer: string; client_id: string; client_secret: string; auto_register: boolean; default_group: number }
+export interface OfflineTool { slug: string; name: string; enabled: boolean; fields: Field[]; config: Record<string, unknown>; secrets_set?: string[] }
+export interface OfflineConfig { default: string; tools: OfflineTool[] }
+export interface OfflineInput { default: string; tools: { slug: string; enabled: boolean; config: Record<string, unknown> }[] }
+
+// ---------- 基础 ----------
+
+function errorOf(status: number, data: any, fallback: string): ApiError {
+  const e = data?.error;
+  return new ApiError(status, e?.code ?? "http", t(e?.message ?? fallback, { status }));
+}
+
+async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method, credentials: "same-origin",
+      headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new ApiError(0, "network", t("连不上服务器"));
+  }
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw errorOf(res.status, data, "请求失败（{status}）");
+  return data as T;
+}
+
+/** 请求体是原始字节（文件、种子、备份）时用。 */
+async function callRaw<T>(method: string, url: string, body: Blob): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(url, { method, credentials: "same-origin", headers: { "Content-Type": "application/octet-stream" }, body });
+  } catch {
+    throw new ApiError(0, "network", t("连不上服务器"));
+  }
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw errorOf(res.status, data, "请求失败（{status}）");
+  return data as T;
+}
+
+const q = (p: Record<string, string>) => new URLSearchParams(p).toString();
+const V = "/api/v1";
+
+/** 路径的每一段分别编码。 */
+export function encPath(path: string): string {
+  return path.split("/").filter(Boolean).map(encodeURIComponent).join("/");
+}
+
+/** 把用户看到的路径编码进下载地址（靠会话访问）。 */
+export function downloadURL(path: string, attach = false): string {
+  return "/d/" + encPath(path) + (attach ? "?download=1" : "");
+}
+
+/** 带签名的下载地址：有 sign 时拼上，外部播放器等不带 cookie 的地方也能用。 */
+export function signedURL(path: string, sign?: string, attach = false): string {
+  const qs = [sign, attach ? "download=1" : ""].filter(Boolean).join("&");
+  return "/d/" + encPath(path) + (qs ? "?" + qs : "");
+}
+
+/** 压缩包里的一个文件。 */
+export function archiveURL(archive: string, inner: string, attach = false): string {
+  return "/ad/" + encPath(archive) + "?" + q({ inner, ...(attach ? { download: "1" } : {}) });
+}
+
+/** 分享里的文件。 */
+export function shareFileURL(id: string, path: string, attach = false): string {
+  return "/sd/" + encodeURIComponent(id) + "/" + encPath(path) + (attach ? "?download=1" : "");
+}
+
+/** 分享的访问地址。 */
+export function shareLink(id: string): string {
+  return location.origin + "/@s/" + encodeURIComponent(id);
+}
+
+/** 站点标志地址；v 是更新时间，没有设置（0）时返回空串。 */
+export function logoURL(v?: number): string {
+  return v ? V + "/site/logo?v=" + v.toString(36) : "";
+}
+
+/** 头像地址；v 是更新时间，没有头像（0）时返回空串。 */
+export function avatarURL(id: number, v?: number): string {
+  return v ? V + "/avatars/" + id + "?v=" + v : "";
+}
+
+export const api = {
+  // ---- 启动和登录 ----
+  boot: () => call<Boot>("GET", V + "/boot"),
+  setup: (token: string, name: string, password: string) => call<{ user: User }>("POST", V + "/setup", { token, name, password }),
+  login: (name: string, password: string) => call<{ user?: User; ticket?: string }>("POST", V + "/auth/login", { name, password }),
+  login2fa: (ticket: string, code: string) => call<{ user: User }>("POST", V + "/auth/login/2fa", { ticket, code }),
+  passkeyBegin: () => call<{ ceremony: string; options: any }>("POST", V + "/auth/passkey/begin"),
+  passkeyFinish: (ceremony: string, cred: unknown) => call<{ user: User }>("POST", V + "/auth/passkey/finish?" + q({ ceremony }), cred),
+  oidcStart: (id: string, redirect: string) => V + "/auth/oidc/" + encodeURIComponent(id) + "/start?" + q({ redirect }),
+  logout: () => call<unknown>("POST", V + "/auth/logout"),
+
+  // ---- 个人设置 ----
+  me: () => call<Me>("GET", V + "/me"),
+  setAvatar: (png: Blob) => callRaw<{ avatar: number }>("PUT", V + "/me/avatar", png),
+  deleteAvatar: () => call<unknown>("DELETE", V + "/me/avatar"),
+  setLogo: (png: Blob) => callRaw<{ logo: number }>("PUT", V + "/admin/site/logo", png),
+  deleteLogo: () => call<unknown>("DELETE", V + "/admin/site/logo"),
+  changePassword: (old: string, next: string) => call<unknown>("POST", V + "/me/password", { old, new: next }),
+  totpBegin: () => call<{ secret: string; uri: string }>("POST", V + "/me/totp/begin"),
+  totpFinish: (code: string) => call<{ recovery_codes: string[] }>("POST", V + "/me/totp/finish", { code }),
+  totpDisable: (password: string) => call<unknown>("POST", V + "/me/totp/disable", { password }),
+  regenRecovery: (password: string) => call<{ recovery_codes: string[] }>("POST", V + "/me/recovery", { password }),
+  addPasskeyBegin: () => call<{ ceremony: string; options: any }>("POST", V + "/me/passkeys/begin"),
+  addPasskeyFinish: (ceremony: string, name: string, cred: unknown) => call<unknown>("POST", V + "/me/passkeys/finish?" + q({ ceremony, name }), cred),
+  deletePasskey: (id: string) => call<unknown>("DELETE", V + "/me/passkeys/" + encodeURIComponent(id)),
+  createAppPassword: (name: string, path: string, read_only: boolean) => call<{ password: string; item: AppPassword }>("POST", V + "/me/app-passwords", { name, path, read_only }),
+  deleteAppPassword: (id: number) => call<unknown>("DELETE", V + "/me/app-passwords/" + id),
+  mcpTokens: () => call<MCPToken[]>("GET", V + "/me/mcp-tokens"),
+  createMCPToken: (b: { name: string; path: string; read_only: boolean; allow_settings: boolean; expires_at: number }) =>
+    call<{ token: string; item: MCPToken; endpoint: string }>("POST", V + "/me/mcp-tokens", b),
+  deleteMCPToken: (id: number) => call<unknown>("DELETE", V + "/me/mcp-tokens/" + id),
+  oidcLinkURL: (id: string) => V + "/me/oidc/" + encodeURIComponent(id) + "/link",
+  oidcUnlink: (id: string) => call<unknown>("DELETE", V + "/me/oidc/" + encodeURIComponent(id)),
+  getProgress: (path: string) => call<{ seconds: number | null }>("GET", V + "/me/progress?" + q({ path })),
+  setProgress: (path: string, seconds: number) => call<unknown>("PUT", V + "/me/progress", { path, seconds }),
+
+  // ---- 文件 ----
+  list: (path: string, refresh = false) => call<ListReply>("GET", V + "/fs/list?" + q({ path, ...(refresh ? { refresh: "1" } : {}) })),
+  unlock: (path: string, password: string) => call<unknown>("POST", V + "/fs/unlock", { path, password }),
+  stat: (path: string) => call<Item>("GET", V + "/fs/stat?" + q({ path })),
+  mkdir: (path: string, name: string) => call<Item>("POST", V + "/fs/mkdir", { path, name }),
+  rename: (path: string, name: string) => call<Item>("POST", V + "/fs/rename", { path, name }),
+  remove: (paths: string[]) => call<{ failed: { path: string; error: string }[] | null }>("POST", V + "/fs/remove", { paths }),
+  copy: (src: string[], dst: string, conflict: Conflict) => call<{ task: number }>("POST", V + "/fs/copy", { src, dst, conflict }),
+  move: (src: string[], dst: string, conflict: Conflict) => call<{ task: number }>("POST", V + "/fs/move", { src, dst, conflict }),
+  batchRename: (dir: string, pairs: { from: string; to: string }[]) => call<{ task: number }>("POST", V + "/fs/batch-rename", { dir, pairs }),
+  videoStreams: (path: string) => call<{ streams: VideoQuality[] }>("GET", V + "/fs/video?" + q({ path })),
+  archive: (path: string) => call<{ entries: ArchiveEntry[] | null }>("GET", V + "/fs/archive?" + q({ path })),
+  decompress: (path: string, dst: string, new_dir: boolean, conflict: Conflict) => call<{ task: number }>("POST", V + "/fs/decompress", { path, dst, new_dir, conflict }),
+  search: (qs: string, scope: string) => call<{ hits: SearchHit[] | null; indexed: boolean }>("GET", V + "/fs/search?" + q({ q: qs, scope })),
+  offline: (urls: string[], dst: string, tool: string) => call<{ tasks: number[] }>("POST", V + "/fs/offline", { urls, dst, tool }),
+  offlineTorrent: (file: File, dst: string, tool: string) => callRaw<{ task: number }>("PUT", V + "/fs/offline/torrent?" + q({ dst, tool, name: file.name }), file),
+  offlineTools: () => call<Tool[] | null>("GET", V + "/fs/offline/tools"),
+  abortUpload: (id: string) => call<unknown>("DELETE", V + "/fs/upload/" + encodeURIComponent(id)),
+
+  // ---- 任务 ----
+  tasks: (all = false) => call<Task[] | null>("GET", V + "/tasks" + (all ? "?all=1" : "")),
+  task: (id: number) => call<Task>("GET", V + "/tasks/" + id),
+  cancelTask: (id: number) => call<unknown>("POST", V + "/tasks/" + id + "/cancel"),
+  retryTask: (id: number) => call<unknown>("POST", V + "/tasks/" + id + "/retry"),
+  deleteTask: (id: number) => call<unknown>("DELETE", V + "/tasks/" + id),
+  clearTasks: (all = false) => call<unknown>("POST", V + "/tasks/clear" + (all ? "?all=1" : "")),
+
+  // ---- 分享 ----
+  shares: (all = false) => call<Share[] | null>("GET", V + "/shares" + (all ? "?all=1" : "")),
+  createShare: (s: ShareInput) => call<Share>("POST", V + "/shares", s),
+  updateShare: (id: string, s: ShareInput) => call<Share>("PUT", V + "/shares/" + encodeURIComponent(id), s),
+  deleteShare: (id: string) => call<unknown>("DELETE", V + "/shares/" + encodeURIComponent(id)),
+  publicShare: (id: string) => call<PublicShare>("GET", V + "/s/" + encodeURIComponent(id)),
+  unlockShare: (id: string, password: string) => call<unknown>("POST", V + "/s/" + encodeURIComponent(id) + "/unlock", { password }),
+  shareList: (id: string, path: string) => call<ShareList>("GET", V + "/s/" + encodeURIComponent(id) + "/list?" + q({ path })),
+
+  // ---- 管理：用户、组、规则 ----
+  users: () => call<AdminUser[] | null>("GET", V + "/admin/users"),
+  createUser: (u: UserInput) => call<AdminUser>("POST", V + "/admin/users", u),
+  updateUser: (id: number, u: UserInput) => call<AdminUser>("PUT", V + "/admin/users/" + id, u),
+  deleteUser: (id: number) => call<unknown>("DELETE", V + "/admin/users/" + id),
+  groups: () => call<Group[] | null>("GET", V + "/admin/groups"),
+  createGroup: (name: string) => call<Group>("POST", V + "/admin/groups", { name }),
+  updateGroup: (id: number, name: string) => call<Group>("PUT", V + "/admin/groups/" + id, { name }),
+  deleteGroup: (id: number) => call<unknown>("DELETE", V + "/admin/groups/" + id),
+  rules: () => call<Rule[] | null>("GET", V + "/admin/rules"),
+  createRule: (r: RuleInput) => call<Rule>("POST", V + "/admin/rules", r),
+  updateRule: (id: number, r: RuleInput) => call<Rule>("PUT", V + "/admin/rules/" + id, r),
+  deleteRule: (id: number) => call<unknown>("DELETE", V + "/admin/rules/" + id),
+  actions: () => call<string[] | null>("GET", V + "/admin/actions"),
+
+  // ---- 管理：目录设置 ----
+  metas: () => call<MetaRecord[] | null>("GET", V + "/admin/metas"),
+  saveMeta: (m: MetaRecord) => call<unknown>("PUT", V + "/admin/metas", m),
+  deleteMeta: (path: string) => call<unknown>("DELETE", V + "/admin/metas?" + q({ path })),
+
+  // ---- 管理：存储 ----
+  drivers: () => call<DriverInfo[]>("GET", V + "/admin/drivers"),
+  storages: () => call<Storage[]>("GET", V + "/admin/storages"),
+  createStorage: (s: StorageInput) => call<Storage>("POST", V + "/admin/storages", s),
+  updateStorage: (id: number, s: StorageInput) => call<Storage>("PUT", V + "/admin/storages/" + id, s),
+  deleteStorage: (id: number) => call<unknown>("DELETE", V + "/admin/storages/" + id),
+
+  // ---- 管理：设置 ----
+  site: () => call<Site>("GET", V + "/admin/settings/site"),
+  setSite: (s: Site) => call<Site>("PUT", V + "/admin/settings/site", s),
+  getSettings: <T,>(section: "guest" | "links" | "tasks" | "index") => call<T>("GET", V + "/admin/settings/" + section),
+  putSettings: <T,>(section: "guest" | "links" | "tasks" | "index", v: T) => call<T>("PUT", V + "/admin/settings/" + section, v),
+  oidcProviders: () => call<OIDCProvider[] | null>("GET", V + "/admin/oidc"),
+  setOIDCProviders: (list: OIDCProvider[]) => call<unknown>("PUT", V + "/admin/oidc", list),
+  offlineConfig: () => call<OfflineConfig>("GET", V + "/admin/offline"),
+  setOfflineConfig: (c: OfflineInput) => call<unknown>("PUT", V + "/admin/offline", c),
+  indexInfo: () => call<{ count: number }>("GET", V + "/admin/index"),
+  buildIndex: (paths: string[], ignore: string[], depth: number) => call<{ task: number }>("POST", V + "/admin/index/build", { paths, ignore, depth }),
+  clearIndex: () => call<unknown>("POST", V + "/admin/index/clear"),
+  revokeLinks: () => call<unknown>("POST", V + "/admin/links/revoke"),
+  restore: (file: File, passphrase: string) => callRaw<{ restart_required: boolean }>("POST", V + "/admin/restore?" + q({ passphrase }), file),
+  updateStatus: () => call<UpdateStatus>("GET", V + "/admin/update"),
+  setUpdateAuto: (auto: boolean) => call<UpdateStatus>("PUT", V + "/admin/update", { auto }),
+  checkUpdate: () => call<UpdateStatus>("POST", V + "/admin/update/check"),
+  applyUpdate: () => call<UpdateStatus>("POST", V + "/admin/update/apply"),
+};
+
+/** 下载备份：服务器返回 zip，用临时链接交给浏览器保存。 */
+export async function downloadBackup(passphrase: string): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(V + "/admin/backup", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ passphrase }) });
+  } catch {
+    throw new ApiError(0, "network", t("连不上服务器"));
+  }
+  if (!res.ok) throw errorOf(res.status, await res.json().catch(() => null), "请求失败（{status}）");
+  const blob = await res.blob();
+  const cd = res.headers.get("Content-Disposition") ?? "";
+  const m = /filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i.exec(cd);
+  const name = m ? decodeURIComponent(m[1] ?? m[2]) : "lumibox-backup.zip";
+  saveBlob(blob, name);
+}
+
+/** 把一段内容交给浏览器保存成文件。 */
+export function saveBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+// ---------- 上传 ----------
+
+/** 小于这个大小用流式 PUT，否则用分片上传。 */
+export const CHUNK_THRESHOLD = 16 * 1024 * 1024;
+
+export interface UploadHandle {
+  promise: Promise<Item>;
+  /** 停下来。cancel 为真时还会放弃服务器上的分片会话；为假时保留，下次同名同大小上传会续传。 */
+  abort: (cancel?: boolean) => void;
+  /** 分片上传才能暂停后续传。 */
+  resumable: boolean;
+}
+
+interface XhrResult { status: number; data: any }
+
+function xhrSend(method: string, url: string, body: Blob | null, onProgress: (loaded: number) => void, json?: unknown): { promise: Promise<XhrResult>; abort: () => void } {
+  const xhr = new XMLHttpRequest();
+  const promise = new Promise<XhrResult>((resolve, reject) => {
+    xhr.open(method, url);
+    xhr.withCredentials = true;
+    xhr.upload.onprogress = (e) => onProgress(e.loaded);
+    xhr.onload = () => {
+      let data: any = null;
+      try { data = JSON.parse(xhr.responseText); } catch { /* 忽略 */ }
+      resolve({ status: xhr.status, data });
+    };
+    xhr.onerror = () => reject(new ApiError(0, "network", t("连不上服务器")));
+    xhr.onabort = () => reject(new ApiError(0, "aborted", t("已取消")));
+    if (json !== undefined) { xhr.setRequestHeader("Content-Type", "application/json"); xhr.send(JSON.stringify(json)); }
+    else xhr.send(body);
+  });
+  return { promise, abort: () => xhr.abort() };
+}
+
+/** 上传一个文件。小文件流式 PUT，大文件分片（3 个并发，失败的分片重试 3 次，同一文件再传时跳过已收到的分片）。
+ *  onProgress 收到的是已经传上去的总字节数。 */
+export function upload(dir: string, file: File, onProgress: (loaded: number) => void, overwrite = false, name = file.name): UploadHandle {
+  if (file.size < CHUNK_THRESHOLD) return uploadStream(dir, file, onProgress, overwrite, name);
+  return uploadChunked(dir, file, onProgress, overwrite, name);
+}
+
+function uploadStream(dir: string, file: File | Blob, onProgress: (loaded: number) => void, overwrite: boolean, name: string): UploadHandle {
+  const mtime = file instanceof File ? String(file.lastModified) : String(Date.now());
+  const x = xhrSend("PUT", V + "/fs/upload?" + q({ dir, name, mtime, ...(overwrite ? { overwrite: "1" } : {}) }), file, onProgress);
+  const promise = x.promise.then(({ status, data }) => {
+    if (status >= 200 && status < 300) return data as Item;
+    throw errorOf(status, data, "上传失败");
+  });
+  return { promise, abort: () => x.abort(), resumable: false };
+}
+
+function uploadChunked(dir: string, file: File, onProgress: (loaded: number) => void, overwrite: boolean, name: string): UploadHandle {
+  let stopped = false;
+  let cancel = false;
+  let sessionId = "";
+  const inflight = new Set<() => void>();
+
+  const run = async (): Promise<Item> => {
+    const init = await call<{ id: string; chunk_size: number; received: number[] | null }>("POST", V + "/fs/upload/init", {
+      dir, name, size: file.size, mtime: file.lastModified, overwrite,
+    });
+    sessionId = init.id;
+    if (stopped) throw new ApiError(0, "aborted", t("已取消"));
+    const cs = init.chunk_size;
+    const count = Math.max(1, Math.ceil(file.size / cs));
+    const have = new Set(init.received ?? []);
+    const sizeOf = (i: number) => Math.min(cs, file.size - i * cs);
+    let done = 0;
+    for (const i of have) if (i < count) done += sizeOf(i);
+    const live = new Map<number, number>();
+    const report = () => { let s = done; live.forEach((v) => { s += v; }); onProgress(Math.min(file.size, s)); };
+    report();
+    const queue: number[] = [];
+    for (let i = 0; i < count; i++) if (!have.has(i)) queue.push(i);
+
+    const sendOne = async (i: number) => {
+      const blob = file.slice(i * cs, i * cs + sizeOf(i));
+      for (let attempt = 0; ; attempt++) {
+        if (stopped) throw new ApiError(0, "aborted", t("已取消"));
+        const x = xhrSend("PUT", V + "/fs/upload/" + encodeURIComponent(sessionId) + "/" + i, blob, (l) => { live.set(i, l); report(); });
+        inflight.add(x.abort);
+        try {
+          const r = await x.promise;
+          if (r.status >= 200 && r.status < 300) { live.delete(i); done += blob.size; report(); return; }
+          const err = errorOf(r.status, r.data, "上传失败");
+          // 4xx（除了超时和限流）重试也没用，直接失败。
+          if (r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429) throw err;
+          if (attempt >= 3) throw err;
+        } catch (e) {
+          if (stopped || (e instanceof ApiError && e.code !== "network") || attempt >= 3) { live.delete(i); throw e; }
+        } finally {
+          inflight.delete(x.abort);
+        }
+        live.delete(i); report();
+        await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+      }
+    };
+    const worker = async () => {
+      for (let i = queue.shift(); i !== undefined; i = queue.shift()) await sendOne(i);
+    };
+    try {
+      await Promise.all([worker(), worker(), worker()]);
+    } catch (e) {
+      stopped = true;
+      inflight.forEach((f) => f());
+      throw e;
+    }
+    return call<Item>("POST", V + "/fs/upload/" + encodeURIComponent(sessionId) + "/complete");
+  };
+
+  const promise = run().catch((e) => {
+    if (cancel && sessionId) api.abortUpload(sessionId).catch(() => { /* 会话本来就会过期 */ });
+    throw e;
+  });
+  return {
+    promise,
+    abort: (c = true) => {
+      cancel = c;
+      if (stopped) { if (c && sessionId) api.abortUpload(sessionId).catch(() => { /* 忽略 */ }); return; }
+      stopped = true;
+      inflight.forEach((f) => f());
+    },
+    resumable: true,
+  };
+}
+
+/** 覆盖保存一段内容（文本编辑），走流式上传。 */
+export async function saveContent(path: string, content: Blob): Promise<void> {
+  const i = path.lastIndexOf("/");
+  const dir = i <= 0 ? "/" : path.slice(0, i);
+  await uploadStream(dir, content, () => { /* 不显示进度 */ }, true, path.slice(i + 1)).promise;
+}

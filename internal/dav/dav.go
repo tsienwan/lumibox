@@ -1,0 +1,398 @@
+// Package dav 是 WebDAV 服务：挂在 /dav，用应用密码认证（登录密码不能用，所以开了两步验证也没有旁路），
+// 权限照样由 access 判定：要有 webdav 动作，再加上对应的读写动作；应用密码还可以限定路径和只读。
+package dav
+
+import (
+	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"path"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/net/webdav"
+
+	"github.com/tsienwan/lumibox/internal/access"
+	"github.com/tsienwan/lumibox/internal/auth"
+	"github.com/tsienwan/lumibox/internal/driver"
+	"github.com/tsienwan/lumibox/internal/vfs"
+)
+
+// Prefix 是 WebDAV 的地址前缀。
+const Prefix = "/dav"
+
+// Server 是 WebDAV 服务。
+type Server struct {
+	Auth     *auth.Service
+	Access   *access.Engine
+	FS       *vfs.Manager
+	ClientIP func(*http.Request) string
+	OnChange func(p string) // 写操作之后通知（更新搜索索引等）
+	locks    webdav.LockSystem
+	once     sync.Once
+}
+
+type ctxKey int
+
+const credKey ctxKey = 1
+
+// ServeHTTP 认证后交给 x/net/webdav。
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.once.Do(func() { s.locks = webdav.NewMemLS() })
+	name, pwd, ok := r.BasicAuth()
+	if !ok {
+		w.Header().Set("WWW-Authenticate", `Basic realm="Files", charset="UTF-8"`)
+		http.Error(w, "需要认证", http.StatusUnauthorized)
+		return
+	}
+	cred, err := s.Auth.CheckAppPassword(name, pwd, s.ClientIP(r))
+	if err != nil {
+		if errors.Is(err, auth.ErrRateLimit) {
+			http.Error(w, err.Error(), http.StatusTooManyRequests)
+			return
+		}
+		w.Header().Set("WWW-Authenticate", `Basic realm="Files", charset="UTF-8"`)
+		http.Error(w, "用户名或应用密码不对（WebDAV 只能用在个人设置里生成的应用密码）", http.StatusUnauthorized)
+		return
+	}
+	h := &webdav.Handler{
+		Prefix:     Prefix,
+		FileSystem: &fsys{s: s, cred: cred},
+		LockSystem: s.locks,
+	}
+	h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), credKey, cred)))
+}
+
+type fsys struct {
+	s    *Server
+	cred *auth.AppCredential
+}
+
+// global 把 WebDAV 路径换成全局路径并判定权限。
+func (f *fsys) global(name string, act access.Action) (string, error) {
+	g, err := access.Join(f.cred.User, name)
+	if err != nil {
+		return "", os.ErrPermission
+	}
+	g = vfs.Clean(g)
+	scope := path.Clean("/" + f.cred.Path)
+	if scope != "/" && g != scope && !strings.HasPrefix(g, scope+"/") {
+		// 应用密码限定了路径：范围外只能看见通往范围的上级目录。
+		if act == access.List && (scope == g || strings.HasPrefix(scope, g+"/")) {
+			return g, nil
+		}
+		return "", os.ErrPermission
+	}
+	if f.cred.ReadOnly && act != access.List && act != access.Read {
+		return "", os.ErrPermission
+	}
+	if f.s.Access.Decide(f.cred.User, g, access.WebDAV) != nil && !(act == access.List && f.s.Access.CanSee(f.cred.User, g)) {
+		return "", os.ErrPermission
+	}
+	if act == access.List {
+		if !f.s.Access.CanSee(f.cred.User, g) {
+			return "", os.ErrPermission
+		}
+		return g, nil
+	}
+	if f.s.Access.Decide(f.cred.User, g, act) != nil {
+		return "", os.ErrPermission
+	}
+	return g, nil
+}
+
+func mapErr(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, driver.ErrNotFound):
+		return os.ErrNotExist
+	case errors.Is(err, driver.ErrExists):
+		return os.ErrExist
+	case errors.Is(err, access.ErrDenied), errors.Is(err, vfs.ErrMountPoint), errors.Is(err, vfs.ErrVirtual):
+		return os.ErrPermission
+	}
+	return err
+}
+
+func (f *fsys) Mkdir(ctx context.Context, name string, _ os.FileMode) error {
+	g, err := f.global(name, access.Write)
+	if err != nil {
+		return err
+	}
+	_, err = f.s.FS.Mkdir(ctx, path.Dir(g), path.Base(g))
+	f.changed(g)
+	return mapErr(err)
+}
+
+func (f *fsys) RemoveAll(ctx context.Context, name string) error {
+	g, err := f.global(name, access.Delete)
+	if err != nil {
+		return err
+	}
+	err = f.s.FS.Remove(ctx, g)
+	f.changed(g)
+	return mapErr(err)
+}
+
+func (f *fsys) Rename(ctx context.Context, oldName, newName string) error {
+	src, err := f.global(oldName, access.Rename)
+	if err != nil {
+		return err
+	}
+	dst, err := f.global(newName, access.Write)
+	if err != nil {
+		return err
+	}
+	if path.Dir(src) == path.Dir(dst) {
+		_, err = f.s.FS.Rename(ctx, src, path.Base(dst))
+	} else {
+		if _, err := f.global(oldName, access.Move); err != nil {
+			return err
+		}
+		if path.Base(src) != path.Base(dst) {
+			return os.ErrPermission // 跨目录同时改名：先移动再改名的组合，第一版不支持
+		}
+		_, err = f.s.FS.MoveWithin(ctx, src, path.Dir(dst))
+	}
+	f.changed(src)
+	f.changed(dst)
+	return mapErr(err)
+}
+
+func (f *fsys) changed(p string) {
+	if f.s.OnChange != nil {
+		f.s.OnChange(p)
+	}
+}
+
+func (f *fsys) Stat(ctx context.Context, name string) (os.FileInfo, error) {
+	g, err := f.global(name, access.List)
+	if err != nil {
+		return nil, err
+	}
+	it, err := f.s.FS.Stat(ctx, g)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return info{it, path.Base(name)}, nil
+}
+
+func (f *fsys) OpenFile(ctx context.Context, name string, flag int, _ os.FileMode) (webdav.File, error) {
+	if flag&(os.O_WRONLY|os.O_RDWR|os.O_CREATE|os.O_TRUNC) != 0 {
+		g, err := f.global(name, access.Write)
+		if err != nil {
+			return nil, err
+		}
+		return newWriter(ctx, f, g), nil
+	}
+	g, err := f.global(name, access.List)
+	if err != nil {
+		return nil, err
+	}
+	it, err := f.s.FS.Stat(ctx, g)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	if it.IsDir {
+		return &dir{ctx: ctx, f: f, g: g, it: it}, nil
+	}
+	if _, err := f.global(name, access.Read); err != nil {
+		return nil, err
+	}
+	return &file{ctx: ctx, f: f, g: g, it: it}, nil
+}
+
+// ---- 文件信息 ----
+
+type info struct {
+	it   vfs.Item
+	name string
+}
+
+func (i info) Name() string { return i.name }
+func (i info) Size() int64  { return i.it.Size }
+func (i info) Mode() fs.FileMode {
+	if i.it.IsDir {
+		return fs.ModeDir | 0o755
+	}
+	return 0o644
+}
+func (i info) ModTime() time.Time {
+	if i.it.ModTime.IsZero() {
+		return time.Unix(0, 0)
+	}
+	return i.it.ModTime
+}
+func (i info) IsDir() bool { return i.it.IsDir }
+func (i info) Sys() any    { return nil }
+
+// ---- 目录 ----
+
+type dir struct {
+	ctx  context.Context
+	f    *fsys
+	g    string
+	it   vfs.Item
+	list []os.FileInfo
+	pos  int
+}
+
+func (d *dir) Close() error                   { return nil }
+func (d *dir) Read([]byte) (int, error)       { return 0, os.ErrInvalid }
+func (d *dir) Seek(int64, int) (int64, error) { return 0, os.ErrInvalid }
+func (d *dir) Write([]byte) (int, error)      { return 0, os.ErrPermission }
+func (d *dir) Stat() (os.FileInfo, error)     { return info{d.it, path.Base(d.g)}, nil }
+func (d *dir) Readdir(count int) ([]os.FileInfo, error) {
+	if d.list == nil {
+		items, err := d.f.s.FS.List(d.ctx, d.g, false)
+		if err != nil {
+			return nil, mapErr(err)
+		}
+		d.list = []os.FileInfo{}
+		for _, it := range items {
+			if d.f.s.Access.CanSee(d.f.cred.User, path.Join(d.g, it.Name)) {
+				d.list = append(d.list, info{it, it.Name})
+			}
+		}
+	}
+	if count <= 0 {
+		out := d.list[d.pos:]
+		d.pos = len(d.list)
+		return out, nil
+	}
+	if d.pos >= len(d.list) {
+		return nil, io.EOF
+	}
+	end := min(len(d.list), d.pos+count)
+	out := d.list[d.pos:end]
+	d.pos = end
+	return out, nil
+}
+
+// ---- 读文件 ----
+
+type file struct {
+	ctx  context.Context
+	f    *fsys
+	g    string
+	it   vfs.Item
+	rr   driver.RangeReader
+	done func()
+	off  int64
+	cur  io.ReadCloser
+}
+
+func (r *file) Stat() (os.FileInfo, error)         { return info{r.it, path.Base(r.g)}, nil }
+func (r *file) Readdir(int) ([]os.FileInfo, error) { return nil, os.ErrInvalid }
+func (r *file) Write([]byte) (int, error)          { return 0, os.ErrPermission }
+
+func (r *file) Read(p []byte) (int, error) {
+	if r.off >= r.it.Size {
+		return 0, io.EOF
+	}
+	if r.rr == nil {
+		rr, _, done, err := r.f.s.FS.RangeReaderFor(r.ctx, r.g)
+		if err != nil {
+			return 0, mapErr(err)
+		}
+		r.rr, r.done = rr, done
+	}
+	if r.cur == nil {
+		rc, err := r.rr.ReadRange(r.ctx, r.off, -1)
+		if err != nil {
+			return 0, err
+		}
+		r.cur = rc
+	}
+	n, err := r.cur.Read(p)
+	r.off += int64(n)
+	return n, err
+}
+
+func (r *file) Seek(offset int64, whence int) (int64, error) {
+	var abs int64
+	switch whence {
+	case io.SeekStart:
+		abs = offset
+	case io.SeekCurrent:
+		abs = r.off + offset
+	case io.SeekEnd:
+		abs = r.it.Size + offset
+	}
+	if abs < 0 {
+		return 0, os.ErrInvalid
+	}
+	if abs != r.off && r.cur != nil {
+		r.cur.Close()
+		r.cur = nil
+	}
+	r.off = abs
+	return abs, nil
+}
+
+func (r *file) Close() error {
+	if r.cur != nil {
+		r.cur.Close()
+	}
+	if r.done != nil {
+		r.done()
+	}
+	return nil
+}
+
+// ---- 写文件：写入的数据通过管道交给 vfs.Put，Close 时等待上传完成 ----
+
+type writer struct {
+	f    *fsys
+	g    string
+	pw   *io.PipeWriter
+	errc chan error
+	once sync.Once
+	ctx  context.Context
+}
+
+func newWriter(ctx context.Context, f *fsys, g string) *writer {
+	return &writer{f: f, g: g, ctx: ctx}
+}
+
+func (w *writer) start() {
+	w.once.Do(func() {
+		pr, pw := io.Pipe()
+		w.pw, w.errc = pw, make(chan error, 1)
+		go func() {
+			_, err := w.f.s.FS.Put(w.ctx, path.Dir(w.g), driver.Upload{Name: path.Base(w.g), Size: -1, Reader: pr, Overwrite: true, ModTime: time.Now()})
+			pr.CloseWithError(err)
+			w.errc <- err
+		}()
+	})
+}
+
+func (w *writer) Write(p []byte) (int, error) {
+	w.start()
+	return w.pw.Write(p)
+}
+
+func (w *writer) Close() error {
+	w.start()
+	w.pw.Close()
+	err := <-w.errc
+	w.f.changed(w.g)
+	return mapErr(err)
+}
+
+func (w *writer) Read([]byte) (int, error) { return 0, os.ErrInvalid }
+func (w *writer) Seek(off int64, whence int) (int64, error) {
+	if off == 0 && whence == io.SeekStart {
+		return 0, nil
+	}
+	return 0, os.ErrInvalid
+}
+func (w *writer) Readdir(int) ([]os.FileInfo, error) { return nil, os.ErrInvalid }
+func (w *writer) Stat() (os.FileInfo, error) {
+	return info{vfs.Item{Entry: driver.Entry{Name: path.Base(w.g), ModTime: time.Now()}}, path.Base(w.g)}, nil
+}
