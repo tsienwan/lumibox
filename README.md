@@ -8,7 +8,7 @@
 
 The name is lumi (light) + box: a box that glows.
 
-Current version: **v0.1.4** (see [CHANGELOG.en.md](CHANGELOG.en.md)). It is a young project: until it has had an external security review, run it behind HTTPS and keep regular backups of the data directory.
+Current version: **v0.1.5** (see [CHANGELOG.en.md](CHANGELOG.en.md)). It is a young project: until it has had an external security review, run it behind HTTPS and keep regular backups of the data directory.
 
 ## Features
 
@@ -41,7 +41,7 @@ Screenshots are taken from a demo instance.
 
 ## Quick start (Docker)
 
-Official images are published to GitHub Container Registry for linux/amd64 and linux/arm64: `ghcr.io/tsienwan/lumibox:0.1.4`. The tags `0` and `latest` always point to the newest release; pin an exact version in production if you prefer to update by hand.
+Official images are published to GitHub Container Registry for linux/amd64 and linux/arm64: `ghcr.io/tsienwan/lumibox:0.1.5`. The tags `0` and `latest` always point to the newest release; pin an exact version in production if you prefer to update by hand.
 
 ```bash
 mkdir -p ~/lumibox && cd ~/lumibox

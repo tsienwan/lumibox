@@ -4,6 +4,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.5
+
+- **Instances managed by a deployment tool no longer update themselves**: when the `LUMIBOX_MANAGED_BY` environment variable is set (instances installed by Hostower get it automatically), Lumibox only checks for new versions, offers neither “Update now” nor automatic updates, and the update page points to where it was deployed; a version it downloaded earlier is discarded on start. The version Hostower shows now always matches the one running, and updates no longer happen twice.
+
 ## v0.1.4
 
 - **Browser tab shows the name and icon**: pages before sign-in (including the create-administrator page) now show Lumibox and its icon in the browser tab instead of a blank one. A site name and logo, when set, are still used instead.
