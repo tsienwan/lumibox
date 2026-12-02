@@ -326,6 +326,8 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 .lb-empty { display: grid; place-items: center; align-content: center; gap: 10px; padding: 70px 20px; color: var(--text-3); text-align: center; }
 .lb-empty svg { width: 42px; height: 42px; opacity: 0.6; }
 .lb-empty b { color: var(--text-2); font-size: 15px; }
+/* 文件框撑满整页高度：空状态放在框子正中，底部多留一些，看上去才不偏下 */
+.lb-filebox > .lb-empty { flex: 1; padding: 40px 20px 90px; }
 .selbar { display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 16px; margin: 0 0 12px; border-radius: 999px; }
 .selbar b { font-weight: 650; }
 
