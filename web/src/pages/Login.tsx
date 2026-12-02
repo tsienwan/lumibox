@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Fingerprint, FolderOpen, KeyRound, LogIn, ShieldCheck, TriangleAlert, UserPlus } from "lucide-react";
 import { api, type Boot } from "../api";
@@ -155,11 +155,18 @@ export function Login({ boot, onDone }: { boot: Boot; onDone: () => void }) {
 
 export function Setup({ boot, onDone }: { boot: Boot; onDone: () => void }) {
   const t = useT();
-  const [token] = useState(() => {
+  // 令牌在地址的 # 后面。读到后从地址栏去掉；页面已经打开时再粘贴链接，浏览器只改 # 不重新加载，所以还要听 hashchange。
+  const takeHash = () => {
     const h = location.hash.slice(1);
     if (h) history.replaceState(null, "", location.pathname);
     return h;
-  });
+  };
+  const [token, setToken] = useState(takeHash);
+  useEffect(() => {
+    const on = () => { const h = takeHash(); if (h) setToken(h); };
+    addEventListener("hashchange", on);
+    return () => removeEventListener("hashchange", on);
+  }, []);
   const [name, setName] = useState("admin");
   const [pwd, setPwd] = useState("");
   const [pwd2, setPwd2] = useState("");
