@@ -4,6 +4,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.8
+
+- **Security update**: built with Go 1.26.12, with golang.org/x/net and go-jose (used to verify single sign-on) upgraded to fix their newly disclosed vulnerabilities (GO-2026-7049, GO-2026-7051, GO-2026-7052, GO-2026-6810, GO-2026-6812, GO-2026-6813). Please update soon.
+
 ## v0.1.7
 
 - **Connect other apps with API tokens**: **MCP tokens** in settings are now **API tokens**. The same token works for AI clients over MCP and for the HTTP API with `Authorization: Bearer`: browse, upload and download (including chunked uploads), search and organize files, and manage shares, tasks and offline downloads; an administrator's token with **Allow changing settings** can also change settings. Tokens can still be limited to a folder, made read-only, given an expiry and revoked at any time; the account, password, two-step verification, users and storages can only be managed in the web interface. A new token comes with a curl example; see `docs/api.md` for the endpoints it can call.
