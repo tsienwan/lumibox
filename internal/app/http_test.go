@@ -224,6 +224,22 @@ func TestHTTPSecurityFlows(t *testing.T) {
 	if e.read("/甲/new.txt") != "dav!" {
 		t.Fatal("WebDAV 上传的内容不对")
 	}
+	// 经明文代理来的 WebDAV 请求：密码对也拒绝，并且不要求认证（客户端不会弹框让人把密码填进明文连接）。
+	for _, h := range []map[string]string{{"X-Forwarded-Proto": "http"}, {"X-Forwarded-For": "203.0.113.5"}} {
+		req, _ := http.NewRequest("PROPFIND", ts.URL+"/dav/", nil)
+		req.SetBasicAuth("admin", rw)
+		for k, v := range h {
+			req.Header.Set(k, v)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 403 || resp.Header.Get("WWW-Authenticate") != "" {
+			t.Fatalf("明文连接上的 WebDAV 应该直接拒绝（%v）：%d %q", h, resp.StatusCode, resp.Header.Get("WWW-Authenticate"))
+		}
+	}
 }
 
 // 加密层里的视频：浏览器按范围请求（拖动进度条）和 HLS 播放列表都要能用；外部播放器没有 cookie，靠改写后的签名地址。

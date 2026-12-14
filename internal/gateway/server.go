@@ -27,6 +27,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/auth"
 	"github.com/tsienwan/lumibox/internal/dav"
 	"github.com/tsienwan/lumibox/internal/driver"
+	"github.com/tsienwan/lumibox/internal/httpsec"
 	"github.com/tsienwan/lumibox/internal/linksign"
 	"github.com/tsienwan/lumibox/internal/meta"
 	"github.com/tsienwan/lumibox/internal/offline"
@@ -368,7 +369,7 @@ func (s *Server) tokenUser(r *http.Request, tok string, tk tokenUse) (u *auth.Us
 		return nil, http.StatusForbidden, "token_not_allowed", "API 令牌不能调用这个接口，请在网页上操作"
 	}
 	// 明文连接上的令牌不校验、直接拒绝：不能让调用方以为能用，接着把令牌和文件内容都在明文里传。
-	if !tokenTransportOK(r) {
+	if !httpsec.Encrypted(r) {
 		return nil, http.StatusForbidden, "insecure_transport", insecureTransportMsg
 	}
 	cred, err := s.Auth.CheckMCPToken(tok, s.clientIP(r))

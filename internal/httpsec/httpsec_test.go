@@ -1,4 +1,4 @@
-package gateway
+package httpsec
 
 import (
 	"crypto/tls"
@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestTokenTransportOK(t *testing.T) {
+func TestEncrypted(t *testing.T) {
 	cases := []struct {
 		name   string
 		remote string
@@ -36,7 +36,7 @@ func TestTokenTransportOK(t *testing.T) {
 		for k, v := range c.hdr {
 			r.Header.Set(k, v)
 		}
-		if got := tokenTransportOK(r); got != c.ok {
+		if got := Encrypted(r); got != c.ok {
 			t.Errorf("%s：得到 %v，期望 %v", c.name, got, c.ok)
 		}
 	}

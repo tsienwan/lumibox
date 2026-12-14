@@ -1,4 +1,4 @@
-// Package dav 是 WebDAV 服务：挂在 /dav，用应用密码认证（登录密码不能用，所以开了两步验证也没有旁路），
+// Package dav 是 WebDAV 服务：挂在 /dav，只在加密连接上提供（见 httpsec），用应用密码认证（登录密码不能用，所以开了两步验证也没有旁路），
 // 权限照样由 access 判定：要有 webdav 动作，再加上对应的读写动作；应用密码还可以限定路径和只读。
 package dav
 
@@ -19,11 +19,15 @@ import (
 	"github.com/tsienwan/lumibox/internal/access"
 	"github.com/tsienwan/lumibox/internal/auth"
 	"github.com/tsienwan/lumibox/internal/driver"
+	"github.com/tsienwan/lumibox/internal/httpsec"
 	"github.com/tsienwan/lumibox/internal/vfs"
 )
 
 // Prefix 是 WebDAV 的地址前缀。
 const Prefix = "/dav"
+
+// InsecureMsg 是从明文连接访问 WebDAV 时的提示。
+const InsecureMsg = "WebDAV 只能通过 HTTPS 使用：明文连接上的应用密码和文件内容会被人截获和篡改。请改用 https 地址；反向代理要带上 X-Forwarded-Proto 请求头"
 
 // Server 是 WebDAV 服务。
 type Server struct {
@@ -43,6 +47,12 @@ const credKey ctxKey = 1
 // ServeHTTP 认证后交给 x/net/webdav。
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.once.Do(func() { s.locks = webdav.NewMemLS() })
+	// 应用密码走 Basic 认证，每个请求都带着；明文连接上会被人截获，文件内容也会被看到和改掉。
+	// 所以只在加密连接上提供 WebDAV，并且在要密码之前就拒绝，免得客户端弹框让人把密码填进明文连接。
+	if !httpsec.Encrypted(r) {
+		http.Error(w, InsecureMsg, http.StatusForbidden)
+		return
+	}
 	name, pwd, ok := r.BasicAuth()
 	if !ok {
 		w.Header().Set("WWW-Authenticate", `Basic realm="Files", charset="UTF-8"`)

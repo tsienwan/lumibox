@@ -311,6 +311,9 @@ function PasskeyCard({ me, reload }: { me: Me; reload: () => void }) {
   );
 }
 
+// plainConn 报告设置页是不是从明文 HTTP 地址打开的（本机地址除外）。API 令牌和 WebDAV 只在加密连接上被接受（见 httpsec.Encrypted）。
+const plainConn = () => location.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+
 function AppPasswordCard({ me, reload }: { me: Me; reload: () => void }) {
   const t = useT();
   const [creating, setCreating] = useState(false);
@@ -326,6 +329,7 @@ function AppPasswordCard({ me, reload }: { me: Me; reload: () => void }) {
       </div>
       <div className="card-body col" style={{ gap: 12 }}>
         <p className="dim">{t("WebDAV 客户端、挂载工具用应用密码登录，用户名是你的登录名。每个应用单独一个，可以限定目录和只读，随时吊销。登录密码不能用于 WebDAV。")}</p>
+        {plainConn() && <div className="note warn"><CircleAlert /><span>{t("现在是明文 HTTP 连接。为了不让应用密码和文件内容在路上被人截获或篡改，WebDAV 只能通过 HTTPS 使用（本机直连除外），明文连接上的请求会被拒绝。请先给 Lumibox 配好 HTTPS，再用 https 地址。")}</span></div>}
         <div className="field"><span className="label">{t("WebDAV 地址")}</span><CopyField value={dav} label={t("WebDAV 地址")} /></div>
         {list.length > 0 && (
           <ul className="kv-list" role="list">
@@ -406,8 +410,6 @@ function McpCard({ admin }: { admin: boolean }) {
   // HTTP 接口的调用示例：列出根目录。
   const curl = (token: string) => `curl -H "Authorization: Bearer ${token}" "${apiBase}/fs/list?path=/"`;
   const now = Date.now() / 1000;
-  // 令牌只在加密连接上被接受（见 gateway.tokenTransportOK）；从明文地址打开设置页时先提醒。
-  const plain = location.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
   return (
     <section className="glass" aria-labelledby="h-mcp">
       <div className="card-head">
@@ -416,7 +418,7 @@ function McpCard({ admin }: { admin: boolean }) {
       </div>
       <div className="card-body col" style={{ gap: 12 }}>
         <p className="dim">{t("让 AI 客户端（MCP）、脚本和其他应用浏览、搜索、上传下载和整理你的文件。每个应用单独一个令牌，可以限定目录、只读和有效期，随时吊销；权限不会超过你自己的。账号、密码和安全设置只能在网页上改，令牌改不了。")}</p>
-        {plain && <div className="note warn"><CircleAlert /><span>{t("现在是明文 HTTP 连接。为了不让令牌和文件内容在路上被人截获或篡改，API 令牌只能通过 HTTPS 使用（本机直连除外），明文连接上的请求会被拒绝。请先给 Lumibox 配好 HTTPS，再用 https 地址。")}</span></div>}
+        {plainConn() && <div className="note warn"><CircleAlert /><span>{t("现在是明文 HTTP 连接。为了不让令牌和文件内容在路上被人截获或篡改，API 令牌只能通过 HTTPS 使用（本机直连除外），明文连接上的请求会被拒绝。请先给 Lumibox 配好 HTTPS，再用 https 地址。")}</span></div>}
         <div className="field"><span className="label">{t("MCP 地址")}</span><CopyField value={endpoint} label={t("MCP 地址")} /></div>
         <div className="field"><span className="label">{t("HTTP 接口地址")}</span><CopyField value={apiBase} label={t("HTTP 接口地址")} /></div>
         {list && list.length > 0 && (

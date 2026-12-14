@@ -20,7 +20,7 @@ Current version: **v0.1.6** (see [CHANGELOG.en.md](CHANGELOG.en.md)). It is a yo
 | File management | List and grid views, select all, right-click menu with details, folder drag-and-drop upload, resumable chunked uploads, copy and move across storages as background tasks (cut or copy and paste, or drag onto a folder or the path bar), batch rename, extraction, search, offline downloads (aria2, qBittorrent, Transmission, built-in) |
 | Sharing | Passwords, expiry, access limits, download and preview switches |
 | Permissions | Users and groups, path rules (longest prefix wins, deny wins ties), storages limited to chosen groups, folder passwords, hide rules and readmes with per-field inheritance, guest access |
-| Sign-in | Two-step verification (TOTP, recovery codes), passkeys, OIDC single sign-on; WebDAV only accepts app passwords, so it can't bypass two-step verification. |
+| Sign-in | Two-step verification (TOTP, recovery codes), passkeys, OIDC single sign-on; WebDAV only accepts app passwords, so it can't bypass two-step verification, and only over HTTPS. |
 | AI and app integration | A built-in MCP server and HTTP API: with a separate API token, AI clients, scripts and other apps can browse, search, read, write and organize files and manage shares and tasks |
 | Downloads | Signed links (separate keys, expiring by default, revocable at once), redirect or proxy, a WebDAV server |
 | Operations | Backup and restore (credentials re-encrypted with a backup passphrase), signed self-update (automatic or manual), custom site name and logo, custom CSS, gzip-compressed assets, dark and light themes, English and Simplified Chinese |
@@ -67,6 +67,8 @@ files.example.com {
 ```
 
 If the proxy runs in another container, also set `LUMIBOX_TRUSTED_PROXIES` to its address so `X-Forwarded-For` is honored.
+
+WebDAV and API tokens (MCP and the HTTP API) only work over HTTPS: app passwords, tokens and file contents would otherwise travel in the clear, where anyone on the way could read or change them. Requests over plain HTTP are rejected; the only exception is a program on the same machine connecting to Lumibox directly. The proxy must tell Lumibox that the client used https with `X-Forwarded-Proto` (Caddy does this by default; with nginx add `proxy_set_header X-Forwarded-Proto $scheme;`).
 
 ### Back up
 

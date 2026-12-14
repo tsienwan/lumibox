@@ -24,6 +24,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/access"
 	"github.com/tsienwan/lumibox/internal/auth"
 	"github.com/tsienwan/lumibox/internal/driver"
+	"github.com/tsienwan/lumibox/internal/httpsec"
 	"github.com/tsienwan/lumibox/internal/search"
 	"github.com/tsienwan/lumibox/internal/settings"
 	"github.com/tsienwan/lumibox/internal/share"
@@ -96,7 +97,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "unauthorized", "需要 API 令牌（Authorization: Bearer …）")
 		return
 	}
-	if !tokenTransportOK(r) {
+	if !httpsec.Encrypted(r) {
 		writeErr(w, http.StatusForbidden, "insecure_transport", insecureTransportMsg)
 		return
 	}
