@@ -4,6 +4,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.7
+
+- **Connect other apps with API tokens**: **MCP tokens** in settings are now **API tokens**. The same token works for AI clients over MCP and for the HTTP API with `Authorization: Bearer`: browse, upload and download (including chunked uploads), search and organize files, and manage shares, tasks and offline downloads; an administrator's token with **Allow changing settings** can also change settings. Tokens can still be limited to a folder, made read-only, given an expiry and revoked at any time; the account, password, two-step verification, users and storages can only be managed in the web interface. A new token comes with a curl example; see `docs/api.md` for the endpoints it can call.
+- **API tokens and WebDAV only work over HTTPS**: on a plain connection, tokens, app passwords and file contents can be intercepted and tampered with, so requests over plain HTTP are now rejected (except direct connections from the same machine). **If you mount WebDAV or connect MCP with an `http://` address, switch to the https address after updating**; a reverse proxy must send `X-Forwarded-Proto` (Caddy does by default; with nginx add `proxy_set_header X-Forwarded-Proto $scheme;`). The settings page warns when opened over plain HTTP.
+
 ## v0.1.6
 
 - The Baidu Netdisk storage icon now matches the official Netdisk logo (the Baidu search logo was used by mistake).
