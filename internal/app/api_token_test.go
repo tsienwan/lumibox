@@ -150,3 +150,56 @@ func TestAPIToken(t *testing.T) {
 	}
 	expect(401, full, "GET", "/api/v1/fs/list?path=/", "")
 }
+
+// TestAPITokenTransport 检查令牌只在加密连接上被接受：经过代理却是明文时，HTTP 接口和 MCP 都直接拒绝。
+func TestAPITokenTransport(t *testing.T) {
+	e := newEnv(t)
+	db, _ := OpenDB(e.dir + "/data")
+	defer db.Close()
+	st, _ := settings.New(db)
+	metas, _ := meta.New(db)
+	signer, _ := linksign.New(e.sec)
+	srv := gateway.New(gateway.Config{Version: "test", DataDir: e.dir + "/data"}, gateway.Deps{DB: db, Auth: e.auth, Access: e.acc, FS: e.fs, Settings: st,
+		Meta: metas, Signer: signer, Shares: share.New(db), Tasks: e.tasks, Transfer: e.xfer, Search: e.idx, Secrets: e.sec,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	tok, _, _ := e.auth.CreateMCPToken(e.admin, auth.MCPTokenInput{Name: "x", Path: "/"})
+
+	send := func(method, p, body string, hdr map[string]string) (int, string, string) {
+		t.Helper()
+		req, _ := http.NewRequest(method, ts.URL+p, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+tok)
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b), resp.Header.Get("Cache-Control")
+	}
+	rpc := `{"jsonrpc":"2.0","id":1,"method":"ping"}`
+	for _, c := range []struct{ method, p, body string }{{"GET", "/api/v1/token", ""}, {"POST", "/mcp", rpc}} {
+		for _, h := range []map[string]string{
+			{"X-Forwarded-For": "203.0.113.5", "X-Forwarded-Proto": "http"},
+			{"X-Forwarded-For": "203.0.113.5"},
+			{"Forwarded": "for=203.0.113.5;proto=http"},
+		} {
+			if code, out, _ := send(c.method, c.p, c.body, h); code != 403 || !strings.Contains(out, "insecure_transport") {
+				t.Fatalf("%s 经明文代理（%v）应该被拒绝：%d %s", c.p, h, code, out)
+			}
+		}
+		if code, out, _ := send(c.method, c.p, c.body, map[string]string{"X-Forwarded-For": "203.0.113.5", "X-Forwarded-Proto": "https"}); code != 200 {
+			t.Fatalf("%s 经 https 代理应该能用：%d %s", c.p, code, out)
+		}
+		if code, out, _ := send(c.method, c.p, c.body, nil); code != 200 {
+			t.Fatalf("%s 本机直连应该能用：%d %s", c.p, code, out)
+		}
+	}
+	if _, _, cc := send("GET", "/api/v1/token", "", nil); cc != "no-store" {
+		t.Fatalf("带令牌的响应应该禁止缓存：%q", cc)
+	}
+}

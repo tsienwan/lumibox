@@ -18,6 +18,8 @@ curl -H "Authorization: Bearer lbx_…" -T 报告.pdf "https://files.example.com
 curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com/d/文档/报告.pdf"
 ```
 
+- **只能走 HTTPS**：令牌只在加密连接上被接受——直接的 TLS 连接、反向代理用 `X-Forwarded-Proto: https`（或 `Forwarded` 里的 `proto=https`）说明客户端用的是 https，或者本机回环地址的直连（没有经过代理）。其余情况（包括代理说是 http、经过代理却没说明协议）一律返回 403，`code` 为 `insecure_transport`，令牌不会被校验。MCP 也一样。Caddy 默认会带上这个头；nginx 要加 `proxy_set_header X-Forwarded-Proto $scheme;`。令牌如果已经在明文连接上发出过，请吊销后重建。
+- 带令牌的响应都带 `Cache-Control: no-store`，中间的代理和缓存不会留副本。
 - 带了 `Authorization: Bearer` 的请求只按令牌认证：不看 cookie，也不做来源校验。令牌无效、过期或已吊销时返回 401，认证失败太多次会暂时返回 429。
 - 令牌的限制和用户自己的授权规则同时生效：只能访问令牌限定的目录（上级目录只看得到通往它的那一条路），只读令牌只能用 GET、HEAD 和 `POST /fs/unlock`。管理员的令牌也受这些限制。
 - **令牌** 标记之外的接口（登录、个人设置、两步验证、Passkey、令牌和应用密码管理、用户和组、授权规则、存储、备份还原、升级等）一律返回 403，`code` 为 `token_not_allowed`，只能在网页上操作。
@@ -167,7 +169,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 
 `POST /mcp`，JSON-RPC 2.0，按 MCP 的 Streamable HTTP 传输（只用单次 JSON 响应，不开 SSE）。
 
-- 只认 `Authorization: Bearer lbx_…` 里的 API 令牌；登录密码、会话 cookie、应用密码都不行。带了别的站点的 `Origin` 会被拒绝。
+- 只认 `Authorization: Bearer lbx_…` 里的 API 令牌；登录密码、会话 cookie、应用密码都不行。和 HTTP 接口一样只能走 HTTPS（见“用 API 令牌调用”）。带了别的站点的 `Origin` 会被拒绝。
 - 支持的协议版本：`2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`。
 - 方法：`initialize`、`ping`、`tools/list`、`tools/call`；通知（没有 `id` 的消息）返回 202。
 - 令牌的限制（目录、只读、能否改设置）和用户自己的授权规则同时生效；`tools/list` 只列出这个令牌能用的工具。

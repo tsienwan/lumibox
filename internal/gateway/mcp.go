@@ -96,6 +96,10 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "unauthorized", "需要 API 令牌（Authorization: Bearer …）")
 		return
 	}
+	if !tokenTransportOK(r) {
+		writeErr(w, http.StatusForbidden, "insecure_transport", insecureTransportMsg)
+		return
+	}
 	cred, err := s.Auth.CheckMCPToken(tok, s.clientIP(r))
 	if err != nil {
 		if errors.Is(err, auth.ErrRateLimit) {

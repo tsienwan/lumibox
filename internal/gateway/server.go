@@ -321,6 +321,8 @@ func (s *Server) apiT(h handler, g guard, tk tokenUse) http.HandlerFunc {
 			if !isUploadPath(r) {
 				r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 			}
+			// 带令牌的响应不让中间的代理和缓存留副本（下载等处理函数需要时会自己改）。
+			w.Header().Set("Cache-Control", "no-store")
 			if g == adminOnly && !u.IsAdmin() {
 				writeErr(w, http.StatusForbidden, "forbidden", "需要管理员权限")
 				return
@@ -364,6 +366,10 @@ func (s *Server) apiT(h handler, g guard, tk tokenUse) http.HandlerFunc {
 func (s *Server) tokenUser(r *http.Request, tok string, tk tokenUse) (u *auth.User, status int, code, msg string) {
 	if tk == noToken {
 		return nil, http.StatusForbidden, "token_not_allowed", "API 令牌不能调用这个接口，请在网页上操作"
+	}
+	// 明文连接上的令牌不校验、直接拒绝：不能让调用方以为能用，接着把令牌和文件内容都在明文里传。
+	if !tokenTransportOK(r) {
+		return nil, http.StatusForbidden, "insecure_transport", insecureTransportMsg
 	}
 	cred, err := s.Auth.CheckMCPToken(tok, s.clientIP(r))
 	if err != nil {
