@@ -21,7 +21,7 @@ Current version: **v0.1.6** (see [CHANGELOG.en.md](CHANGELOG.en.md)). It is a yo
 | Sharing | Passwords, expiry, access limits, download and preview switches |
 | Permissions | Users and groups, path rules (longest prefix wins, deny wins ties), storages limited to chosen groups, folder passwords, hide rules and readmes with per-field inheritance, guest access |
 | Sign-in | Two-step verification (TOTP, recovery codes), passkeys, OIDC single sign-on; WebDAV only accepts app passwords, so it can't bypass two-step verification. |
-| AI clients (MCP) | A built-in MCP server: with a separate token, AI assistants can browse, search, read, write and organize files and manage shares and tasks |
+| AI and app integration | A built-in MCP server and HTTP API: with a separate API token, AI clients, scripts and other apps can browse, search, read, write and organize files and manage shares and tasks |
 | Downloads | Signed links (separate keys, expiring by default, revocable at once), redirect or proxy, a WebDAV server |
 | Operations | Backup and restore (credentials re-encrypted with a backup passphrase), signed self-update (automatic or manual), custom site name and logo, custom CSS, gzip-compressed assets, dark and light themes, English and Simplified Chinese |
 
@@ -105,9 +105,20 @@ An update downloads the program for this platform and its signature (`.sig`) fro
 
 Only official release builds update themselves (Linux and macOS). Self-built binaries, development builds and Windows can check for updates but must be replaced by hand. After an update, hard-refresh pages that are already open (`Ctrl+F5`).
 
-## Managing files from AI clients (MCP)
+## Connecting AI clients and other apps (MCP, HTTP API)
 
-Lumibox includes an MCP server (Streamable HTTP) at `https://your-host/mcp`. Create a token under **Settings → App access → MCP (AI clients)**; it can be limited to a folder, made read-only, given an expiry and revoked at any time. Tokens work only for MCP and never have more access than the user who created them.
+Create one token per app under **Settings → API tokens**; it can be limited to a folder, made read-only, given an expiry and revoked at any time. A token never has more access than the user who created it, and it can't touch the account, password, two-step verification, users or storages: those can only be managed in the web interface.
+
+The same token works in two ways:
+
+- **MCP**: Lumibox includes an MCP server (Streamable HTTP) at `https://your-host/mcp`.
+- **HTTP API**: send `Authorization: Bearer lbx_…` with each request to call the file, upload, download, search, share, task and offline-download endpoints, for scripts, automation tools and other apps. See [docs/api.md](docs/api.md) for the endpoints a token can call.
+
+```sh
+curl -H "Authorization: Bearer lbx_…" "https://files.example.com/api/v1/fs/list?path=/"
+```
+
+MCP client configuration:
 
 ```json
 {

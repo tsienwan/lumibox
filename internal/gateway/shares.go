@@ -46,6 +46,9 @@ func (s *Server) handleShares(w http.ResponseWriter, r *http.Request, u *auth.Us
 	}
 	out := []shareView{}
 	for _, sh := range list {
+		if !sharesAllowed(u, sh) {
+			continue
+		}
 		for i, p := range sh.Paths {
 			if creator != 0 {
 				sh.Paths[i] = access.Strip(u, p)
@@ -98,10 +101,20 @@ func (s *Server) ownShare(u *auth.User, id string) (*share.Share, error) {
 	if err != nil {
 		return nil, err
 	}
-	if sh.CreatorID != u.ID && !u.IsAdmin() {
+	if sh.CreatorID != u.ID && !u.IsAdmin() || !sharesAllowed(u, sh) {
 		return nil, share.ErrNotFound
 	}
 	return sh, nil
+}
+
+// sharesAllowed 报告分享的每个路径是否都在 API 令牌限定的目录里（不是令牌时总是 true）。
+func sharesAllowed(u *auth.User, sh *share.Share) bool {
+	for _, p := range sh.Paths {
+		if !u.Allows(p) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) handleShareUpdate(w http.ResponseWriter, r *http.Request, u *auth.User) error {

@@ -1,7 +1,7 @@
-// 设置页的个人分区：头像、密码、两步验证、Passkey、应用密码（WebDAV）、MCP 令牌（AI 客户端）、单点登录绑定、语言和主题。
+// 设置页的个人分区：头像、密码、两步验证、Passkey、应用密码（WebDAV）、API 令牌（MCP 和 HTTP 接口）、单点登录绑定、语言和主题。
 import { Select } from "../components/Select";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Camera, CircleAlert, Download, Fingerprint, ImageUp, KeyRound, Link2, Plus, ShieldCheck, ShieldOff, Trash2, Unlink, UserRound } from "lucide-react";
+import { Bot, Camera, CircleAlert, Download, ExternalLink, Fingerprint, ImageUp, KeyRound, Link2, Plus, ShieldCheck, ShieldOff, Trash2, Unlink, UserRound } from "lucide-react";
 import { api, saveBlob, type AppPassword, type MCPToken, type Me, type User } from "../api";
 import { languages, langMode, setLang, t, useT, type LangMode } from "../i18n";
 import { setTheme, useTheme, type ThemeMode } from "../theme";
@@ -399,19 +399,23 @@ function McpCard({ admin }: { admin: boolean }) {
   const reload = useCallback(() => { api.mcpTokens().then(setList, toastErr); }, []);
   useEffect(() => { reload(); }, [reload]);
   const endpoint = location.origin + "/mcp";
+  const apiBase = location.origin + "/api/v1";
   // 常见 MCP 客户端的配置片段：地址加 Authorization 请求头。
   const snippet = (token: string) =>
     JSON.stringify({ mcpServers: { lumibox: { type: "http", url: endpoint, headers: { Authorization: "Bearer " + token } } } }, null, 2);
+  // HTTP 接口的调用示例：列出根目录。
+  const curl = (token: string) => `curl -H "Authorization: Bearer ${token}" "${apiBase}/fs/list?path=/"`;
   const now = Date.now() / 1000;
   return (
     <section className="glass" aria-labelledby="h-mcp">
       <div className="card-head">
-        <Bot className="card-ic" /><h2 id="h-mcp" className="grow">{t("MCP（AI 客户端）")}</h2>
+        <Bot className="card-ic" /><h2 id="h-mcp" className="grow">{t("API 令牌（MCP 和 HTTP 接口）")}</h2>
         <button className="btn sm" onClick={() => setCreating(true)}><Plus />{t("新建")}</button>
       </div>
       <div className="card-body col" style={{ gap: 12 }}>
-        <p className="dim">{t("让支持 MCP 的 AI 客户端浏览、搜索、读写和整理你的文件。每个客户端单独一个令牌，可以限定目录、只读和有效期，随时吊销；权限不会超过你自己的。")}</p>
+        <p className="dim">{t("让 AI 客户端（MCP）、脚本和其他应用浏览、搜索、上传下载和整理你的文件。每个应用单独一个令牌，可以限定目录、只读和有效期，随时吊销；权限不会超过你自己的。账号、密码和安全设置只能在网页上改，令牌改不了。")}</p>
         <div className="field"><span className="label">{t("MCP 地址")}</span><CopyField value={endpoint} label={t("MCP 地址")} /></div>
+        <div className="field"><span className="label">{t("HTTP 接口地址")}</span><CopyField value={apiBase} label={t("HTTP 接口地址")} /></div>
         {list && list.length > 0 && (
           <ul className="kv-list" role="list">
             {list.map((p) => (
@@ -435,7 +439,7 @@ function McpCard({ admin }: { admin: boolean }) {
       </div>
       {creating && <NewMcpToken admin={admin} onClose={() => setCreating(false)} onCreated={(r) => { setCreating(false); setCreated(r); reload(); }} />}
       {created && (
-        <Modal wide title={t("MCP 令牌已创建")} onClose={() => setCreated(null)} foot={<button className="btn primary" onClick={() => setCreated(null)}>{t("我已保存")}</button>}>
+        <Modal wide title={t("API 令牌已创建")} onClose={() => setCreated(null)} foot={<button className="btn primary" onClick={() => setCreated(null)}>{t("我已保存")}</button>}>
           <div className="note warn"><CircleAlert /><span>{t("令牌只显示这一次，关掉后不能再查看。")}</span></div>
           <div className="field"><span className="label">{t("MCP 地址")}</span><CopyField value={created.endpoint || endpoint} label={t("MCP 地址")} /></div>
           <div className="field"><span className="label">{t("令牌")}</span><CopyField value={created.token} label={t("令牌")} /></div>
@@ -445,12 +449,18 @@ function McpCard({ admin }: { admin: boolean }) {
             <div className="row"><button className="btn sm" onClick={() => copyText(snippet(created.token))}>{t("复制配置")}</button></div>
             <span className="hint">{t("合并进客户端的 MCP 配置；不同客户端的字段名可能略有不同，地址和 Authorization 请求头是一样的。")}</span>
           </div>
+          <div className="field">
+            <span className="label">{t("HTTP 接口示例")}</span>
+            <pre className="mcp-snippet mono">{curl(created.token)}</pre>
+            <div className="row"><button className="btn sm" onClick={() => copyText(curl(created.token))}>{t("复制命令")}</button></div>
+            <span className="hint">{t("每个请求带上 Authorization 请求头就行。能调用的接口见")} <a href="https://github.com/tsienwan/lumibox/blob/main/docs/api.md" target="_blank" rel="noopener noreferrer">docs/api.md<ExternalLink style={{ width: 12, height: 12, marginLeft: 3, verticalAlign: -1 }} /></a></span>
+          </div>
         </Modal>
       )}
       {deleting && (
-        <Confirm title={t("吊销 MCP 令牌")} action={t("吊销")} danger onClose={() => setDeleting(null)}
+        <Confirm title={t("吊销 API 令牌")} action={t("吊销")} danger onClose={() => setDeleting(null)}
           onConfirm={async () => { await api.deleteMCPToken(deleting.id); toast(t("已吊销")); reload(); }}>
-          <p>{t("用“{name}”连接的 AI 客户端会立即失去访问权限。", { name: deleting.name })}</p>
+          <p>{t("用“{name}”连接的应用会立即失去访问权限。", { name: deleting.name })}</p>
         </Confirm>
       )}
     </section>
@@ -474,12 +484,12 @@ function NewMcpToken({ admin, onClose, onCreated }: { admin: boolean; onClose: (
     } catch (e) { toastErr(e); } finally { setBusy(false); }
   };
   return (
-    <Modal title={t("新建 MCP 令牌")} onClose={onClose} foot={<>
+    <Modal title={t("新建 API 令牌")} onClose={onClose} foot={<>
       <button className="btn primary" disabled={busy || !name.trim() || !path.startsWith("/")} onClick={submit}>{t("创建")}</button>
     </>}>
       <div className="field">
         <label htmlFor="mcp-n">{t("名称")}</label>
-        <input id="mcp-n" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={t("例如：工作电脑上的 AI 助手")} maxLength={40} autoFocus />
+        <input id="mcp-n" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={t("例如：工作电脑上的 AI 助手、备份脚本")} maxLength={40} autoFocus />
       </div>
       <div className="field">
         <label htmlFor="mcp-p">{t("只能访问的目录")}</label>
@@ -496,7 +506,7 @@ function NewMcpToken({ admin, onClose, onCreated }: { admin: boolean; onClose: (
           <option value="0">{t("不过期")}</option>
         </Select>
       </div>
-      <SwitchRow checked={ro} onChange={setRo} label={t("只读")} hint={t("只能浏览、搜索、读取和获取下载链接，不能上传、修改和删除")} />
+      <SwitchRow checked={ro} onChange={setRo} label={t("只读")} hint={t("只能浏览、搜索、读取和下载，不能上传、修改和删除")} />
       {admin && !ro && (
         <SwitchRow checked={settings} onChange={setSettings} label={t("允许修改设置")}
           hint={t("可以读写站点、访客、链接、任务和搜索相关的设置，启用或停用存储，重建索引。不会接触任何凭据。")} />

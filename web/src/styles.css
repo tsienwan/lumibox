@@ -459,6 +459,8 @@ h1, h2, h3 { letter-spacing: -0.02em; }
    只用上面的设计变量；深色下不引入额外的彩色（状态色除外）。
    ==================================================================== */
 .hint { font-size: 12.5px; color: var(--text-3); }
+.hint a { color: var(--accent); }
+.hint a:hover { text-decoration: underline; text-underline-offset: 2px; }
 .label { font-size: 12.5px; color: var(--text-2); font-weight: 560; }
 .ic-inline { width: 14px; height: 14px; flex: none; vertical-align: -2px; }
 .glass-inset { border: 1px solid var(--border); border-radius: 12px; background: var(--field); }

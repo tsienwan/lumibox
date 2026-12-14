@@ -10,7 +10,8 @@ import (
 	"time"
 )
 
-// MCP 令牌：给 AI 客户端（MCP）用的 Bearer 令牌，和 WebDAV 的应用密码分开管理。
+// API 令牌（代码和数据库里沿用 MCP 令牌的名字）：给 AI 客户端（MCP）和其他应用（HTTP 接口）用的 Bearer 令牌，
+// 和 WebDAV 的应用密码分开管理。
 // 可以限定目录、只读、是否允许设置类操作、有效期；随时吊销。明文只在创建时返回一次。
 
 const mcpTokenPrefix = "lbx_"
@@ -101,15 +102,15 @@ func (s *Service) DeleteMCPToken(uid, id int64) error {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return errors.New("MCP 令牌不存在")
+		return errors.New("API 令牌不存在")
 	}
 	return nil
 }
 
 // ErrMCPToken 表示 MCP 令牌无效。
-var ErrMCPToken = errors.New("MCP 令牌无效、已过期或已吊销")
+var ErrMCPToken = errors.New("API 令牌无效、已过期或已吊销")
 
-// CheckMCPToken 校验 Bearer 令牌。只认 MCP 令牌，登录密码、会话、应用密码都不行。
+// CheckMCPToken 校验 Bearer 令牌。只认 API 令牌，登录密码、会话、应用密码都不行。
 func (s *Service) CheckMCPToken(plain, ip string) (*MCPCredential, error) {
 	if s.limited(ip) {
 		return nil, ErrRateLimit

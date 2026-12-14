@@ -3,7 +3,7 @@ package gateway
 // MCP 服务：让 AI 客户端（Claude、Cursor 等）通过 Model Context Protocol 管理网盘。
 //
 //   - 传输：Streamable HTTP，POST /mcp，一次一条 JSON-RPC 消息，响应是 application/json。
-//   - 认证：只认 Authorization: Bearer <MCP 令牌>（在“个人设置 → MCP”里创建），不认 cookie、登录密码和应用密码。
+//   - 认证：只认 Authorization: Bearer <API 令牌>（在“设置 → API 令牌”里创建），不认 cookie、登录密码和应用密码。
 //   - 权限：和网页一样由 access.Decide 判定；令牌还可以限定目录、只读、是否允许设置类工具（设置类工具只对管理员生效）。
 //   - 浏览器发来的跨站请求一律拒绝（防 DNS 重绑定）。
 
@@ -93,7 +93,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	tok, ok := strings.CutPrefix(authz, "Bearer ")
 	if !ok {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="mcp"`)
-		writeErr(w, http.StatusUnauthorized, "unauthorized", "需要 MCP 令牌（Authorization: Bearer …）")
+		writeErr(w, http.StatusUnauthorized, "unauthorized", "需要 API 令牌（Authorization: Bearer …）")
 		return
 	}
 	cred, err := s.Auth.CheckMCPToken(tok, s.clientIP(r))
@@ -275,10 +275,10 @@ func (s *Server) mcpPath(c *auth.MCPCredential, p string, act access.Action) (st
 		if act == access.List && strings.HasPrefix(scope, strings.TrimSuffix(g, "/")+"/") {
 			return g, nil
 		}
-		return "", errors.New("这个 MCP 令牌只能访问 " + access.Strip(c.User, scope))
+		return "", errors.New("这个 API 令牌只能访问 " + access.Strip(c.User, scope))
 	}
 	if c.ReadOnly && act != access.List && act != access.Read {
-		return "", errors.New("这个 MCP 令牌是只读的")
+		return "", errors.New("这个 API 令牌是只读的")
 	}
 	if act == access.List {
 		if !s.Access.CanSee(c.User, g) {

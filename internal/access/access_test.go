@@ -163,3 +163,48 @@ func TestMountGroups(t *testing.T) {
 		t.Fatal("被存储限定使用的组不该能删除")
 	}
 }
+
+func TestTokenLimit(t *testing.T) {
+	e, au := newEngine(t)
+	alice, _ := au.CreateUser("alice", "password1", auth.RoleUser, "/")
+	if _, err := e.SaveRule(Rule{SubjectKind: SubjectEveryone, Path: "/公共", Actions: []Action{List, Read, Write, Delete}, Effect: "allow"}); err != nil {
+		t.Fatal(err)
+	}
+	admin := &auth.User{ID: 99, Role: auth.RoleAdmin, Root: "/"}
+
+	cred := &auth.AppCredential{User: alice, Path: "/公共/文档"}
+	lu := cred.Limited()
+	if alice.Limit != nil {
+		t.Fatal("Limited 不能改动原来的用户")
+	}
+	if e.Decide(lu, "/公共/文档/a.txt", Write) != nil || e.Decide(lu, "/公共/文档", Delete) != nil {
+		t.Fatal("限定目录里应该照常按规则放行")
+	}
+	if e.Decide(lu, "/公共/照片/a.jpg", Read) == nil || e.Decide(lu, "/公共/文档2", List) == nil {
+		t.Fatal("限定目录外面不能访问（包括名字有相同前缀的兄弟目录）")
+	}
+	if !e.CanSee(lu, "/") || !e.CanSee(lu, "/公共") || !e.CanSee(lu, "/公共/文档") {
+		t.Fatal("通往限定目录的上级目录应该看得见")
+	}
+	if e.CanSee(lu, "/公共/照片") || e.CanSee(lu, "/私人") {
+		t.Fatal("范围外的兄弟目录不该看得见")
+	}
+
+	ro := (&auth.AppCredential{User: alice, Path: "/", ReadOnly: true}).Limited()
+	if e.Decide(ro, "/公共/a.txt", Read) != nil || e.Decide(ro, "/公共", List) != nil {
+		t.Fatal("只读令牌应该能浏览和读取")
+	}
+	for _, a := range []Action{Write, Rename, Move, Copy, Delete, Share, Offline, Archive} {
+		if e.Decide(ro, "/公共/a.txt", a) == nil {
+			t.Fatalf("只读令牌不该能 %s", a)
+		}
+	}
+
+	la := (&auth.AppCredential{User: admin, Path: "/公共", ReadOnly: true}).Limited()
+	if e.Decide(la, "/私人/a.txt", Read) == nil || e.Decide(la, "/公共/a.txt", Delete) == nil {
+		t.Fatal("管理员的令牌也受目录和只读限制")
+	}
+	if e.Decide(la, "/私人/a.txt", Read) == nil || e.Decide(admin, "/私人/a.txt", Delete) != nil {
+		t.Fatal("不带令牌的管理员不受影响")
+	}
+}

@@ -149,49 +149,49 @@ func (s *Server) routes() {
 	m.HandleFunc("DELETE /api/v1/admin/site/logo", s.api(s.handleLogoDelete, adminOnly))
 
 	// 文件
-	m.HandleFunc("GET /api/v1/fs/list", s.api(s.handleList, viewer))
-	m.HandleFunc("POST /api/v1/fs/unlock", s.api(s.handleUnlock, viewer))
-	m.HandleFunc("GET /api/v1/fs/stat", s.api(s.handleStat, viewer))
-	m.HandleFunc("POST /api/v1/fs/mkdir", s.api(s.handleMkdir, viewer))
-	m.HandleFunc("POST /api/v1/fs/rename", s.api(s.handleRename, viewer))
-	m.HandleFunc("POST /api/v1/fs/remove", s.api(s.handleRemove, viewer))
-	m.HandleFunc("PUT /api/v1/fs/upload", s.api(s.handleUpload, viewer))
-	m.HandleFunc("POST /api/v1/fs/upload/init", s.api(s.handleUploadInit, viewer))
-	m.HandleFunc("PUT /api/v1/fs/upload/{id}/{index}", s.api(s.handleUploadChunk, viewer))
-	m.HandleFunc("POST /api/v1/fs/upload/{id}/complete", s.api(s.handleUploadComplete, viewer))
-	m.HandleFunc("DELETE /api/v1/fs/upload/{id}", s.api(s.handleUploadAbort, viewer))
-	m.HandleFunc("POST /api/v1/fs/copy", s.api(s.handleCopy, loggedIn))
-	m.HandleFunc("POST /api/v1/fs/move", s.api(s.handleMove, loggedIn))
-	m.HandleFunc("POST /api/v1/fs/batch-rename", s.api(s.handleBatchRename, loggedIn))
-	m.HandleFunc("GET /api/v1/fs/archive", s.api(s.handleArchiveList, viewer))
+	m.HandleFunc("GET /api/v1/fs/list", s.apiT(s.handleList, viewer, withToken))
+	m.HandleFunc("POST /api/v1/fs/unlock", s.apiT(s.handleUnlock, viewer, withToken))
+	m.HandleFunc("GET /api/v1/fs/stat", s.apiT(s.handleStat, viewer, withToken))
+	m.HandleFunc("POST /api/v1/fs/mkdir", s.apiT(s.handleMkdir, viewer, withToken))
+	m.HandleFunc("POST /api/v1/fs/rename", s.apiT(s.handleRename, viewer, withToken))
+	m.HandleFunc("POST /api/v1/fs/remove", s.apiT(s.handleRemove, viewer, withToken))
+	m.HandleFunc("PUT /api/v1/fs/upload", s.apiT(s.handleUpload, viewer, withToken))
+	m.HandleFunc("POST /api/v1/fs/upload/init", s.apiT(s.handleUploadInit, viewer, withToken))
+	m.HandleFunc("PUT /api/v1/fs/upload/{id}/{index}", s.apiT(s.handleUploadChunk, viewer, withToken))
+	m.HandleFunc("POST /api/v1/fs/upload/{id}/complete", s.apiT(s.handleUploadComplete, viewer, withToken))
+	m.HandleFunc("DELETE /api/v1/fs/upload/{id}", s.apiT(s.handleUploadAbort, viewer, withToken))
+	m.HandleFunc("POST /api/v1/fs/copy", s.apiT(s.handleCopy, loggedIn, withToken))
+	m.HandleFunc("POST /api/v1/fs/move", s.apiT(s.handleMove, loggedIn, withToken))
+	m.HandleFunc("POST /api/v1/fs/batch-rename", s.apiT(s.handleBatchRename, loggedIn, withToken))
+	m.HandleFunc("GET /api/v1/fs/archive", s.apiT(s.handleArchiveList, viewer, withToken))
 	m.HandleFunc("GET /api/v1/fs/video", s.api(s.handleVideoStreams, viewer))
 	m.HandleFunc("GET /api/v1/fs/video/play", s.api(s.handleVideoPlay, viewer))
 	m.HandleFunc("GET /api/v1/fs/video/seg", s.api(s.handleVideoSeg, viewer))
-	m.HandleFunc("POST /api/v1/fs/decompress", s.api(s.handleDecompress, loggedIn))
-	m.HandleFunc("GET /api/v1/fs/search", s.api(s.handleSearch, viewer))
-	m.HandleFunc("POST /api/v1/fs/offline", s.api(s.handleOffline, loggedIn))
-	m.HandleFunc("PUT /api/v1/fs/offline/torrent", s.api(s.handleOfflineTorrent, loggedIn))
-	m.HandleFunc("GET /api/v1/fs/offline/tools", s.api(s.handleOfflineTools, loggedIn))
+	m.HandleFunc("POST /api/v1/fs/decompress", s.apiT(s.handleDecompress, loggedIn, withToken))
+	m.HandleFunc("GET /api/v1/fs/search", s.apiT(s.handleSearch, viewer, withToken))
+	m.HandleFunc("POST /api/v1/fs/offline", s.apiT(s.handleOffline, loggedIn, withToken))
+	m.HandleFunc("PUT /api/v1/fs/offline/torrent", s.apiT(s.handleOfflineTorrent, loggedIn, withToken))
+	m.HandleFunc("GET /api/v1/fs/offline/tools", s.apiT(s.handleOfflineTools, loggedIn, withToken))
 	for _, method := range []string{"GET", "HEAD"} {
-		m.HandleFunc(method+" /d/{path...}", s.api(s.handleDownload(false), signedOrViewer))
-		m.HandleFunc(method+" /p/{path...}", s.api(s.handleDownload(true), signedOrViewer))
-		m.HandleFunc(method+" /ad/{path...}", s.api(s.handleArchiveEntry, signedOrViewer))
+		m.HandleFunc(method+" /d/{path...}", s.apiT(s.handleDownload(false), signedOrViewer, withToken))
+		m.HandleFunc(method+" /p/{path...}", s.apiT(s.handleDownload(true), signedOrViewer, withToken))
+		m.HandleFunc(method+" /ad/{path...}", s.apiT(s.handleArchiveEntry, signedOrViewer, withToken))
 		m.HandleFunc(method+" /sd/{id}/{path...}", s.api(s.handleShareDownload, anyone))
 	}
 
 	// 任务
-	m.HandleFunc("GET /api/v1/tasks", s.api(s.handleTasks, loggedIn))
-	m.HandleFunc("GET /api/v1/tasks/{id}", s.api(s.handleTask, loggedIn))
-	m.HandleFunc("POST /api/v1/tasks/{id}/cancel", s.api(s.handleTaskCancel, loggedIn))
-	m.HandleFunc("POST /api/v1/tasks/{id}/retry", s.api(s.handleTaskRetry, loggedIn))
-	m.HandleFunc("DELETE /api/v1/tasks/{id}", s.api(s.handleTaskDelete, loggedIn))
-	m.HandleFunc("POST /api/v1/tasks/clear", s.api(s.handleTaskClear, loggedIn))
+	m.HandleFunc("GET /api/v1/tasks", s.apiT(s.handleTasks, loggedIn, withToken))
+	m.HandleFunc("GET /api/v1/tasks/{id}", s.apiT(s.handleTask, loggedIn, withToken))
+	m.HandleFunc("POST /api/v1/tasks/{id}/cancel", s.apiT(s.handleTaskCancel, loggedIn, withToken))
+	m.HandleFunc("POST /api/v1/tasks/{id}/retry", s.apiT(s.handleTaskRetry, loggedIn, withToken))
+	m.HandleFunc("DELETE /api/v1/tasks/{id}", s.apiT(s.handleTaskDelete, loggedIn, withToken))
+	m.HandleFunc("POST /api/v1/tasks/clear", s.apiT(s.handleTaskClear, loggedIn, withToken))
 
 	// 分享
-	m.HandleFunc("GET /api/v1/shares", s.api(s.handleShares, loggedIn))
-	m.HandleFunc("POST /api/v1/shares", s.api(s.handleShareCreate, loggedIn))
-	m.HandleFunc("PUT /api/v1/shares/{id}", s.api(s.handleShareUpdate, loggedIn))
-	m.HandleFunc("DELETE /api/v1/shares/{id}", s.api(s.handleShareDelete, loggedIn))
+	m.HandleFunc("GET /api/v1/shares", s.apiT(s.handleShares, loggedIn, withToken))
+	m.HandleFunc("POST /api/v1/shares", s.apiT(s.handleShareCreate, loggedIn, withToken))
+	m.HandleFunc("PUT /api/v1/shares/{id}", s.apiT(s.handleShareUpdate, loggedIn, withToken))
+	m.HandleFunc("DELETE /api/v1/shares/{id}", s.apiT(s.handleShareDelete, loggedIn, withToken))
 	m.HandleFunc("GET /api/v1/s/{id}", s.api(s.handleShareInfo, anyone))
 	m.HandleFunc("POST /api/v1/s/{id}/unlock", s.api(s.handleShareUnlock, anyone))
 	m.HandleFunc("GET /api/v1/s/{id}/list", s.api(s.handleShareList, anyone))
@@ -218,16 +218,16 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/admin/storages", s.api(s.handleCreateStorage, adminOnly))
 	m.HandleFunc("PUT /api/v1/admin/storages/{id}", s.api(s.handleUpdateStorage, adminOnly))
 	m.HandleFunc("DELETE /api/v1/admin/storages/{id}", s.api(s.handleDeleteStorage, adminOnly))
-	m.HandleFunc("GET /api/v1/admin/settings/{section}", s.api(s.handleGetSection, adminOnly))
-	m.HandleFunc("PUT /api/v1/admin/settings/{section}", s.api(s.handleSetSection, adminOnly))
+	m.HandleFunc("GET /api/v1/admin/settings/{section}", s.apiT(s.handleGetSection, adminOnly, settingsToken))
+	m.HandleFunc("PUT /api/v1/admin/settings/{section}", s.apiT(s.handleSetSection, adminOnly, settingsToken))
 	m.HandleFunc("GET /api/v1/admin/oidc", s.api(s.handleGetOIDC, adminOnly))
 	m.HandleFunc("PUT /api/v1/admin/oidc", s.api(s.handleSetOIDC, adminOnly))
 	m.HandleFunc("GET /api/v1/admin/offline", s.api(s.handleGetOffline, adminOnly))
 	m.HandleFunc("PUT /api/v1/admin/offline", s.api(s.handleSetOffline, adminOnly))
-	m.HandleFunc("GET /api/v1/admin/index", s.api(s.handleIndexInfo, adminOnly))
-	m.HandleFunc("POST /api/v1/admin/index/build", s.api(s.handleIndexBuild, adminOnly))
+	m.HandleFunc("GET /api/v1/admin/index", s.apiT(s.handleIndexInfo, adminOnly, settingsToken))
+	m.HandleFunc("POST /api/v1/admin/index/build", s.apiT(s.handleIndexBuild, adminOnly, settingsToken))
 	m.HandleFunc("POST /api/v1/admin/index/clear", s.api(s.handleIndexClear, adminOnly))
-	m.HandleFunc("POST /api/v1/admin/links/revoke", s.api(s.handleRevokeLinks, adminOnly))
+	m.HandleFunc("POST /api/v1/admin/links/revoke", s.apiT(s.handleRevokeLinks, adminOnly, settingsToken))
 	m.HandleFunc("POST /api/v1/admin/backup", s.api(s.handleBackup, adminOnly))
 	m.HandleFunc("POST /api/v1/admin/restore", s.api(s.handleRestore, adminOnly))
 	m.HandleFunc("GET /api/v1/admin/update", s.api(s.handleUpdateStatus, adminOnly))
@@ -238,6 +238,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/me/mcp-tokens", s.api(s.handleMCPTokens, loggedIn))
 	m.HandleFunc("POST /api/v1/me/mcp-tokens", s.api(s.handleMCPTokenCreate, loggedIn))
 	m.HandleFunc("DELETE /api/v1/me/mcp-tokens/{id}", s.api(s.handleMCPTokenDelete, loggedIn))
+	m.HandleFunc("GET /api/v1/token", s.apiT(s.handleTokenInfo, loggedIn, withToken))
 	m.HandleFunc("/mcp", s.handleMCP)
 	// 健康检查：给 Docker、反向代理用，不需要登录，只说明进程在运行。
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok\n") })
@@ -292,9 +293,43 @@ const (
 
 type handler func(w http.ResponseWriter, r *http.Request, u *auth.User) error
 
-// api 套上来源校验、请求体上限、会话和权限检查，并统一处理错误。
-func (s *Server) api(h handler, g guard) http.HandlerFunc {
+// tokenUse 说明一个接口能不能用 API 令牌（Authorization: Bearer lbx_…）调用。
+type tokenUse int
+
+const (
+	noToken       tokenUse = iota // 只能在网页上用（账号、安全、用户和存储管理等）
+	withToken                     // 任何 API 令牌都能调用（只读令牌只能用读的方法）
+	settingsToken                 // 只有勾了“允许管理设置”的管理员令牌能调用
+)
+
+// api 套上来源校验、请求体上限、会话和权限检查，并统一处理错误。只接受网页登录。
+func (s *Server) api(h handler, g guard) http.HandlerFunc { return s.apiT(h, g, noToken) }
+
+// apiT 同 api，另外按 tk 接受 API 令牌。带令牌的请求不看 cookie，也不做来源校验（浏览器不会替别的网站带上这个头），
+// 身份是带上令牌限制的用户（只能访问令牌限定的目录，只读令牌只能浏览和读取，由 access.Decide 统一判定）。
+func (s *Server) apiT(h handler, g guard, tk tokenUse) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+			u, status, code, msg := s.tokenUser(r, tok, tk)
+			if u == nil {
+				if status == http.StatusUnauthorized {
+					w.Header().Set("WWW-Authenticate", `Bearer realm="lumibox", error="invalid_token"`)
+				}
+				writeErr(w, status, code, msg)
+				return
+			}
+			if !isUploadPath(r) {
+				r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+			}
+			if g == adminOnly && !u.IsAdmin() {
+				writeErr(w, http.StatusForbidden, "forbidden", "需要管理员权限")
+				return
+			}
+			if err := h(w, r, u); err != nil {
+				s.fail(w, r, err)
+			}
+			return
+		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && !s.sameOrigin(r) {
 			writeErr(w, http.StatusForbidden, "bad_origin", "请求来源不对")
 			return
@@ -323,6 +358,29 @@ func (s *Server) api(h handler, g guard) http.HandlerFunc {
 			s.fail(w, r, err)
 		}
 	}
+}
+
+// tokenUser 校验 API 令牌，返回带上令牌限制的用户；失败时 u 为空，并给出状态码和错误。
+func (s *Server) tokenUser(r *http.Request, tok string, tk tokenUse) (u *auth.User, status int, code, msg string) {
+	if tk == noToken {
+		return nil, http.StatusForbidden, "token_not_allowed", "API 令牌不能调用这个接口，请在网页上操作"
+	}
+	cred, err := s.Auth.CheckMCPToken(tok, s.clientIP(r))
+	if err != nil {
+		if errors.Is(err, auth.ErrRateLimit) {
+			return nil, http.StatusTooManyRequests, "rate_limited", err.Error()
+		}
+		return nil, http.StatusUnauthorized, "unauthorized", err.Error()
+	}
+	if tk == settingsToken && !(cred.AllowSettings && cred.User.IsAdmin()) {
+		return nil, http.StatusForbidden, "forbidden", "这个 API 令牌不能管理设置"
+	}
+	readMethod := r.Method == http.MethodGet || r.Method == http.MethodHead ||
+		(r.Method == http.MethodPost && r.URL.Path == "/api/v1/fs/unlock")
+	if cred.ReadOnly && !readMethod {
+		return nil, http.StatusForbidden, "forbidden", "这个 API 令牌是只读的"
+	}
+	return cred.Limited(), 0, "", ""
 }
 
 func isUploadPath(r *http.Request) bool {

@@ -308,6 +308,15 @@ func (e *Engine) Decide(u *auth.User, p string, act Action) error {
 	if !covers(path.Clean("/"+u.Root), p) {
 		return ErrDenied
 	}
+	// API 令牌的限制在管理员放行之前检查：管理员的令牌也出不了它限定的目录。
+	if l := u.Limit; l != nil {
+		if !covers(path.Clean("/"+l.Path), p) {
+			return ErrDenied
+		}
+		if l.ReadOnly && act != List && act != Read {
+			return ErrDenied
+		}
+	}
 	if u.IsAdmin() {
 		return nil
 	}
@@ -350,6 +359,13 @@ func (e *Engine) CanSee(u *auth.User, p string) bool {
 	root := path.Clean("/" + u.Root)
 	if !covers(root, p) && !covers(p, root) {
 		return false
+	}
+	// 带令牌限制时，范围外只能看见通往限定目录的上级目录（并且限定目录本身看得见）。
+	if l := u.Limit; l != nil {
+		lp := path.Clean("/" + l.Path)
+		if !covers(lp, p) {
+			return covers(p, lp) && e.CanSee(u, lp)
+		}
 	}
 	e.mu.RLock()
 	var candidates []string
