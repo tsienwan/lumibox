@@ -250,7 +250,6 @@ func (s *Service) LoginSecondFactor(ticketID, code, ip, ua string) (string, *Use
 	s.mu.Lock()
 	delete(s.tickets, ticketID)
 	s.mu.Unlock()
-	s.clearFails(ip)
 	u, err := s.UserByID(t.uid)
 	if err != nil || u.Disabled {
 		return "", nil, ErrBadLogin
@@ -368,7 +367,6 @@ func (s *Service) CheckAppPassword(name, plain, ip string) (*AppCredential, erro
 		s.fail(ip)
 		return nil, ErrBadLogin
 	}
-	s.clearFails(ip)
 	// 每分钟最多记一次最近使用时间。
 	s.db.Exec(`UPDATE app_passwords SET last_used = ? WHERE id = ? AND last_used < ?`, time.Now().Unix(), id, time.Now().Unix()-60)
 	u, err := s.UserByID(uid)

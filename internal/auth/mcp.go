@@ -130,7 +130,6 @@ func (s *Service) CheckMCPToken(plain, ip string) (*MCPCredential, error) {
 		s.fail(ip)
 		return nil, ErrMCPToken
 	}
-	s.clearFails(ip)
 	s.db.Exec(`UPDATE mcp_tokens SET last_used = ? WHERE id = ? AND last_used < ?`, time.Now().Unix(), id, time.Now().Unix()-60)
 	u, err := s.UserByID(uid)
 	if err != nil {

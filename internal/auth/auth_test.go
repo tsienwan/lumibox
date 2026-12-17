@@ -71,6 +71,18 @@ func TestLoginRateLimit(t *testing.T) {
 	if _, _, _, err := s.Login("bob", "password1", "198.51.100.8", ""); err != nil {
 		t.Fatalf("别的地址不应该受影响：%v", err)
 	}
+	// 自己的账号登录成功不会清掉失败次数：不然猜几次别人的密码、再登录一次自己的，就能一直猜下去。
+	s.CreateUser("eve", "password1", RoleUser, "/")
+	for i := 0; i < 4; i++ {
+		s.Login("bob", "bad-password", "203.0.113.5", "")
+	}
+	if _, _, _, err := s.Login("eve", "password1", "203.0.113.5", ""); err != nil {
+		t.Fatalf("还没到上限时应该能登录：%v", err)
+	}
+	s.Login("bob", "bad-password", "203.0.113.5", "")
+	if _, _, _, err := s.Login("bob", "password1", "203.0.113.5", ""); err != ErrRateLimit {
+		t.Fatalf("成功登录别的账号不能清掉失败次数：%v", err)
+	}
 }
 
 type memSecrets map[string][]byte

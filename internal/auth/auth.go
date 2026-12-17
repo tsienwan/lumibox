@@ -209,7 +209,6 @@ func (s *Service) Login(name, pwd, ip, ua string) (string, *User, string, error)
 		s.fail(ip)
 		return "", nil, "", ErrBadLogin
 	}
-	s.clearFails(ip)
 	if s.HasTOTP(u.ID) {
 		return "", &u, s.newTicket(u.ID, ip), nil
 	}
@@ -268,6 +267,8 @@ func (s *Service) Logout(tok string) {
 }
 
 // 登录限流：同一个地址连续失败 5 次后锁 5 分钟；15 分钟没有失败就清零。
+// 成功不会清零：登录、两步验证、目录密码、分享密码、应用密码和 API 令牌共用这一个计数，
+// 要是任何一次成功都清零，攻击者猜几次别人的密码，再用自己的账号登录一次，就能一直猜下去。
 func (s *Service) limited(ip string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -303,12 +304,6 @@ func (s *Service) fail(ip string) {
 			}
 		}
 	}
-}
-
-func (s *Service) clearFails(ip string) {
-	s.mu.Lock()
-	delete(s.fails, ip)
-	s.mu.Unlock()
 }
 
 func randToken(n int) string {
