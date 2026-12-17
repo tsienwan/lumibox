@@ -38,7 +38,7 @@ async function failReason(u: string, t: (s: string) => string): Promise<string> 
 
 /** 加载情况：rate 是浏览器每秒收到的字节（只有 HLS 能算出来，原生播放时为 null）；
  * ahead 是当前位置往后已经缓冲好的秒数；ratio 是每秒能缓冲多少秒的视频（大于 1 就不会卡）。 */
-interface Net { rate: number | null; ahead: number; ratio: number | null }
+interface Net { rate: number | null; ahead: number | null; ratio: number | null }
 /** 速度按最近这么多个采样（每秒一个）算，不会跳得太厉害。 */
 const netWindow = 4;
 type FragStats = { stats: { loaded: number; aborted?: boolean } };
@@ -197,9 +197,12 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
       if (samples.length > netWindow + 1) samples.shift();
       const first = samples[0], last = samples[samples.length - 1];
       const dt = (last.at - first.at) / 1000;
-      if (dt <= 0) { setNet({ rate: got === null ? null : 0, ahead: bufferedAhead(v), ratio: null }); return; }
+      // 有的浏览器（例如 iOS 的 Safari）明明在播，报告的缓冲却是空的：这时不显示缓冲，免得显示“缓冲 0 秒”误导人。
+      const ahead = bufferedAhead(v);
+      const unknown = ahead === 0 && v.buffered.length === 0 && v.readyState >= 3;
+      if (dt <= 0 || unknown) { setNet({ rate: got === null ? null : 0, ahead: unknown ? null : ahead, ratio: null }); return; }
       const rate = got !== null && first.bytes !== null ? Math.max(0, (last.bytes! - first.bytes) / dt) : null;
-      setNet({ rate, ahead: bufferedAhead(v), ratio: Math.max(0, (last.buf - first.buf) / dt) });
+      setNet({ rate, ahead, ratio: Math.max(0, (last.buf - first.buf) / dt) });
     }, 1000);
     a.on("video:error", () => {
       if (hlsRef.current || art.current !== a) return; // HLS 的错误由上面的 hls.js 报
@@ -321,11 +324,11 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
 
   // 加载情况的文字：HLS 有下载速度；浏览器直接播的只能看出缓冲了多少、缓冲得多快。
   const netParts: string[] = [];
-  if (net) {
+  if (net && !fail) {
     if (net.rate !== null) netParts.push("↓ " + fmtSize(net.rate) + "/s");
-    netParts.push(t("缓冲 {s} 秒", { s: String(Math.floor(net.ahead)) }));
+    if (net.ahead !== null) netParts.push(t("缓冲 {s} 秒", { s: String(Math.floor(net.ahead)) }));
     // 缓冲够多时浏览器会暂停下载，这时的加载倍数是 0，没有意义，只在缓冲不多时显示。
-    if (net.rate === null && net.ratio !== null && net.ahead < 10) netParts.push(t("加载 {x}×", { x: net.ratio.toFixed(1) }));
+    if (net.rate === null && net.ratio !== null && net.ahead !== null && net.ahead < 10) netParts.push(t("加载 {x}×", { x: net.ratio.toFixed(1) }));
   }
   const netTip = t("下载速度是浏览器从服务器收到数据的速度；缓冲是已经下载好、还没播放的时长；加载 2× 表示每秒能缓冲 2 秒的视频，大于 1× 就不会卡。");
 
@@ -341,7 +344,7 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
     <div className="pv-video">
       <div className="pv-video-stage">
         <div className="pv-video-box" ref={box} />
-        {waiting && !fail && net && (
+        {waiting && !fail && netParts.length > 0 && (
           <div className="pv-video-net" role="status" title={netTip}>{t("正在加载")} · {netParts.join(" · ")}</div>
         )}
         {(fail || slow) && (

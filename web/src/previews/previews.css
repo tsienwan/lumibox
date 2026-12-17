@@ -154,10 +154,16 @@ button.pv-zoom:hover { background: var(--hover); color: var(--text); }
 .pv-video-stage { position: relative; flex: 1; min-height: 0; display: flex; }
 .pv-video-box { flex: 1; min-height: 0; background: #000; }
 /* 播放失败或加载太慢时浮在画面上方的说明（远端返回的原因按纯文本显示） */
-.pv-video-msg { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); z-index: 30; display: flex; align-items: center; gap: 10px; max-width: min(640px, calc(100% - 32px)); padding: 10px 14px; border-radius: 12px; background: var(--popover); border: 1px solid var(--glass-edge); color: var(--text); font-size: 13px; line-height: 1.5; box-shadow: var(--shadow-lg, 0 8px 24px rgba(0,0,0,.35)); }
+.pv-video-msg { position: absolute; left: 16px; right: 16px; top: 16px; margin: 0 auto; width: fit-content; z-index: 30; display: flex; align-items: center; gap: 10px; max-width: 640px; padding: 10px 14px; border-radius: 12px; background: var(--popover); border: 1px solid var(--glass-edge); color: var(--text); font-size: 13px; line-height: 1.5; box-shadow: var(--shadow-lg, 0 8px 24px rgba(0,0,0,.35)); }
 .pv-video-msg > svg { width: 18px; height: 18px; flex: none; color: var(--warn); }
 .pv-video-msg.err > svg { color: var(--crit); }
 .pv-video-msg .btn { flex: none; }
+/* 窄屏：文字占满一行，按钮放到下面靠右 */
+@media (max-width: 560px) {
+  .pv-video-msg { flex-wrap: wrap; align-items: flex-start; }
+  .pv-video-msg > span { flex: 1 1 calc(100% - 40px); min-width: 0; }
+  .pv-video-msg .btn { margin-left: auto; }
+}
 /* 加载速度：转圈时显示在圈的下方，平时在下面的工具栏里 */
 .pv-video-net { position: absolute; left: 50%; top: calc(50% + 34px); transform: translateX(-50%); z-index: 20; padding: 4px 12px; border-radius: 999px; background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
 .pv-net { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
