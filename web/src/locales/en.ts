@@ -303,6 +303,8 @@ export default {
   "这里没有挂载存储，不能写入": "No storage is mounted here, so it can't be written to",
   "连不上服务器": "Can't reach the server",
   "退出登录": "Sign out",
+  "{s} 秒没有收到数据": "no data for {s}s",
+  "正在等服务器从网盘取数据": "Waiting for the server to fetch from the drive",
   "缓冲 {s} 秒": "{s}s buffered",
   "加载 {x}×": "loading {x}×",
   "正在加载": "Loading",
