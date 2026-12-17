@@ -4,6 +4,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.15
+
+- **Redesigned Storage page**: each storage is its own card, with the status next to the mount path, the type, remark and access limits below, and errors in a separate notice.
+- **Clearer usage display**: space and this month's Class A and Class B operations each get their own block showing the name and percentage, the amount used and the limit, and a progress bar; on phones each block takes a full row. Counts over ten thousand are abbreviated (1M), and very small percentages show as "<0.1%".
+
 ## v0.1.14
 
 - **Redesigned upload panel**: on phones it sits right above the bottom navigation bar at full width, no longer overlapping the file list's border; on desktop it's an opaque card in the bottom-right corner. The header has a status icon, a line with the file count and size (progress and speed while uploading) and an overall progress bar. When everything finishes without errors, it closes after 5 seconds.
