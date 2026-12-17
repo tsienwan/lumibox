@@ -60,6 +60,17 @@ export function Menu({ button, children, className = "", align = "right down" }:
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  // 窄屏上工具栏会换行，按钮可能挤到屏幕最左边：菜单按对齐方式摆出去后超出屏幕的话，横向挪回屏幕里。
+  useLayoutEffect(() => {
+    const el = menu.current;
+    if (!open || !el) return;
+    el.style.translate = "";
+    const r = el.getBoundingClientRect();
+    const vw = document.documentElement.clientWidth;
+    const dx = r.left < 8 ? 8 - r.left : r.right > vw - 8 ? Math.max(8 - r.left, vw - 8 - r.right) : 0;
+    if (dx) el.style.translate = dx + "px 0";
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
@@ -71,7 +82,7 @@ export function Menu({ button, children, className = "", align = "right down" }:
   return (
     <div className={"pop-anchor " + className} ref={ref}>
       {button(open, () => setOpen((o) => !o))}
-      {open && <div className={"menu " + align} role="menu">{children(() => setOpen(false))}</div>}
+      {open && <div className={"menu " + align} role="menu" ref={menu}>{children(() => setOpen(false))}</div>}
     </div>
   );
 }
