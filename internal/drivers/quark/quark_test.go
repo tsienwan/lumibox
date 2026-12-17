@@ -615,3 +615,29 @@ func TestKeepAlive(t *testing.T) {
 		t.Fatalf("关闭后不应该再访问：%d → %d", n, f.calls["/config"])
 	}
 }
+
+// Cookie 失效后存储报告出错，Cookie 恢复可用后自动变回正常。
+func TestHealth(t *testing.T) {
+	f, d, _ := setup(t)
+	if err := d.Health(); err != nil {
+		t.Fatalf("刚加载时应该正常：%v", err)
+	}
+	f.mu.Lock()
+	f.expired = true
+	f.mu.Unlock()
+	if _, _, err := d.Space(context.Background()); !errors.Is(err, errExpired) {
+		t.Fatalf("应该报 Cookie 失效：%v", err)
+	}
+	if err := d.Health(); !errors.Is(err, errExpired) {
+		t.Fatalf("Cookie 失效后应该报告出错：%v", err)
+	}
+	f.mu.Lock()
+	f.expired = false
+	f.mu.Unlock()
+	if _, _, err := d.Space(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Health(); err != nil {
+		t.Fatalf("恢复后应该正常：%v", err)
+	}
+}

@@ -187,6 +187,19 @@ func (m *Manager) InBacking(p string) bool {
 	return false
 }
 
+// status 返回挂载点的状态和原因：已加载的驱动报告了问题（driver.Health）时也算出错。
+// 只影响显示和提醒，不拦操作：驱动恢复后（例如夸克的 Cookie 又能用了）自然变回正常。
+func (mt *Mount) status() (string, string) {
+	if mt.Status == StatusOK && mt.Driver != nil {
+		if h, ok := mt.Driver.(driver.Health); ok {
+			if err := h.Health(); err != nil {
+				return StatusError, err.Error()
+			}
+		}
+	}
+	return mt.Status, mt.Error
+}
+
 func (m *Manager) usable(mt *Mount) error {
 	if mt == nil {
 		return ErrVirtual
@@ -210,7 +223,8 @@ func (m *Manager) List(ctx context.Context, p string, refresh bool) ([]Item, err
 	for _, name := range virt {
 		it := Item{Entry: driver.Entry{Name: name, IsDir: true}, Virtual: true}
 		if n := m.tree.child(p, name); n != nil && n.mount != nil {
-			it.Mount, it.Virtual, it.Status, it.Driver, it.Icon = true, false, n.mount.Status, n.mount.Slug, n.mount.Icon
+			st, _ := n.mount.status()
+			it.Mount, it.Virtual, it.Status, it.Driver, it.Icon = true, false, st, n.mount.Slug, n.mount.Icon
 			if info, ok := driver.Lookup(n.mount.Slug); ok {
 				it.DriverName = info.Name
 			}

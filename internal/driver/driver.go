@@ -178,6 +178,12 @@ type Env interface {
 	Limits() Limits
 }
 
+// Health 是可选接口：驱动在运行中发现自己出了问题（例如登录凭据失效）时，Health 返回原因，存储会显示为出错；
+// 恢复后返回 nil。错误信息会显示给管理员，不能带凭据。
+type Health interface {
+	Health() error
+}
+
 // Limits 是全局的资源上限。
 type Limits struct {
 	UploadConcurrency int

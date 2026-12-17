@@ -74,8 +74,9 @@ type Quark struct {
 	stop  chan struct{}
 	once  sync.Once
 
-	mu     sync.Mutex // 保护 cookie
-	cookie string
+	mu      sync.Mutex // 保护 cookie 和 expired
+	cookie  string
+	expired bool // 最近一次请求发现 Cookie 已失效
 }
 
 // Init 读取配置并确认 Cookie 有效。
@@ -122,7 +123,7 @@ func (d *Quark) Init(ctx context.Context, env driver.Env) error {
 // 存储长时间没人用时就没有请求，过期后可能要重新复制。定时访问一次就能一直续着。
 const keepAlive = 30 * time.Minute
 
-// keepAlive 定时访问一次夸克，让服务器续期 Cookie（call 会把续期后的 Cookie 写回）。失效时只记日志，不停止：
+// keepAlive 定时访问一次夸克，让服务器续期 Cookie（call 会把续期后的 Cookie 写回）。失效时存储显示为出错，但不停止：
 // 用户重新填 Cookie 会重建这个存储。
 func (d *Quark) keepAlive() {
 	t := time.NewTicker(d.alive)
@@ -135,9 +136,7 @@ func (d *Quark) keepAlive() {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			err := d.call(ctx, http.MethodGet, "/config", nil, nil, nil)
 			cancel()
-			if errors.Is(err, errExpired) {
-				d.env.Logger().Warn("夸克网盘的 Cookie 已失效，请重新从浏览器复制")
-			} else if err != nil {
+			if err != nil && !errors.Is(err, errExpired) { // 失效由 track 记日志和提醒
 				d.env.Logger().Info("夸克网盘保活失败，稍后再试", "err", err)
 			}
 		}
@@ -237,7 +236,7 @@ func (d *Quark) call(ctx context.Context, method, uri string, q url.Values, body
 			return err
 		}
 	}
-	return cnbase.Retry(ctx, 5, func() error {
+	err := cnbase.Retry(ctx, 5, func() error {
 		if err := d.lim.Wait(ctx); err != nil {
 			return cnbase.Permanent(err)
 		}
@@ -286,6 +285,35 @@ func (d *Quark) call(ctx context.Context, method, uri string, q url.Values, body
 		}
 		return mapErr(status, &cnbase.APIError{Code: strconv.Itoa(int(r.Code)), Msg: r.Message})
 	})
+	d.track(err)
+	return err
+}
+
+// track 按请求结果记下 Cookie 是否失效：失效时存储显示为出错并提醒管理员，之后有请求成功就恢复。
+func (d *Quark) track(err error) {
+	expired := errors.Is(err, errExpired)
+	if err != nil && !expired {
+		return // 网络、限流之类的错误说明不了 Cookie 的状态
+	}
+	d.mu.Lock()
+	was := d.expired
+	d.expired = expired
+	d.mu.Unlock()
+	if expired && !was {
+		d.env.Logger().Warn("夸克网盘的 Cookie 已失效，请重新从浏览器复制")
+	} else if !expired && was {
+		d.env.Logger().Info("夸克网盘的 Cookie 恢复可用")
+	}
+}
+
+// Health 报告 Cookie 是否已失效。
+func (d *Quark) Health() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.expired {
+		return errExpired
+	}
+	return nil
 }
 
 // mapErr 把业务错误映射成 driver 的错误。夸克的错误码没有公开文档，按状态码和错误信息判断。

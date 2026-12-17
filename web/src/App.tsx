@@ -5,7 +5,7 @@ import {
 } from "lucide-react";
 import { api, logoURL, type Boot } from "./api";
 import { useT } from "./i18n";
-import { Avatar, Backdrop, Empty, LangButton, Menu, SiteLogo, ThemeButton, Toasts, toastErr } from "./components/ui";
+import { Avatar, Backdrop, Empty, LangButton, Menu, SiteLogo, ThemeButton, Toasts, toast, toastErr } from "./components/ui";
 import { Login, Setup, redirectTarget } from "./pages/Login";
 import { Files } from "./pages/Files";
 import { UploadsProvider } from "./pages/files/uploads";
@@ -73,6 +73,39 @@ function ToSiteSettings() {
 
 const navCls = ({ isActive }: { isActive: boolean }) => "nav-item" + (isActive ? " active" : "");
 
+/**
+ * 管理员的存储出错提醒：每 5 分钟看一次存储状态（例如夸克的 Cookie 失效），返回出错的个数给侧栏显示；
+ * 新出错的存储弹一次提示，同一个存储在这个标签页里只提醒一次，恢复后再出错会再提醒。
+ */
+function useBrokenStorages(admin: boolean) {
+  const t = useT();
+  const nav = useNavigate();
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (!admin) { setN(0); return; }
+    let live = true;
+    const told = new Set<number>(JSON.parse(sessionStorage.getItem("lb-broken") || "[]"));
+    const check = async () => {
+      try {
+        const bad = (await api.storages()).filter((s) => s.status === "error");
+        if (!live) return;
+        setN(bad.length);
+        for (const s of bad) {
+          if (told.has(s.id)) continue;
+          told.add(s.id);
+          toast(t("存储“{name}”出错了：{err}", { name: s.mount_path, err: t(s.error ?? "") }), "err", { label: t("去看看"), run: () => nav("/@admin/storages") });
+        }
+        for (const id of [...told]) if (!bad.some((s) => s.id === id)) told.delete(id);
+        sessionStorage.setItem("lb-broken", JSON.stringify([...told]));
+      } catch { /* 没网或会话过期时下次再看 */ }
+    };
+    check();
+    const timer = window.setInterval(check, 5 * 60_000);
+    return () => { live = false; window.clearInterval(timer); };
+  }, [admin, t, nav]);
+  return n;
+}
+
 function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
   const t = useT();
   const nav = useNavigate();
@@ -90,6 +123,8 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
     { to: "/@admin/metas", icon: <FolderCog />, label: t("目录设置") },
   ];
   const inAdmin = loc.pathname.startsWith("/@admin");
+  const broken = useBrokenStorages(admin);
+  const brokenBadge = broken > 0 && <span className="nav-badge" title={t("{n} 个存储出错", { n: broken })} aria-label={t("{n} 个存储出错", { n: broken })}>{broken}</span>;
   return (
     <UploadsProvider>
     <div className="lb-shell">
@@ -108,14 +143,14 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
           </>}
           {admin && <>
             <div className="nav-label">{t("管理")}</div>
-            {adminItems.map((x) => <NavLink key={x.to} to={x.to} className={(a) => navCls(a) + " nav-admin"}>{x.icon}<span>{x.label}</span></NavLink>)}
+            {adminItems.map((x) => <NavLink key={x.to} to={x.to} className={(a) => navCls(a) + " nav-admin"}>{x.icon}<span>{x.label}</span>{x.to === "/@admin/storages" && brokenBadge}</NavLink>)}
             {/* 窄屏底部标签栏放不下管理项，收进“更多” */}
             <Menu className="nav-more" align="right up" button={(open, tg) => (
-              <button className={"nav-item" + (inAdmin ? " active" : "")} onClick={tg} aria-haspopup="menu" aria-expanded={open}><Ellipsis /><span>{t("更多")}</span></button>
+              <button className={"nav-item" + (inAdmin ? " active" : "")} onClick={tg} aria-haspopup="menu" aria-expanded={open}><Ellipsis /><span>{t("更多")}</span>{brokenBadge}</button>
             )}>
               {(close) => <>
                 <div className="menu-label">{t("管理")}</div>
-                {adminItems.map((x) => <button key={x.to} className="menu-item" role="menuitem" onClick={() => { close(); nav(x.to); }}>{x.icon}{x.label}</button>)}
+                {adminItems.map((x) => <button key={x.to} className="menu-item" role="menuitem" onClick={() => { close(); nav(x.to); }}>{x.icon}{x.label}{x.to === "/@admin/storages" && brokenBadge}</button>)}
               </>}
             </Menu>
           </>}

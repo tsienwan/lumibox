@@ -504,7 +504,7 @@ interface Previewer {
 - **PPT 高保真预览**：没有接 Collabora / OnlyOffice，pptx 和 xls 只提供下载并说明原因。
 - **挂另一个 Lumibox**：还没有对应的远程挂载驱动，远程挂载目前只支持 OpenList / AList。
 - **压缩包**：有密码的压缩包暂不支持在线浏览和解压。
-- **网盘驱动**：OneDrive（含世纪互联、SharePoint）、Google Drive、Dropbox、OpenList / AList、阿里云盘开放平台、百度网盘、夸克网盘（开放平台和网页 Cookie 两种；Cookie 方式每半小时在后台访问一次夸克保活，续期后的 Cookie 写回凭据库）、115 开放平台、123 云盘开放平台、天翼云盘。只对模拟服务器测试过，没有对真实账号验证；夸克开放平台的令牌刷新接口是推断的。各网盘的分享链接版、TV 版还没有做。
+- **网盘驱动**：OneDrive（含世纪互联、SharePoint）、Google Drive、Dropbox、OpenList / AList、阿里云盘开放平台、百度网盘、夸克网盘（开放平台和网页 Cookie 两种；Cookie 方式每半小时在后台访问一次夸克保活，续期后的 Cookie 写回凭据库；Cookie 失效时存储显示为出错（`driver.Health`），管理员打开面板时侧栏“存储”上显示出错个数并弹一次提示）、115 开放平台、123 云盘开放平台、天翼云盘。只对模拟服务器测试过，没有对真实账号验证；夸克开放平台的令牌刷新接口是推断的。各网盘的分享链接版、TV 版还没有做。
 - **对象存储预设**：Amazon S3、Cloudflare R2、Backblaze B2、Wasabi、DigitalOcean Spaces、MinIO、阿里云 OSS、腾讯云 COS、七牛云 Kodo、华为云 OBS，底下是同一个 S3 驱动，只按服务商规则生成服务地址。
 - **标识**：Lumibox 的图标是一只玻璃质感的立方盒，盖缝透出一圈光：名字来自 lumi（光）和 box（盒子），就是“发光的盒子”。各存储的品牌图标都按同一规格重新制作成 48×48 的 SVG（透明底、只有图形、长边铺满后居中，显示时占方块边长的 58%），依据是 Simple Icons、各家发布的矢量标志，没有公开矢量图的照官方应用图标重画，随程序打包。
 - **内置 HTTP 离线下载**的任务进度只在内存里，重启后会从头重新下载。连续 2 分钟收不到数据就中止并报错，不会一直挂着占用下载名额。

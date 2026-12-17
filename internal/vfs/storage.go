@@ -125,7 +125,7 @@ func (m *Manager) view(r storageRow) StorageView {
 	}
 	m.mu.RLock()
 	if mt := m.byID[r.id]; mt != nil {
-		v.Status, v.Error = mt.Status, mt.Error
+		v.Status, v.Error = mt.status()
 	}
 	m.mu.RUnlock()
 	if r.disabled {
