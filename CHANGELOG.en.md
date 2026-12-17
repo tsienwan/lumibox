@@ -4,6 +4,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.21
+
+- **Fixed Quark's low qualities spinning forever**: when a quality the drive marks as HLS is actually a whole video file, it now plays as a video (with seeking) instead of being read as a playlist.
+- **Video segments no longer hang**: when a connection to the drive stops sending data, it's dropped and retried after 12 seconds instead of waiting minutes for one segment; prefetching now looks 3 segments ahead with at most 3 connections.
+
 ## v0.1.20
 
 - **Smoother playback of cloud-drive transcodes**: the server prefetches the next few segments in parallel, so playback keeps up even when the link to the drive is slow (for example Quark from a server abroad).
