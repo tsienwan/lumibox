@@ -76,6 +76,31 @@ export function Menu({ button, children, className = "", align = "right down" }:
   );
 }
 
+/**
+ * 把键盘焦点关在对话框里：按 Tab / Shift+Tab 走到头时绕回另一头，不会跑到后面被挡住的页面上。
+ * 叠了几层对话框时只管最上面那一层。
+ */
+export function useFocusTrap(ref: React.RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = ref.current;
+      if (e.key !== "Tab" || !el) return;
+      const all = document.querySelectorAll("[role=dialog][aria-modal=true]");
+      if (all.length && all[all.length - 1] !== el) return;
+      const items = Array.from(el.querySelectorAll<HTMLElement>(
+        "a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1']), [contenteditable=true]",
+      )).filter((x) => x.offsetParent !== null || x === document.activeElement);
+      if (!items.length) { e.preventDefault(); return; }
+      const first = items[0], last = items[items.length - 1];
+      const inside = el.contains(document.activeElement);
+      if (e.shiftKey && (document.activeElement === first || !inside)) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && (document.activeElement === last || !inside)) { e.preventDefault(); first.focus(); }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [ref]);
+}
+
 /** 对话框。 */
 /** onBack：多步流程里回到上一步，标题左边出现返回按钮，backLabel 说明回到哪里。 */
 export function Modal({ title, onClose, children, foot, wide, onBack, backLabel, className }: { title: string; onClose: () => void; children: ReactNode; foot?: ReactNode; wide?: boolean; onBack?: () => void; backLabel?: string; className?: string }) {
@@ -100,6 +125,7 @@ export function Modal({ title, onClose, children, foot, wide, onBack, backLabel,
     if (el && !el.contains(document.activeElement)) el.querySelector<HTMLElement>("[autofocus], input, textarea, select, button:not(.modal-x):not(.modal-back)")?.focus();
     return () => { if (prev && document.contains(prev)) prev.focus(); };
   }, []);
+  useFocusTrap(ref);
   return (
     <div className="modal-wrap" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div ref={ref} className={"modal" + (wide ? " wide" : "") + (className ? " " + className : "")} role="dialog" aria-modal="true" aria-label={title}>

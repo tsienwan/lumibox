@@ -4,7 +4,7 @@ import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState,
 import { ChevronLeft, ChevronRight, Download, X } from "lucide-react";
 import { useT } from "../i18n";
 import { FileIcon } from "../fileicon";
-import { fmtSize } from "../components/ui";
+import { fmtSize, useFocusTrap } from "../components/ui";
 import { Failed, Loading } from "./common";
 import { HostContext, type PreviewHost } from "./host";
 import { lazyOf, pickPreviewers } from "./index";
@@ -71,10 +71,20 @@ export function PreviewDialog({ onClose, ...props }: PreviewProps & { onClose: (
     return () => window.removeEventListener("beforeunload", onBefore);
   }, []);
 
+  // 打开时把焦点移进预览（关闭按钮上），关闭后还给原来的元素；Tab 不会走到后面被挡住的列表上。
+  const wrap = useRef<HTMLDivElement>(null);
+  const closeBtn = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    closeBtn.current?.focus();
+    return () => { if (prev && document.contains(prev)) prev.focus(); };
+  }, []);
+  useFocusTrap(wrap);
+
   const switchTo = (k: string) => { if (k !== key && canLeave()) { dirty.current = null; setKey(k); } };
 
   return (
-    <div className="pv-wrap" role="dialog" aria-modal="true" aria-label={item.name}>
+    <div ref={wrap} className="pv-wrap" role="dialog" aria-modal="true" aria-label={item.name}>
       <header className="pv-top">
         <FileIcon item={item} />
         <div className="pv-title">
@@ -91,7 +101,7 @@ export function PreviewDialog({ onClose, ...props }: PreviewProps & { onClose: (
           </Select>
         )}
         <a className="btn sm" href={downloadURL} download={item.name}><Download />{t("下载")}</a>
-        <button className="icon-btn" onClick={close} aria-label={t("关闭")} title={t("关闭")}><X /></button>
+        <button ref={closeBtn} className="icon-btn" onClick={close} aria-label={t("关闭")} title={t("关闭")}><X /></button>
       </header>
       <main className="pv-body">
         <HostContext.Provider value={host}>
