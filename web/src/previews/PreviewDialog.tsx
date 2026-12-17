@@ -16,6 +16,7 @@ export function PreviewDialog({ onClose, ...props }: PreviewProps & { onClose: (
   const t = useT();
   const { item, path, downloadURL, siblings, open } = props;
   const list = useMemo(() => pickPreviewers(item), [item]);
+  const choices = useMemo(() => list.filter((p) => p.key !== "download"), [list]);
   const [key, setKey] = useState(list[0].key);
   // 换了文件：如果当前预览器还适用就保留，否则回到首选。
   useEffect(() => {
@@ -95,9 +96,10 @@ export function PreviewDialog({ onClose, ...props }: PreviewProps & { onClose: (
           <button className="icon-btn sm" onClick={() => go(-1)} aria-label={t("上一个")} title={t("上一个")}><ChevronLeft /></button>
           <button className="icon-btn sm" onClick={() => go(1)} aria-label={t("下一个")} title={t("下一个")}><ChevronRight /></button>
         </>}
-        {list.length > 1 && (
+        {/* “下载”只是兜底的预览器，旁边已经有下载按钮，不再放进打开方式里。 */}
+        {choices.length > 1 && (
           <Select className="select pv-picker" value={current.key} onChange={(e) => switchTo(e.target.value)} aria-label={t("打开方式")} title={t("打开方式")}>
-            {list.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
+            {choices.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
           </Select>
         )}
         <a className="btn sm" href={downloadURL} download={item.name}><Download />{t("下载")}</a>
