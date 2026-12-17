@@ -13,6 +13,13 @@ import (
 	"github.com/tsienwan/lumibox/internal/driver"
 )
 
+// segIdle 是上游这么久没有新数据就当连接卡死、断开重来；segWait 是播放器要的分片正在预取时最多等多久，
+// 等不到就自己去取。测试时改小。
+var (
+	segIdle = 12 * time.Second
+	segWait = 20 * time.Second
+)
+
 // 转码分片预取。
 //
 // 服务器到网盘的单个连接往往很慢（例如境外服务器取国内网盘，一个连接只有几百 KB/s），
@@ -22,8 +29,8 @@ import (
 // 取用前照常校验签名和权限，所以不会把别人没权限看的内容给出去。
 
 const (
-	segAhead      = 4               // 每次往后预取几个分片
-	segParallel   = 6               // 全部预取同时最多几个连接，免得对网盘请求太猛
+	segAhead      = 3               // 每次往后预取几个分片
+	segParallel   = 3               // 全部预取同时最多几个连接：连接太多时网盘那边容易卡住
 	maxSegBytes   = 32 << 20        // 单个分片超过这么大就不缓存
 	segCacheBytes = 128 << 20       // 预取缓存的总大小上限
 	segCacheTTL   = 3 * time.Minute // 预取的分片放多久
@@ -154,19 +161,53 @@ func (c *segAheadCache) fill(ck, u string, fetch func(ctx context.Context, u str
 	defer func() { <-c.sem }()
 	ctx, cancel := context.WithTimeout(context.Background(), segFetchLimit)
 	defer cancel()
+	// 连接卡死时断开再试一次。
+	for try := 0; try < 2 && !ok && ctx.Err() == nil; try++ {
+		body, ctype, ok = fetchSeg(ctx, u, fetch)
+	}
+}
+
+// fetchSeg 取一个分片放进内存；上游 segIdle 没有新数据就断开。
+func fetchSeg(ctx context.Context, u string, fetch func(ctx context.Context, u string) (*http.Response, error)) ([]byte, string, bool) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	t := time.AfterFunc(segIdle, cancel)
+	defer t.Stop()
 	resp, err := fetch(ctx, u)
 	if err != nil {
-		return
+		return nil, "", false
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || isPlaylistResp(resp) {
-		return
+		return nil, "", false
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxSegBytes+1))
-	if err != nil || len(b) > maxSegBytes {
-		return
+	var buf bytes.Buffer
+	if err := copyWatched(&buf, io.LimitReader(resp.Body, maxSegBytes+1), t); err != nil || buf.Len() > maxSegBytes {
+		return nil, "", false
 	}
-	body, ctype, ok = b, resp.Header.Get("Content-Type"), true
+	return buf.Bytes(), resp.Header.Get("Content-Type"), true
+}
+
+// copyWatched 像 io.Copy，但每次从上游读之前把 t 重置为 segIdle、写给下游时暂停计时：
+// 只有上游卡住才会触发 t（断开连接），下游（播放器）读得慢不算。
+func copyWatched(w io.Writer, r io.Reader, t *time.Timer) error {
+	buf := make([]byte, 64<<10)
+	for {
+		t.Reset(segIdle)
+		n, err := r.Read(buf)
+		t.Stop()
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				return werr
+			}
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
 }
 
 // evict 超过总大小时先丢最早取完的分片。调用时持有锁。

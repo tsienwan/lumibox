@@ -304,6 +304,7 @@ export default {
   "这里没有挂载存储，不能写入": "No storage is mounted here, so it can't be written to",
   "连不上服务器": "Can't reach the server",
   "退出登录": "Sign out",
+  "网盘的播放地址没有响应，请稍后重试": "The drive's playback address isn't responding. Please try again later",
   "播放失败：{err}": "Playback failed: {err}",
   "浏览器没法播放这个视频，可能是编码不受支持（例如 HEVC/H.265），可以换个清晰度或用外部播放器": "The browser can't play this video. Its codec may not be supported (for example HEVC/H.265). Try another quality or an external player",
   "视频加载很慢：数据要从网盘经过服务器中转，原画码率高时会很慢。可以在右下角换个低一点的清晰度，或者用外部播放器。": "The video is loading slowly: it's relayed from the cloud drive through the server, which is slow for high-bitrate originals. Try a lower quality at the bottom right, or an external player.",

@@ -127,11 +127,11 @@ func TestVideoSegAhead(t *testing.T) {
 	if code, body := get(links[0]); code != 200 || body != "TS:/long/seg0.ts" {
 		t.Fatalf("第一个分片：%d %q", code, body)
 	}
-	// 后面 4 个分片应该已经在后台取了。
+	// 后面 3 个分片应该已经在后台取了。
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		mu.Lock()
-		n := hits["/long/seg4.ts"]
+		n := hits["/long/seg3.ts"]
 		mu.Unlock()
 		if n == 1 {
 			break
@@ -141,7 +141,7 @@ func TestVideoSegAhead(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	for i := 1; i <= 4; i++ {
+	for i := 1; i <= 3; i++ {
 		if code, body := get(links[i]); code != 200 || body != fmt.Sprintf("TS:/long/seg%d.ts", i) {
 			t.Fatalf("预取的分片 %d：%d %q", i, code, body)
 		}
@@ -149,13 +149,13 @@ func TestVideoSegAhead(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	mu.Lock()
 	defer mu.Unlock()
-	for i := 0; i <= 4; i++ {
+	for i := 0; i <= 3; i++ {
 		if n := hits[fmt.Sprintf("/long/seg%d.ts", i)]; n != 1 {
 			t.Fatalf("分片 %d 应该只从上游取一次，实际 %d 次", i, n)
 		}
 	}
-	if hits["/long/seg8.ts"] != 1 || hits["/long/seg9.ts"] != 0 {
-		t.Fatalf("应该一直往后预取 4 个：%v", hits)
+	if hits["/long/seg6.ts"] != 1 || hits["/long/seg7.ts"] != 0 {
+		t.Fatalf("应该一直往后预取 3 个：%v", hits)
 	}
 	mu.Unlock()
 

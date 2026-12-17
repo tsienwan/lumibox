@@ -3,6 +3,7 @@ package gateway
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"mime"
@@ -198,10 +199,11 @@ func (s *Server) handleVideoSeg(w http.ResponseWriter, r *http.Request, u *auth.
 		if e := s.videos.ahead.get(ck, up); e != nil {
 			select {
 			case <-e.done:
+			case <-time.After(segWait): // 预取卡住了，自己去取
 			case <-r.Context().Done():
 				return nil
 			}
-			if e.ok {
+			if isDone(e.done) && e.ok {
 				h := w.Header()
 				h.Set("Content-Type", safeMediaType(e.ctype))
 				h.Set("Content-Length", strconv.Itoa(len(e.body)))
@@ -211,12 +213,21 @@ func (s *Server) handleVideoSeg(w http.ResponseWriter, r *http.Request, u *auth.
 			}
 		}
 	}
-	resp, err := s.videoFetch(r, src, up, true)
+	// 上游连接卡死（一直没有新数据）时断开，播放器会重试，不会一直干等。
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stall := time.AfterFunc(segIdle, cancel)
+	defer stall.Stop()
+	resp, err := s.videoFetch(r.WithContext(ctx), src, up, true)
 	if err != nil {
+		if ctx.Err() != nil && r.Context().Err() == nil {
+			return &apiError{status: http.StatusGatewayTimeout, code: "upstream", msg: "网盘的播放地址没有响应，请稍后重试"}
+		}
 		return err
 	}
 	defer resp.Body.Close()
 	if isPlaylistResp(resp) {
+		stall.Stop()
 		raw, err := readPlaylist(resp.Body)
 		if err != nil {
 			return err
@@ -234,8 +245,17 @@ func (s *Server) handleVideoSeg(w http.ResponseWriter, r *http.Request, u *auth.
 	}
 	h.Set("Cache-Control", "private, max-age=300")
 	w.WriteHeader(resp.StatusCode)
-	io.Copy(w, resp.Body)
+	copyWatched(w, resp.Body, stall)
 	return nil
+}
+
+func isDone(c <-chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
 }
 
 // segURLer 生成带签名的代取地址。
