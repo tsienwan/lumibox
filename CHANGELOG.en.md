@@ -4,6 +4,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.14
+
+- **Redesigned upload panel**: on phones it sits right above the bottom navigation bar at full width, no longer overlapping the file list's border; on desktop it's an opaque card in the bottom-right corner. The header has a status icon, a line with the file count and size (progress and speed while uploading) and an overall progress bar. When everything finishes without errors, it closes after 5 seconds.
+- Clicking a blank area of the file list clears the selection.
+
 ## v0.1.13
 
 - **Vault auto-lock when idle**: encrypted storage can now set "Auto-lock when idle (minutes)". When set, viewing it on the web requires unlocking with your login password; after that long without activity it locks itself, hiding the contents behind an unlock form. You can also lock it right away with the lock button on the Files page. Unlocking applies only to the current browser's login. Uploads and downloads already in progress, background tasks, API tokens and MCP (AI operations) and WebDAV are not affected.
