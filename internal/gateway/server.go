@@ -89,6 +89,8 @@ type Server struct {
 
 	videos    videoCache
 	videoHTTP *http.Client
+
+	changes changeQueue // 写操作之后更新搜索索引的队列
 }
 
 // New 创建 HTTP 服务。Static 为空表示前端还没构建。
@@ -641,17 +643,11 @@ func (s *Server) cookie(r *http.Request, value string, maxAge time.Duration) *ht
 	}
 }
 
-// changed 在写操作之后调用：更新搜索索引。
+// changed 在写操作之后调用：更新搜索索引。交给固定几个后台协程按顺序处理（见 changeQueue），
+// 以前每次写操作都起一个不限时的协程去查存储，在慢网盘上一次删上千项会同时发出上千个远程请求。
 func (s *Server) changed(global string) {
 	if s.Search == nil {
 		return
 	}
-	go func() {
-		ctx := contextBackground()
-		if it, err := s.FS.Stat(ctx, global); err == nil {
-			s.Search.Upsert(global, it.IsDir, it.Size, it.ModTime)
-		} else {
-			s.Search.Remove(global)
-		}
-	}()
+	s.changes.push(global, s.indexOne)
 }
