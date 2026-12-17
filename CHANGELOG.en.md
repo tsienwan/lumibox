@@ -4,6 +4,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.22
+
+- **Per-storage outbound proxy**: drive and object-storage settings gain an "Outbound proxy" (http, https, socks5, socks5h). When set, that storage's API calls, server-relayed downloads and transcoded video all go through the proxy — useful when the panel's server has a poor route to a drive and you want it to leave from another machine. The address can't include a username or password, so use a proxy that's only reachable on your private network; local and private addresses stay blocked through the proxy too.
+
 ## v0.1.21
 
 - **Fixed Quark's low qualities spinning forever**: when a quality the drive marks as HLS is actually a whole video file, it now plays as a video (with seeking) instead of being read as a playlist.
