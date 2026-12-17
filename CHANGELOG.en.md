@@ -4,6 +4,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.19
+
+- **Quark Drive (cookie) storages stay signed in**: Quark is contacted in the background every half hour so the cookie keeps being renewed, even when the storage isn't used for a long time.
+- **You're told when the Quark cookie stops working**: the storage shows as failed with the reason, and admins see a count on Storages in the sidebar plus a one-time notice. It goes back to normal once a working cookie is saved.
+
 ## v0.1.18
 
 - **Accounts with an authenticator app must unlock vaults with a code or a passkey**; the sign-in password is no longer accepted for them. Accounts without an authenticator app still use their password (or a passkey, if they have one).
