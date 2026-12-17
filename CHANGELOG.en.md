@@ -4,6 +4,13 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.10
+
+- **Download as zip**: download a whole folder as a zip, or select several items and download them together (from the context menu or the bottom action bar). Only what you're allowed to download is included; hidden files, files you can't read and locked password folders are left out, and the page tells you how many items were skipped. Up to 10,000 files and 20 GiB at a time.
+- **Fuller context menu**: right-click an empty area of the file list to create a folder, upload files or a folder, start an offline download, paste, select all, switch views, refresh, or copy or share the current folder. Right-clicking one of several selected items now applies to all of them, and when they're all files you can download them at once.
+- **Fixed in-browser previews of files on object storage and cloud drives**: when a storage had "Redirect downloads to presigned URLs" on (Cloudflare R2, for example), the browser blocked previews of images, videos and text, showing "The browser can't display this image". In-page previews now go through the server; downloads and opening in a new tab still redirect directly.
+- The preview's "Open with" menu no longer repeats "Download".
+
 ## v0.1.9
 
 **Security** (please update soon)
