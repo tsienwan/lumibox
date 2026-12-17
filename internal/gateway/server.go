@@ -36,6 +36,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/settings"
 	"github.com/tsienwan/lumibox/internal/share"
 	"github.com/tsienwan/lumibox/internal/task"
+	"github.com/tsienwan/lumibox/internal/thumb"
 	"github.com/tsienwan/lumibox/internal/transfer"
 	"github.com/tsienwan/lumibox/internal/update"
 	"github.com/tsienwan/lumibox/internal/vfs"
@@ -93,6 +94,9 @@ type Server struct {
 	changes changeQueue // 写操作之后更新搜索索引的队列
 
 	zips zipTickets // 打包下载的下载地址
+
+	thumbOnce sync.Once    // 第一次要缩略图时才建缓存
+	thumbs    *thumb.Store // 缩略图缓存
 }
 
 // New 创建 HTTP 服务。Static 为空表示前端还没构建。
@@ -183,6 +187,7 @@ func (s *Server) routes() {
 		m.HandleFunc(method+" /d/{path...}", s.apiT(s.handleDownload(false), signedOrViewer, withToken))
 		m.HandleFunc(method+" /p/{path...}", s.apiT(s.handleDownload(true), signedOrViewer, withToken))
 		m.HandleFunc(method+" /ad/{path...}", s.apiT(s.handleArchiveEntry, signedOrViewer, withToken))
+		m.HandleFunc(method+" /t/{path...}", s.apiT(s.handleThumb, signedOrViewer, withToken))
 		m.HandleFunc(method+" /sd/{id}/{path...}", s.api(s.handleShareDownload, anyone))
 	}
 

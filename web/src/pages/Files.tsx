@@ -6,7 +6,7 @@ import {
   ImagePlus, Info, ListChecks, Scissors, Settings2, Trash2, Upload, UploadCloud,
 } from "lucide-react";
 import { DetailsDialog } from "./files/DetailsDialog";
-import { api, archiveURL, saveContent, signedURL, type ApiError, type Item, type ListReply, type SearchHit } from "../api";
+import { api, archiveURL, hasThumb, saveContent, signedURL, thumbURL, type ApiError, type Item, type ListReply, type SearchHit } from "../api";
 import { useT } from "../i18n";
 import { FileIcon } from "../fileicon";
 import { isArchive, join, parentOf, pathFromURL, urlFromPath } from "../paths";
@@ -130,6 +130,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
   const editStorage = (p: string) => setDialog({ kind: "storage", path: p, mode: "edit" });
   const changeIcon = (p: string) => setDialog({ kind: "storage", path: p, mode: "icon" });
   const fileURL = (it: Item, attach = false) => signedURL(join(path, it.name), it.sign, attach);
+  const thumbOf = useCallback((it: Item) => (hasThumb(it) ? thumbURL(join(path, it.name), it) : undefined), [path]);
   const segs = path.split("/").filter(Boolean);
   const selItems = sorted.filter((x) => sel.has(x.name));
 
@@ -569,7 +570,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
               selectAll={() => setSel(allSelected ? new Set() : new Set(sorted.map((x) => x.name)))}
               click={click} toggle={toggle} open={open} onMenu={onMenu} rowMenu={rowMenu} focusName={focusName} drag={drag} />
           ) : (
-            <GridView items={sorted} sel={sel} sort={sort} click={click} toggle={toggle} open={open} allSelected={allSelected}
+            <GridView items={sorted} sel={sel} sort={sort} click={click} toggle={toggle} open={open} allSelected={allSelected} thumb={thumbOf}
               selectAll={() => setSel(allSelected ? new Set() : new Set(sorted.map((x) => x.name)))} onMenu={onMenu} focusName={focusName} label={t("文件")} drag={drag} />
           )}
         </section>
@@ -584,6 +585,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
           <PreviewDialog
             path={join(path, pvItem.name)} item={pvItem} url={fileURL(pvItem)} downloadURL={fileURL(pvItem, true)}
             siblings={sorted} dir={path} urlOf={(name) => signedURL(join(path, name), byName.get(name)?.sign)}
+            thumbOf={(name) => { const it = byName.get(name); return it ? thumbOf(it) : undefined; }}
             canWrite={writable} save={writable ? async (blob) => { await saveContent(join(path, pvItem.name), blob); refresh(true); } : undefined}
             progress={progress} open={(name) => { const it = byName.get(name); if (it) open(it); }}
             qualities={() => api.videoStreams(join(path, pvItem.name)).then((r) => r.streams ?? [], () => [])}

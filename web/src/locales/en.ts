@@ -304,6 +304,8 @@ export default {
   "这里没有挂载存储，不能写入": "No storage is mounted here, so it can't be written to",
   "连不上服务器": "Can't reach the server",
   "退出登录": "Sign out",
+  "这个文件没有缩略图": "This file has no thumbnail",
+  "这个文件不能生成缩略图": "Can't make a thumbnail for this file",
   "粘贴 {n} 项": "Paste {n} items",
   "网格视图": "Grid view",
   "列表视图": "List view",

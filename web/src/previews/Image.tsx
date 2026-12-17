@@ -13,7 +13,7 @@ const minScale = 0.02, maxScale = 40;
 
 interface View { s: number; x: number; y: number; r: number }
 
-export default function Image({ item, url, downloadURL, siblings, urlOf, open }: PreviewProps) {
+export default function Image({ item, url, downloadURL, siblings, urlOf, thumbOf, open }: PreviewProps) {
   const t = useT();
   const isHeic = heicExts.includes(extOf(item.name));
   const [src, setSrc] = useState<string | null>(isHeic ? null : url);
@@ -22,6 +22,7 @@ export default function Image({ item, url, downloadURL, siblings, urlOf, open }:
   const [view, setView] = useState<View>({ s: 1, x: 0, y: 0, r: 0 });
   const [fitted, setFitted] = useState(true);
   const stage = useRef<HTMLDivElement>(null);
+  const placeholder = thumbOf?.(item.name);
   const drag = useRef<{ id: number; x: number; y: number; vx: number; vy: number; touch: boolean; fitted: boolean } | null>(null);
   // 屏幕上按着的手指；两根手指时是捏合缩放。
   const pts = useRef(new Map<number, { x: number; y: number }>());
@@ -181,7 +182,9 @@ export default function Image({ item, url, downloadURL, siblings, urlOf, open }:
     <div className="pv-image">
       <div className="pv-stage" ref={stage} onWheel={onWheel} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
         onDoubleClick={() => (fitted ? actual() : fit())}>
-        {!src || !nat ? <Loading text={isHeic && !src ? t("正在解码 HEIC…") : undefined} /> : null}
+        {/* 原图还没加载好时先铺一张缩略图（已经在网格里加载过，通常是现成的），看起来是“立刻打开、逐渐变清楚”。 */}
+        {!nat && placeholder && <img src={placeholder} alt="" aria-hidden="true" draggable={false} className="pv-ph" />}
+        {(!src || !nat) && !placeholder ? <Loading text={isHeic && !src ? t("正在解码 HEIC…") : undefined} /> : null}
         {src && (
           <img key={src} src={src} alt={item.name} draggable={false} className="pv-img"
             style={{ visibility: nat ? "visible" : "hidden", transform: `translate(-50%, -50%) translate(${view.x}px, ${view.y}px) scale(${view.s}) rotate(${view.r}deg)` }}
@@ -209,7 +212,7 @@ export default function Image({ item, url, downloadURL, siblings, urlOf, open }:
         <div className="pv-strip" ref={strip} role="listbox" aria-label={t("同目录的图片")}>
           {peers.map((p) => (
             <button key={p.name} role="option" aria-selected={p.name === item.name} className={"pv-thumb" + (p.name === item.name ? " on" : "")} onClick={() => open(p.name)} title={p.name}>
-              {heicExts.includes(extOf(p.name)) ? <span className="pv-thumb-label">HEIC</span> : <img src={urlOf(p.name)} alt="" loading="lazy" decoding="async" fetchPriority="low" draggable={false} />}
+              {heicExts.includes(extOf(p.name)) ? <span className="pv-thumb-label">HEIC</span> : <img src={thumbOf?.(p.name) ?? urlOf(p.name)} alt="" loading="lazy" decoding="async" fetchPriority="low" draggable={false} />}
             </button>
           ))}
         </div>

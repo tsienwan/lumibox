@@ -158,6 +158,19 @@ export function signedURL(path: string, sign?: string, attach = false): string {
   return "/d/" + encPath(path) + (qs ? "?" + qs : "");
 }
 
+/** 能生成缩略图的图片（和服务端 thumb.Supported 一致：常见格式、不超过 50 MB）。 */
+const thumbExts = new Set(["jpg", "jpeg", "jfif", "png", "gif", "webp", "bmp"]);
+export function hasThumb(it: Item): boolean {
+  if (it.is_dir || it.size <= 0 || it.size > 50 << 20) return false;
+  const i = it.name.lastIndexOf(".");
+  return i > 0 && thumbExts.has(it.name.slice(i + 1).toLowerCase());
+}
+
+/** 缩略图地址：带上大小和修改时间，文件变了地址就变，浏览器可以长期缓存。 */
+export function thumbURL(path: string, it: Item): string {
+  return "/t/" + encPath(path) + "?" + q({ v: it.size + "-" + it.mtime });
+}
+
 /** 压缩包里的一个文件。 */
 export function archiveURL(archive: string, inner: string, attach = false): string {
   return "/ad/" + encPath(archive) + "?" + q({ inner, ...(attach ? { download: "1" } : {}) });

@@ -17,6 +17,8 @@ export interface PreviewProps {
   dir: string;
   /** 同目录另一个文件的在线地址 */
   urlOf: (name: string) => string;
+  /** 同目录另一个文件的缩略图地址（只有文件页提供；没有时用原图） */
+  thumbOf?: (name: string) => string | undefined;
   /** 能否保存（文本编辑） */
   canWrite: boolean;
   /** 覆盖保存当前文件 */

@@ -53,6 +53,8 @@ export interface FileListProps {
   /** 滚动到这一项并让它获得焦点（搜索结果跳转后用） */
   focusName?: string;
   label: string;
+  /** 网格里显示缩略图：返回缩略图地址，没有缩略图时返回 undefined */
+  thumb?: (it: Item) => string | undefined;
   /** 拖动文件到文件夹上（移动或复制）；不给时不能拖 */
   drag?: DragHandlers;
 }
@@ -164,10 +166,45 @@ export function ListView({ items, sel, click, toggle, allSelected, selectAll, op
   );
 }
 
+// 加载过的缩略图：滚动时格子会被回收再重建，已经加载过的直接显示，不再先闪一下图标。
+const loadedThumbs = new Set<string>();
+
+/** 网格格子里的图：有缩略图时先显示文件图标，图加载好了淡入替换；加载失败就一直显示图标。 */
+function TileMedia({ item, src }: { item: Item; src?: string }) {
+  const [state, setState] = useState<"load" | "ok" | "err">(() => (!src ? "err" : loadedThumbs.has(src) ? "ok" : "load"));
+  // 只给真正进了屏幕、并且停留了 120 毫秒的格子加载：虚拟滚动预先渲染的屏幕外的行、快速滚动时一闪而过的格子都不加载，
+  // 免得它们占着请求，挡住停下来后眼前要看的。
+  const [go, setGo] = useState(() => !!src && loadedThumbs.has(src));
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    setState(!src ? "err" : loadedThumbs.has(src) ? "ok" : "load");
+    if (!src || loadedThumbs.has(src)) { setGo(true); return; }
+    setGo(false);
+    const el = box.current;
+    if (!el || typeof IntersectionObserver !== "function") { setGo(true); return; }
+    let timer: number | undefined;
+    const io = new IntersectionObserver(([e]) => {
+      if (e.isIntersecting) { if (timer === undefined) timer = window.setTimeout(() => { setGo(true); io.disconnect(); }, 120); }
+      else if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+    });
+    io.observe(el);
+    return () => { io.disconnect(); if (timer !== undefined) clearTimeout(timer); };
+  }, [src]);
+  return (
+    <div className="lb-tile-media" ref={box}>
+      {state !== "ok" && <FileIcon item={item} size={64} />}
+      {src && go && state !== "err" && (
+        <img src={src} alt="" loading="lazy" decoding="async" draggable={false} className={"lb-thumb" + (state === "ok" ? " on" : "")}
+          onLoad={() => { loadedThumbs.add(src); setState("ok"); }} onError={() => setState("err")} />
+      )}
+    </div>
+  );
+}
+
 // 网格的排法：格子最窄 140px，间距 12px，四周留 14px。
 const GRID_MIN = 140, GRID_GAP = 12, GRID_PAD = 14;
 
-export function GridView({ items, sel, click, toggle, allSelected, selectAll, open, onMenu, focusName, label, drag }: FileListProps) {
+export function GridView({ items, sel, click, toggle, allSelected, selectAll, open, onMenu, focusName, label, drag, thumb }: FileListProps) {
   const t = useT();
   const dnd = useDnd(drag);
   const box = useRef<HTMLDivElement>(null);
@@ -190,7 +227,7 @@ export function GridView({ items, sel, click, toggle, allSelected, selectAll, op
   }, []);
   const rows = Math.ceil(items.length / cols);
   const v = useVirtualizer({
-    count: rows, getScrollElement: () => box.current, estimateSize: () => 170, overscan: 4,
+    count: rows, getScrollElement: () => box.current, estimateSize: () => 206, overscan: 3,
     gap: GRID_GAP, paddingStart: GRID_PAD, paddingEnd: GRID_PAD, scrollMargin: margin,
   });
   useEffect(() => {
@@ -227,7 +264,7 @@ export function GridView({ items, sel, click, toggle, allSelected, selectAll, op
               onContextMenu={onMenu ? (e) => { e.preventDefault(); onMenu(it, e.clientX, e.clientY); } : undefined}
               onKeyDown={(e) => menuKey(e, it, onMenu)}>
               {sel && <label className="check" onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={on} onChange={() => toggle?.(it.name)} aria-label={t("选择 {name}", { name: it.name })} /></label>}
-              <FileIcon item={it} size={64} />
+              <TileMedia item={it} src={thumb?.(it)} />
               <button className="tname link" onClick={(e) => { if (e.detail === 0) { e.stopPropagation(); open(it); } }} title={it.name}>{it.name}</button>
               {!it.is_dir && <span className="tmeta">{fmtSize(it.size)}</span>}
             </div>
