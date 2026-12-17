@@ -239,7 +239,9 @@ export const api = {
   // ---- 文件 ----
   list: (path: string, refresh = false) => call<ListReply>("GET", V + "/fs/list?" + q({ path, ...(refresh ? { refresh: "1" } : {}) })),
   unlock: (path: string, password: string) => call<unknown>("POST", V + "/fs/unlock", { path, password }),
-  vaultUnlock: (path: string, password: string) => call<unknown>("POST", V + "/fs/vault/unlock", { path, password }),
+  /** 解锁加密库：登录密码、动态码、Passkey（先 vaultPasskey 拿到 ceremony，浏览器验证后连同 credential 提交）三选一。 */
+  vaultUnlock: (path: string, by: { password?: string; code?: string; ceremony?: string; credential?: unknown }) => call<unknown>("POST", V + "/fs/vault/unlock", { path, ...by }),
+  vaultPasskey: () => call<{ ceremony: string; options: any }>("POST", V + "/fs/vault/passkey"),
   vaultLock: (path = "") => call<unknown>("POST", V + "/fs/vault/lock", { path }),
   vaultTouch: (path: string) => call<unknown>("POST", V + "/fs/vault/touch", { path }),
   stat: (path: string) => call<Item>("GET", V + "/fs/stat?" + q({ path })),

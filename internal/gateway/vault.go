@@ -1,8 +1,11 @@
 package gateway
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -26,7 +29,7 @@ type vaultLocks struct {
 	seen map[string]time.Time // 会话+存储 → 最近一次访问
 }
 
-var errVaultLocked = &apiError{http.StatusForbidden, "vault_locked", "加密库已锁定，请输入登录密码解锁"}
+var errVaultLocked = &apiError{http.StatusForbidden, "vault_locked", "加密库已锁定，请验证身份后解锁"}
 
 // vaultSubject 返回这个请求在锁定上的身份：网页会话的摘要；不受锁定约束的请求（API 令牌）返回 ok=false。
 // 访客没有会话，返回空字符串：永远是锁着的。
@@ -74,9 +77,13 @@ func (s *Server) checkVault(r *http.Request, g string, touch bool) error {
 }
 
 func (s *Server) handleVaultUnlock(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	// 三种验证方式任选一种：登录密码、动态码，或者用 /vault/passkey 开始的 Passkey 验证。
 	var in struct {
-		Path     string `json:"path"`
-		Password string `json:"password"`
+		Path       string          `json:"path"`
+		Password   string          `json:"password"`
+		Code       string          `json:"code"`
+		Ceremony   string          `json:"ceremony"`
+		Credential json.RawMessage `json:"credential"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		return err
@@ -91,9 +98,26 @@ func (s *Server) handleVaultUnlock(w http.ResponseWriter, r *http.Request, u *au
 		return writeJSON(w, map[string]bool{"ok": true})
 	}
 	ip := s.clientIP(r)
-	if !s.Auth.Allowed(ip) || !s.Auth.VerifyPassword(u.ID, in.Password) {
-		s.Auth.NoteFailure(ip)
-		return &apiError{http.StatusForbidden, "bad_password", "密码不对"}
+	if !s.Auth.Allowed(ip) {
+		return &apiError{http.StatusTooManyRequests, "rate_limited", auth.ErrRateLimit.Error()}
+	}
+	switch {
+	case in.Ceremony != "":
+		origin, host := s.origin(r)
+		if err := s.Auth.PasskeyVerifyFinish(u, origin, host, in.Ceremony, bytes.NewReader(in.Credential)); err != nil {
+			s.Auth.NoteFailure(ip)
+			return &apiError{http.StatusForbidden, "bad_password", err.Error()}
+		}
+	case in.Code != "":
+		if !s.Auth.VerifyTOTP(u.ID, in.Code) {
+			s.Auth.NoteFailure(ip)
+			return &apiError{http.StatusForbidden, "bad_password", "动态码不对或已经用过"}
+		}
+	default:
+		if !s.Auth.VerifyPassword(u.ID, in.Password) {
+			s.Auth.NoteFailure(ip)
+			return &apiError{http.StatusForbidden, "bad_password", "密码不对"}
+		}
 	}
 	v := &s.vaults
 	v.mu.Lock()
@@ -110,6 +134,20 @@ func (s *Server) handleVaultUnlock(w http.ResponseWriter, r *http.Request, u *au
 	}
 	v.seen[vaultKey(sub, id)] = now
 	return writeJSON(w, map[string]bool{"ok": true})
+}
+
+// handleVaultPasskey 开始用 Passkey 解锁：返回给浏览器的验证选项，只认这个用户名下的 Passkey。
+// 浏览器验证完把结果连同 ceremony 交给 /vault/unlock。
+func (s *Server) handleVaultPasskey(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	origin, host := s.origin(r)
+	id, opts, err := s.Auth.PasskeyVerifyBegin(u, origin, host)
+	if err != nil {
+		if errors.Is(err, auth.ErrNoUserPasskey) || errors.Is(err, auth.ErrNoPasskey) {
+			return &apiError{http.StatusBadRequest, "bad_request", err.Error()}
+		}
+		return err
+	}
+	return writeJSON(w, map[string]any{"ceremony": id, "options": opts})
 }
 
 // handleVaultLock 立即锁上：页面上空闲到时、或者用户点“锁定”时调用。path 为空时锁上这个会话打开的所有加密库。

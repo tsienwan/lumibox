@@ -92,6 +92,11 @@ func (s *Service) checkTOTP(uid int64, code string) bool {
 	return n == 1
 }
 
+// VerifyTOTP 校验已登录用户的动态码（解锁加密库用）。同一个动态码不能用第二次；恢复码不算。
+func (s *Service) VerifyTOTP(uid int64, code string) bool {
+	return s.checkTOTP(uid, strings.ReplaceAll(strings.TrimSpace(code), " ", ""))
+}
+
 // checkRecovery 校验并消耗一个恢复码。
 func (s *Service) checkRecovery(uid int64, code string) bool {
 	code = strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(code), "-", ""), " ", ""))

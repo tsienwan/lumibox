@@ -1,8 +1,9 @@
 // 文件页的对话框：新建 / 重命名、删除、选择目标目录（复制、移动、解压）、批量重命名、离线下载、目录密码。
 import { Select } from "../../components/Select";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, CircleAlert, Folder, FolderOpen, House, LoaderCircle, Lock, LockOpen, Trash2 } from "lucide-react";
-import { api, type Conflict, type Tool } from "../../api";
+import { ChevronDown, ChevronRight, CircleAlert, Fingerprint, Folder, FolderOpen, House, LoaderCircle, Lock, LockOpen, Trash2 } from "lucide-react";
+import { api, type ApiError, type Conflict, type Tool } from "../../api";
+import { getAssertion, passkeySupported } from "../../webauthn";
 import { t, useT } from "../../i18n";
 import { join, splitExt } from "../../paths";
 import { Modal, Pills, SwitchRow, toast, toastErr } from "../../components/ui";
@@ -425,23 +426,57 @@ export function UnlockForm({ path, onUnlocked }: { path: string; onUnlocked: () 
 /** 加密库空闲锁定后的解锁框：用登录密码解锁。 */
 export function VaultUnlockForm({ path, onUnlocked }: { path: string; onUnlocked: () => void }) {
   const t = useT();
-  const [pwd, setPwd] = useState("");
+  // 当前用户能用哪些方式：绑了动态码就能输动态码，加了 Passkey（并且浏览器支持）就能用 Passkey。
+  const [ways, setWays] = useState<{ totp: boolean; passkey: boolean } | null>(null);
+  const [mode, setMode] = useState<"password" | "code">("password");
+  const [val, setVal] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const submit = async () => {
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    let live = true;
+    api.me().then((m) => { if (live) setWays({ totp: m.totp, passkey: (m.passkeys ?? []).length > 0 && passkeySupported() }); })
+      .catch(() => { if (live) setWays({ totp: false, passkey: false }); });
+    return () => { live = false; };
+  }, []);
+  const run = async (f: () => Promise<unknown>) => {
     setBusy(true); setErr("");
-    try { await api.vaultUnlock(path, pwd); onUnlocked(); } catch (e) { setErr((e as Error).message); setPwd(""); } finally { setBusy(false); }
+    try { await f(); onUnlocked(); } catch (e) {
+      if ((e as ApiError).code !== "aborted") setErr((e as Error).message);
+      setVal("");
+    } finally { setBusy(false); }
   };
+  const submit = () => run(() => api.vaultUnlock(path, mode === "code" ? { code: val } : { password: val }));
+  const passkey = () => run(async () => {
+    const b = await api.vaultPasskey();
+    const credential = await getAssertion(b.options);
+    await api.vaultUnlock(path, { ceremony: b.ceremony, credential });
+  });
+  const switchMode = (m: "password" | "code") => { setMode(m); setVal(""); setErr(""); setTimeout(() => input.current?.focus()); };
   return (
-    <div className="lb-empty">
+    <div className="lb-empty vault-lock">
       <Lock />
       <b>{t("加密库已锁定")}</b>
-      <span>{t("这个加密库设了空闲自动锁定，输入登录密码解锁后查看。")}</span>
-      <form className="unlock-form" onSubmit={(e) => { e.preventDefault(); if (pwd) submit(); }}>
+      <span>{t("这个加密库设了空闲自动锁定，验证身份后才能查看。")}</span>
+      {ways?.passkey && (
+        <>
+          <button type="button" className="btn primary vault-pk" onClick={passkey} disabled={busy}><Fingerprint />{t("用 Passkey 解锁")}</button>
+          <span className="vault-or">{t("或者")}</span>
+        </>
+      )}
+      {ways?.totp && (
+        <Pills label={t("验证方式")} value={mode} onChange={switchMode}
+          options={[{ v: "password", label: t("登录密码") }, { v: "code", label: t("动态码") }]} />
+      )}
+      <form className="unlock-form" onSubmit={(e) => { e.preventDefault(); if (val) submit(); }}>
         <input type="text" name="username" autoComplete="username" hidden readOnly />
-        <label htmlFor="vault-pwd" className="sr-only">{t("登录密码")}</label>
-        <input id="vault-pwd" className="input" type="password" autoComplete="current-password" value={pwd} onChange={(e) => setPwd(e.target.value)} autoFocus placeholder={t("登录密码")} />
-        <button className="btn primary" type="submit" disabled={busy || !pwd}><LockOpen />{t("解锁")}</button>
+        <label htmlFor="vault-pwd" className="sr-only">{mode === "code" ? t("动态码") : t("登录密码")}</label>
+        {mode === "code"
+          ? <input id="vault-pwd" ref={input} key="code" className="input mono" autoFocus inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={val}
+            onChange={(e) => setVal(e.target.value.replace(/\D/g, ""))} placeholder={t("验证器 App 里的 6 位数字")} />
+          : <input id="vault-pwd" ref={input} key="pwd" className="input" type="password" autoComplete="current-password" value={val}
+            onChange={(e) => setVal(e.target.value)} autoFocus={!ways?.passkey} placeholder={t("登录密码")} />}
+        <button className={"btn" + (ways?.passkey ? "" : " primary")} type="submit" disabled={busy || !val}><LockOpen />{t("解锁")}</button>
       </form>
       {err && <span role="alert" style={{ color: "var(--crit)" }}>{err}</span>}
     </div>

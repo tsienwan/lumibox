@@ -19,6 +19,8 @@ var (
 	ErrNoPasskey    = errors.New("用 IP 地址访问时用不了 Passkey（浏览器只允许在域名上使用）：请改用域名访问")
 	ErrCeremony     = errors.New("验证已过期，请重新开始")
 	ErrVerification = errors.New("Passkey 验证没有通过")
+	// ErrNoUserPasskey 表示用户还没有添加 Passkey。
+	ErrNoUserPasskey = errors.New("还没有添加 Passkey")
 )
 
 type waEntry struct{ wa *webauthn.WebAuthn }
@@ -213,6 +215,56 @@ func (s *Service) PasskeyLoginFinish(origin, host, ceremonyID, ip, ua string, bo
 	s.db.Exec(`UPDATE passkeys SET credential = ?, last_used = ? WHERE id = ?`, string(raw), time.Now().Unix(), cred.ID)
 	tok, err := s.newSession(found.u.ID, ip, ua)
 	return tok, found.u, err
+}
+
+// PasskeyVerifyBegin 让已登录的用户用自己名下的 Passkey 再验证一次身份（解锁加密库用），不创建会话。
+func (s *Service) PasskeyVerifyBegin(u *User, origin, host string) (string, any, error) {
+	wa, err := s.webAuthn(origin, host)
+	if err != nil {
+		return "", nil, err
+	}
+	w, err := s.loadWAUser(u.ID)
+	if err != nil {
+		return "", nil, err
+	}
+	if len(w.creds) == 0 {
+		return "", nil, ErrNoUserPasskey
+	}
+	opts, data, err := wa.BeginLogin(w, webauthn.WithUserVerification(protocol.VerificationRequired))
+	if err != nil {
+		return "", nil, err
+	}
+	return s.putCeremony(&ceremony{kind: "verify", data: *data, user: w, origin: origin}), opts, nil
+}
+
+// PasskeyVerifyFinish 校验 PasskeyVerifyBegin 发起的断言：必须是同一个用户名下的 Passkey，并且做了用户验证。
+func (s *Service) PasskeyVerifyFinish(u *User, origin, host, ceremonyID string, body io.Reader) error {
+	wa, err := s.webAuthn(origin, host)
+	if err != nil {
+		return err
+	}
+	c, err := s.takeCeremony(ceremonyID, "verify", origin)
+	if err != nil {
+		return err
+	}
+	if c.user == nil || c.user.u.ID != u.ID {
+		return ErrCeremony
+	}
+	parsed, err := protocol.ParseCredentialRequestResponseBody(body)
+	if err != nil {
+		return ErrVerification
+	}
+	w, err := s.loadWAUser(u.ID)
+	if err != nil {
+		return err
+	}
+	cred, err := wa.ValidateLogin(w, c.data, parsed)
+	if err != nil {
+		return ErrVerification
+	}
+	raw, _ := json.Marshal(cred)
+	s.db.Exec(`UPDATE passkeys SET credential = ?, last_used = ? WHERE id = ?`, string(raw), time.Now().Unix(), cred.ID)
+	return nil
 }
 
 // PasskeyInfo 是 Passkey 列表里的一项。

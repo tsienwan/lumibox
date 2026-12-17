@@ -603,6 +603,8 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 .hit-path { font-size: 12px; }
 .unlock-form { display: flex; gap: 8px; width: min(360px, 100%); }
 .unlock-form .input { flex: 1; }
+.vault-lock .vault-pk { width: min(360px, 100%); justify-content: center; }
+.vault-lock .vault-or { font-size: 12px; color: var(--text-3); }
 
 /* 文件列表：不显示勾选框或操作列时调整网格 */
 .lb-listwrap { display: flex; flex-direction: column; flex: 1; min-height: 0; }

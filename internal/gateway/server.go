@@ -162,6 +162,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/fs/list", s.apiT(s.handleList, viewer, withToken))
 	m.HandleFunc("POST /api/v1/fs/unlock", s.apiT(s.handleUnlock, viewer, withToken))
 	m.HandleFunc("POST /api/v1/fs/vault/unlock", s.api(s.handleVaultUnlock, loggedIn))
+	m.HandleFunc("POST /api/v1/fs/vault/passkey", s.api(s.handleVaultPasskey, loggedIn))
 	m.HandleFunc("POST /api/v1/fs/vault/lock", s.api(s.handleVaultLock, viewer))
 	m.HandleFunc("POST /api/v1/fs/vault/touch", s.api(s.handleVaultTouch, viewer))
 	m.HandleFunc("GET /api/v1/fs/stat", s.apiT(s.handleStat, viewer, withToken))
