@@ -150,6 +150,43 @@ func (m *Manager) LockOf(p string) (int64, string, time.Duration) {
 	return 0, "", 0
 }
 
+// backingDirs 返回正常加载的存储报告的、要在列表里隐藏的目录（见 driver.Backed）。
+func (m *Manager) backingDirs() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []string
+	for _, mt := range m.byID {
+		if b, ok := mt.Driver.(driver.Backed); ok && mt.Status == StatusOK {
+			if d := b.BackingDir(); d != "" {
+				out = append(out, Clean(d))
+			}
+		}
+	}
+	return out
+}
+
+// IsBacking 报告路径是不是某个加密层的密文目录本身。列目录时用它跳过这一项；直接打开这个目录照常列出里面的内容。
+func (m *Manager) IsBacking(p string) bool {
+	p = Clean(p)
+	for _, d := range m.backingDirs() {
+		if p == d {
+			return true
+		}
+	}
+	return false
+}
+
+// InBacking 报告路径是不是密文目录或者在它里面。搜索结果用它去掉密文。
+func (m *Manager) InBacking(p string) bool {
+	p = Clean(p)
+	for _, d := range m.backingDirs() {
+		if p == d || strings.HasPrefix(p, d+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Manager) usable(mt *Mount) error {
 	if mt == nil {
 		return ErrVirtual

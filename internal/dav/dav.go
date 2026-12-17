@@ -311,6 +311,9 @@ func (d *dir) Readdir(count int) ([]os.FileInfo, error) {
 			if eff != nil && (eff.Hidden(it.Name) || d.f.locked(child)) {
 				continue // 和网页一样：隐藏规则命中的不列出；设了密码的子目录 WebDAV 进不去，也不列出
 			}
+			if d.f.s.FS.IsBacking(child) {
+				continue // 加密层的密文目录不列出（见 driver.Backed）
+			}
 			if d.f.s.Access.CanSee(d.f.cred.User, child) {
 				d.list = append(d.list, info{it, it.Name})
 			}

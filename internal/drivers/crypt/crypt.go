@@ -24,6 +24,7 @@ type Config struct {
 	DirNameEncrypt bool   `json:"dir_name_encrypt" label:"加密目录名" default:"true"`
 	Encoding       string `json:"encoding" label:"文件名编码" type:"select" options:"base32,base64,base32768" default:"base32" help:"和 rclone 默认一致的是 base32"`
 	Suffix         string `json:"suffix" label:"不加密文件名时的后缀" default:".bin"`
+	ShowRemote     bool   `json:"show_remote" label:"在文件列表里显示密文目录" help:"默认不显示：密文存放位置那个目录在文件列表、搜索、WebDAV、MCP 和分享里都不列出，免得误删误改。知道路径仍然能直接打开"`
 	LockMinutes    int    `json:"lock_minutes" label:"空闲自动锁定（分钟）" default:"0" help:"在网页上这么久没有访问就自动锁上，要重新输入登录密码才能查看；0 表示不锁。不影响正在进行的上传下载、后台任务、API 令牌和 MCP"`
 }
 
@@ -38,6 +39,7 @@ func init() {
 // Crypt 是加密层驱动。
 type Crypt struct {
 	remote string
+	show   bool
 	lock   time.Duration
 	c      *cc.Cipher
 	r      driver.Resolver
@@ -61,7 +63,7 @@ func (d *Crypt) Init(_ context.Context, env driver.Env) error {
 	if err != nil {
 		return err
 	}
-	d.remote, d.c, d.r = path.Clean(cfg.Remote), c, re.Resolver()
+	d.remote, d.c, d.r, d.show = path.Clean(cfg.Remote), c, re.Resolver(), cfg.ShowRemote
 	if cfg.LockMinutes > 0 {
 		d.lock = time.Duration(cfg.LockMinutes) * time.Minute
 	}
@@ -324,6 +326,14 @@ func (d *Crypt) Put(ctx context.Context, dir driver.Ref, up driver.Upload) (driv
 	}
 	e.Name, e.Size, e.Hashes = up.Name, up.Size, nil
 	return e, nil
+}
+
+// BackingDir 返回要在列表里隐藏的密文目录；设了显示时返回空。
+func (d *Crypt) BackingDir() string {
+	if d.show {
+		return ""
+	}
+	return d.remote
 }
 
 // LockAfter 实现 driver.Locker。

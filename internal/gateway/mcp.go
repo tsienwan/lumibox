@@ -367,7 +367,7 @@ var mcpTools = map[string]mcpTool{
 			out := []mcpItem{}
 			for _, it := range items {
 				child := path.Join(g, it.Name)
-				if (!c.User.IsAdmin() && eff.Hidden(it.Name)) || !s.Access.CanSee(c.User, child) {
+				if (!c.User.IsAdmin() && eff.Hidden(it.Name)) || s.FS.IsBacking(child) || !s.Access.CanSee(c.User, child) {
 					continue
 				}
 				out = append(out, toMCPItem(c.User, child, it))
@@ -412,7 +412,7 @@ var mcpTools = map[string]mcpTool{
 				return nil, err
 			}
 			hits, err := s.Search.Search(r.Context(), a.Query, scope, 100, func(p string) bool {
-				if _, err := s.mcpPath(c, p, access.List); err != nil {
+				if _, err := s.mcpPath(c, p, access.List); err != nil || s.FS.InBacking(p) {
 					return false
 				}
 				if !c.User.IsAdmin() {

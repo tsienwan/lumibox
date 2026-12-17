@@ -128,6 +128,13 @@ type Locker interface {
 	LockAfter() time.Duration
 }
 
+// Backed 由把数据存在另一个存储的某个目录里的存储（加密层）实现：返回那个目录的全局路径，
+// 空表示不要隐藏。文件列表、搜索、WebDAV、MCP 和分享里不列出这个目录，免得看到一堆密文、误删或误改；
+// 知道路径的人仍然能直接打开，权限照旧。
+type Backed interface {
+	BackingDir() string
+}
+
 // Usage 是存储服务报告的用量。不知道的项为 -1。
 type Usage struct {
 	Used    int64  `json:"used"`            // 已用空间（字节）

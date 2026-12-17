@@ -183,7 +183,7 @@ func (s *Server) zipPlan(r *http.Request, u *auth.User, paths []string) (*zipPla
 		eff := s.Meta.Resolve(g)
 		for _, it := range items {
 			child := path.Join(g, it.Name)
-			if !u.IsAdmin() && eff.Hidden(it.Name) {
+			if (!u.IsAdmin() && eff.Hidden(it.Name)) || s.FS.IsBacking(child) {
 				continue
 			}
 			if !s.Access.CanSee(u, child) {

@@ -280,7 +280,7 @@ func (s *Server) handleShareList(w http.ResponseWriter, r *http.Request, _ *auth
 			creator := s.shareCreator(sh)
 			kept := items[:0]
 			for _, it := range items {
-				if !eff.Hidden(it.Name) && creator != nil && s.Access.Decide(creator, path.Join(g, it.Name), access.Read) == nil {
+				if !eff.Hidden(it.Name) && !s.FS.IsBacking(path.Join(g, it.Name)) && creator != nil && s.Access.Decide(creator, path.Join(g, it.Name), access.Read) == nil {
 					kept = append(kept, it)
 				}
 			}

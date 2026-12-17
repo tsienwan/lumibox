@@ -305,7 +305,7 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request, u *auth.User
 	ttl := s.linkTTL()
 	for _, it := range items {
 		child := path.Join(g, it.Name)
-		if !u.IsAdmin() && eff.Hidden(it.Name) {
+		if (!u.IsAdmin() && eff.Hidden(it.Name)) || s.FS.IsBacking(child) {
 			continue
 		}
 		if !s.Access.CanSee(u, child) {
@@ -765,7 +765,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, u *auth.Us
 		return err
 	}
 	hits, err := s.Search.Search(r.Context(), q.Get("q"), scope, 200, func(p string) bool {
-		if !s.Access.CanSee(u, p) || s.checkVault(r, p, false) != nil {
+		if !s.Access.CanSee(u, p) || s.checkVault(r, p, false) != nil || s.FS.InBacking(p) {
 			return false
 		}
 		if !u.IsAdmin() {

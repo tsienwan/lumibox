@@ -304,6 +304,8 @@ export default {
   "这里没有挂载存储，不能写入": "No storage is mounted here, so it can't be written to",
   "连不上服务器": "Can't reach the server",
   "退出登录": "Sign out",
+  "在文件列表里显示密文目录": "Show the ciphertext folder in file lists",
+  "默认不显示：密文存放位置那个目录在文件列表、搜索、WebDAV、MCP 和分享里都不列出，免得误删误改。知道路径仍然能直接打开": "Hidden by default: the ciphertext folder isn't listed in file lists, search, WebDAV, MCP or shares, so it can't be deleted or changed by accident. It can still be opened directly by its path",
   "总进度": "Overall progress",
   "A 类操作（本月）": "Class A ops (this month)",
   "B 类操作（本月）": "Class B ops (this month)",
