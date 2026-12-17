@@ -31,9 +31,13 @@ export interface Field {
 export interface DriverInfo { slug: string; name: string; category: string; fields: Field[] }
 export interface Storage {
   id: number; mount_path: string; driver: string; config: Record<string, unknown>; secrets_set: string[];
-  remark: string; icon: string; order: number; cache_ttl: number; disabled: boolean; groups: number[]; status: string; error?: string;
+  remark: string; icon: string; order: number; cache_ttl: number; disabled: boolean; groups: number[]; quota?: Quota; status: string; error?: string;
 }
-export type StorageInput = Omit<Storage, "id" | "secrets_set" | "status" | "error">;
+export type StorageInput = Omit<Storage, "id" | "secrets_set" | "status" | "error" | "quota"> & { quota?: Quota };
+/** 存储的额度设置。0 表示不设。 */
+export interface Quota { show: boolean; capacity: number; class_a: number; class_b: number }
+/** 存储的用量；不知道的项为 -1。 */
+export interface UsageReport { used: number; total: number; objects: number; class_a: number; class_b: number; scope?: string; supported: boolean; error?: string; at: string }
 export interface Site { title: string; welcome: string; custom_css: string }
 
 export interface Passkey { id: string; name: string; created_at: number; last_used: number }
@@ -296,6 +300,7 @@ export const api = {
   // ---- 管理：存储 ----
   drivers: () => call<DriverInfo[]>("GET", V + "/admin/drivers"),
   storages: () => call<Storage[]>("GET", V + "/admin/storages"),
+  storageUsage: (refresh = false) => call<Record<string, UsageReport>>("GET", V + "/admin/storages/usage" + (refresh ? "?refresh=1" : "")),
   createStorage: (s: StorageInput) => call<Storage>("POST", V + "/admin/storages", s),
   updateStorage: (id: number, s: StorageInput) => call<Storage>("PUT", V + "/admin/storages/" + id, s),
   deleteStorage: (id: number) => call<unknown>("DELETE", V + "/admin/storages/" + id),

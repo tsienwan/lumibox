@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { ChevronDown, CircleAlert, Copy, Dices, Eye, EyeOff, HardDrive, Lock, Pencil, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { IconPicker } from "../components/IconPicker";
 import { StorageIcon } from "../components/StorageIcon";
-import { api, type DriverInfo, type Field, type Group, type Storage, type StorageInput } from "../api";
+import { api, type DriverInfo, type Field, type Group, type Quota, type Storage, type StorageInput, type UsageReport } from "../api";
+import { UsageBars } from "../components/UsageBars";
 import { useT } from "../i18n";
 import { Modal, Pills, copyText, toast, toastErr } from "../components/ui";
 
@@ -34,7 +35,9 @@ export function Storages() {
   const [iconFor, setIconFor] = useState<Storage | null>(null);
 
   const [groupNames, setGroupNames] = useState<Record<number, string>>({});
-  const reload = () => api.storages().then(setList).catch(toastErr);
+  const [usage, setUsage] = useState<Record<string, UsageReport>>({});
+  const loadUsage = (refresh = false) => api.storageUsage(refresh).then(setUsage).catch(toastErr);
+  const reload = () => api.storages().then((l) => { setList(l); if (l?.some((s) => s.quota?.show)) loadUsage(); }).catch(toastErr);
   useEffect(() => {
     reload();
     api.drivers().then(setDrivers).catch(toastErr);
@@ -73,6 +76,7 @@ export function Storages() {
                           {(s.groups ?? []).length > 0 && <> · <Lock className="ic-inline" aria-hidden="true" />{t("只限：{groups}", { groups: s.groups.map((id) => groupNames[id] ?? "#" + id).join("、") })}</>}
                         </div>
                         {s.error && <div className="err">{t(s.error)}</div>}
+                        {s.quota?.show && !s.disabled && <UsageBars quota={s.quota} usage={usage[String(s.id)]} onRefresh={() => { setUsage((u) => { const n = { ...u }; delete n[String(s.id)]; return n; }); loadUsage(true); }} />}
                       </div>
                       {s.status === "ok" ? <span className="badge ok">{t("正常")}</span>
                         : s.status === "disabled" ? <span className="badge off">{t("已停用")}</span>
@@ -189,6 +193,7 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
   const [limited, setLimited] = useState((storage?.groups ?? []).length > 0);
   const [groups, setGroups] = useState<Group[] | null>(null);
   useEffect(() => { api.groups().then((l) => setGroups(l ?? []), toastErr); }, []);
+  const [quota, setQuota] = useState<Quota>(storage?.quota ?? { show: false, capacity: 0, class_a: 0, class_b: 0 });
   const [cfg, setCfg] = useState<Record<string, unknown>>(() => {
     const init: Record<string, unknown> = {};
     for (const f of driver.fields) {
@@ -213,7 +218,7 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
       if (f.type === "number") config[f.name] = v === "" ? undefined : Number(v);
       else config[f.name] = v;
     }
-    const input: StorageInput = { mount_path: mount, driver: driver.slug, config, remark, icon, order: storage?.order ?? 0, cache_ttl: Number(ttl) || 0, disabled, groups: limited ? limit : [] };
+    const input: StorageInput = { mount_path: mount, driver: driver.slug, config, remark, icon, order: storage?.order ?? 0, cache_ttl: Number(ttl) || 0, disabled, groups: limited ? limit : [], quota };
     try {
       const s = storage ? await api.updateStorage(storage.id, input) : await api.createStorage(input);
       if (s.status === "error") toast(t("已保存，但存储没有加载成功：{err}", { err: t(s.error ?? "") }), "err");
@@ -297,6 +302,7 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
           <input type="checkbox" className="switch" checked={!disabled} onChange={(e) => setDisabled(!e.target.checked)} />
           <span style={{ fontWeight: 560 }}>{t("启用")}</span>
         </label>
+        <QuotaFields driver={driver} quota={quota} onChange={setQuota} />
         <fieldset className="field full fieldset">
           <legend className="label">{t("谁能访问")}</legend>
           <Pills label={t("谁能访问")} value={limited ? "groups" : "all"} onChange={(v) => setLimited(v === "groups")}
@@ -321,5 +327,52 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
         </fieldset>
       </div>
     </Modal>
+  );
+}
+
+const GiB = 1024 ** 3;
+// Cloudflare R2 的免费额度（按账户、按月）：10 GB 存储、100 万次 A 类操作、1000 万次 B 类操作。
+const R2_FREE: Quota = { show: true, capacity: 10 * GiB, class_a: 1_000_000, class_b: 10_000_000 };
+
+/** 存储表单里的“用量和额度”：要不要在存储页显示用量，以及对照的上限。 */
+function QuotaFields({ driver, quota, onChange }: { driver: DriverInfo; quota: Quota; onChange: (q: Quota) => void }) {
+  const t = useT();
+  const r2 = driver.slug === "cloudflare-r2";
+  const ops = r2 || driver.category === "object";
+  const num = (v: string) => Math.max(0, Math.round(Number(v) || 0));
+  const toggle = (on: boolean) => {
+    if (on && r2 && !quota.capacity && !quota.class_a && !quota.class_b) onChange(R2_FREE);
+    else onChange({ ...quota, show: on });
+  };
+  return (
+    <fieldset className="field full fieldset">
+      <legend className="label">{t("用量和额度")}</legend>
+      <label className="row" style={{ gap: 12, cursor: "pointer" }}>
+        <input type="checkbox" className="switch" checked={quota.show} onChange={(e) => toggle(e.target.checked)} />
+        <span style={{ fontWeight: 560 }}>{t("在存储页显示用量")}</span>
+      </label>
+      {quota.show && (
+        <div className="form-grid" style={{ marginTop: 8 }}>
+          <div className="field">
+            <label htmlFor="q-cap">{t("容量上限（GB）")}</label>
+            <input id="q-cap" className="input" type="number" min={0} step="any" value={quota.capacity ? +(quota.capacity / GiB).toFixed(2) : ""}
+              placeholder={t("用存储报告的总容量")} onChange={(e) => onChange({ ...quota, capacity: Math.round((Number(e.target.value) || 0) * GiB) })} />
+          </div>
+          {ops && <>
+            <div className="field">
+              <label htmlFor="q-a">{t("每月 A 类操作上限")}</label>
+              <input id="q-a" className="input" type="number" min={0} value={quota.class_a || ""} placeholder={t("不设")} onChange={(e) => onChange({ ...quota, class_a: num(e.target.value) })} />
+            </div>
+            <div className="field">
+              <label htmlFor="q-b">{t("每月 B 类操作上限")}</label>
+              <input id="q-b" className="input" type="number" min={0} value={quota.class_b || ""} placeholder={t("不设")} onChange={(e) => onChange({ ...quota, class_b: num(e.target.value) })} />
+            </div>
+          </>}
+        </div>
+      )}
+      <span className="hint">{r2
+        ? t("默认填的是 R2 的免费额度：每月 10 GB 存储、100 万次 A 类操作（写入、列目录）、1000 万次 B 类操作（读取），按整个账户计算。要看到实际用量，还要填上面的“用量查询令牌”。")
+        : t("网盘一般会报告已用空间和总容量；不报告用量的存储只能看到你设的上限。用量每 10 分钟最多查询一次。")}</span>
+    </fieldset>
   );
 }

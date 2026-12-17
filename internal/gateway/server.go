@@ -231,6 +231,7 @@ func (s *Server) routes() {
 	m.HandleFunc("DELETE /api/v1/admin/metas", s.api(s.handleMetaDelete, adminOnly))
 	m.HandleFunc("GET /api/v1/admin/drivers", s.api(s.handleDrivers, adminOnly))
 	m.HandleFunc("GET /api/v1/admin/storages", s.api(s.handleStorages, adminOnly))
+	m.HandleFunc("GET /api/v1/admin/storages/usage", s.api(s.handleStorageUsage, adminOnly))
 	m.HandleFunc("POST /api/v1/admin/storages", s.api(s.handleCreateStorage, adminOnly))
 	m.HandleFunc("PUT /api/v1/admin/storages/{id}", s.api(s.handleUpdateStorage, adminOnly))
 	m.HandleFunc("DELETE /api/v1/admin/storages/{id}", s.api(s.handleDeleteStorage, adminOnly))

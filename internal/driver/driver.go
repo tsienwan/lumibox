@@ -128,6 +128,22 @@ type Locker interface {
 	LockAfter() time.Duration
 }
 
+// Usage 是存储服务报告的用量。不知道的项为 -1。
+type Usage struct {
+	Used    int64  `json:"used"`            // 已用空间（字节）
+	Total   int64  `json:"total"`           // 总容量（字节）
+	Objects int64  `json:"objects"`         // 对象数
+	ClassA  int64  `json:"class_a"`         // 本月 A 类（写入、列表）操作次数
+	ClassB  int64  `json:"class_b"`         // 本月 B 类（读取）操作次数
+	Scope   string `json:"scope,omitempty"` // 统计范围的说明，例如“整个账户”
+}
+
+// UsageReporter 由能报告比容量更细的用量的存储实现（例如 Cloudflare R2 的操作次数）。
+// 没有配置查询用量所需的凭据时返回 ErrNotSupported。
+type UsageReporter interface {
+	Usage(ctx context.Context) (Usage, error)
+}
+
 // Spacer 报告容量。
 type Spacer interface {
 	Space(ctx context.Context) (used, total int64, err error)

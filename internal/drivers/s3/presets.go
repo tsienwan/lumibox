@@ -76,6 +76,7 @@ type r2Config struct {
 	AccountID    string `json:"account_id" label:"账户 ID" help:"Cloudflare 控制台 R2 页面右侧的 Account ID" required:"true"`
 	Jurisdiction string `json:"jurisdiction" label:"数据驻留区" type:"select" options:"default,eu,fedramp" default:"default" help:"存储桶创建时选了欧盟或 FedRAMP 驻留时要对应修改"`
 	common
+	UsageToken string `json:"usage_token" label:"用量查询令牌" secret:"true" help:"可选。填了就能在存储页看到整个账户的 R2 已用空间和本月操作次数：在 Cloudflare 控制台“我的个人资料 → API 令牌”创建一个只有“帐户分析：读取”权限的令牌"`
 }
 
 type b2Config struct {
@@ -180,7 +181,9 @@ func presets() []preset {
 			default:
 				return Config{}, errors.New("数据驻留区不对")
 			}
-			return c.common.into("https://"+host, "auto", true, false), nil
+			cfg := c.common.into("https://"+host, "auto", true, false)
+			cfg.r2Account, cfg.r2Token = acct, strings.TrimSpace(c.UsageToken)
+			return cfg, nil
 		}},
 		{slug: "backblaze-b2", name: "Backblaze B2", cfg: b2Config{}, build: func(env driver.Env) (Config, error) {
 			c, err := decode[b2Config](env)

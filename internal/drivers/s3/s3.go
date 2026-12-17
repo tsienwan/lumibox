@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"path"
 	"strings"
@@ -31,6 +32,8 @@ type Config struct {
 	LinkTTL   int    `json:"link_ttl" label:"预签名有效期（分钟）" default:"60"`
 	// virtualHost 由服务商预设设置：存储桶名放在域名里（阿里云 OSS、腾讯云 COS 等要求这样）。
 	virtualHost bool
+	// r2Account、r2Token 由 Cloudflare R2 预设设置：填了用量查询令牌时用来查账户的用量。
+	r2Account, r2Token string
 }
 
 func init() {
@@ -44,6 +47,7 @@ func init() {
 type S3 struct {
 	cfg    Config
 	client *minio.Client
+	http   *http.Client
 	prefix string // 规范化后的前缀：空或以 / 结尾，不以 / 开头
 }
 
@@ -52,6 +56,7 @@ func (s *S3) Init(ctx context.Context, env driver.Env) error {
 	if err := env.Config(&s.cfg); err != nil {
 		return err
 	}
+	s.http = env.HTTP()
 	u, err := url.Parse(strings.TrimSpace(s.cfg.Endpoint))
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return errors.New("服务地址要写成 https://主机名 的形式")

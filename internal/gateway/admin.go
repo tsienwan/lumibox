@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/tsienwan/lumibox/internal/access"
 	"github.com/tsienwan/lumibox/internal/auth"
@@ -654,4 +655,31 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request, _ *auth.U
 	}
 	s.Log.Warn("已暂存还原，重启后生效")
 	return writeJSON(w, map[string]bool{"restart_required": true})
+}
+
+// handleStorageUsage 返回设了“显示用量”的存储的用量（按存储编号）。查询服务商有成本，结果缓存 10 分钟；?refresh=1 强制重新查。
+func (s *Server) handleStorageUsage(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	list, err := s.FS.ListStorages()
+	if err != nil {
+		return err
+	}
+	refresh := r.URL.Query().Get("refresh") == "1"
+	out := map[string]vfs.UsageReport{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, st := range list {
+		if !st.Quota.Show || st.Disabled {
+			continue
+		}
+		wg.Add(1)
+		go func(id int64) {
+			defer wg.Done()
+			rep := s.FS.StorageUsage(r.Context(), id, refresh)
+			mu.Lock()
+			out[strconv.FormatInt(id, 10)] = rep
+			mu.Unlock()
+		}(st.ID)
+	}
+	wg.Wait()
+	return writeJSON(w, out)
 }

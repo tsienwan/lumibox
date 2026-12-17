@@ -53,6 +53,7 @@ type StorageView struct {
 	CacheTTL   int            `json:"cache_ttl"`
 	Disabled   bool           `json:"disabled"`
 	Groups     []int64        `json:"groups"` // 只有这些组能访问；空表示不按组限定
+	Quota      Quota          `json:"quota"`
 	Status     string         `json:"status"`
 	Error      string         `json:"error,omitempty"`
 }
@@ -68,6 +69,7 @@ type StorageInput struct {
 	CacheTTL  int            `json:"cache_ttl"`
 	Disabled  bool           `json:"disabled"`
 	Groups    []int64        `json:"groups"`
+	Quota     *Quota         `json:"quota,omitempty"` // 为空表示不修改（例如只换图标时）
 }
 
 type storageRow struct {
@@ -80,6 +82,7 @@ type storageRow struct {
 	order     int
 	cacheTTL  int
 	disabled  bool
+	quota     string
 }
 
 func secretName(id int64, field string) string { return fmt.Sprintf("storage/%d/%s", id, field) }
@@ -99,7 +102,7 @@ func (m *Manager) ListStorages() ([]StorageView, error) {
 
 func (m *Manager) view(r storageRow) StorageView {
 	v := StorageView{ID: r.id, MountPath: r.mountPath, Driver: r.driver, Remark: r.remark, Icon: r.icon, Order: r.order,
-		CacheTTL: r.cacheTTL, Disabled: r.disabled, Config: map[string]any{}, SecretsSet: []string{}, Groups: m.storageGroups(r.id)}
+		CacheTTL: r.cacheTTL, Disabled: r.disabled, Config: map[string]any{}, SecretsSet: []string{}, Groups: m.storageGroups(r.id), Quota: parseQuota(r.quota)}
 	var cfg map[string]any
 	json.Unmarshal([]byte(r.config), &cfg)
 	info, ok := driver.Lookup(r.driver)
@@ -132,7 +135,7 @@ func (m *Manager) view(r storageRow) StorageView {
 }
 
 func (m *Manager) loadRows() ([]storageRow, error) {
-	rs, err := m.db.Query(`SELECT id, mount_path, driver, config, remark, icon, sort_order, cache_ttl, disabled FROM storages ORDER BY sort_order, mount_path`)
+	rs, err := m.db.Query(`SELECT id, mount_path, driver, config, remark, icon, sort_order, cache_ttl, disabled, quota FROM storages ORDER BY sort_order, mount_path`)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +144,7 @@ func (m *Manager) loadRows() ([]storageRow, error) {
 	for rs.Next() {
 		var r storageRow
 		var dis int
-		if err := rs.Scan(&r.id, &r.mountPath, &r.driver, &r.config, &r.remark, &r.icon, &r.order, &r.cacheTTL, &dis); err != nil {
+		if err := rs.Scan(&r.id, &r.mountPath, &r.driver, &r.config, &r.remark, &r.icon, &r.order, &r.cacheTTL, &dis, &r.quota); err != nil {
 			return nil, err
 		}
 		r.disabled = dis != 0
@@ -153,8 +156,8 @@ func (m *Manager) loadRows() ([]storageRow, error) {
 func (m *Manager) loadRow(id int64) (storageRow, error) {
 	var r storageRow
 	var dis int
-	err := m.db.QueryRow(`SELECT id, mount_path, driver, config, remark, icon, sort_order, cache_ttl, disabled FROM storages WHERE id = ?`, id).
-		Scan(&r.id, &r.mountPath, &r.driver, &r.config, &r.remark, &r.icon, &r.order, &r.cacheTTL, &dis)
+	err := m.db.QueryRow(`SELECT id, mount_path, driver, config, remark, icon, sort_order, cache_ttl, disabled, quota FROM storages WHERE id = ?`, id).
+		Scan(&r.id, &r.mountPath, &r.driver, &r.config, &r.remark, &r.icon, &r.order, &r.cacheTTL, &dis, &r.quota)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, errors.New("存储不存在")
 	}
@@ -292,8 +295,12 @@ func (m *Manager) CreateStorage(ctx context.Context, in StorageInput) (StorageVi
 		in.CacheTTL = 0
 	}
 	now := time.Now().Unix()
-	res, err := m.db.Exec(`INSERT INTO storages(mount_path, driver, config, remark, icon, sort_order, cache_ttl, disabled, created_at, updated_at)
-		VALUES (?, ?, '{}', ?, ?, ?, ?, ?, ?, ?)`, mp, in.Driver, in.Remark, icon, in.Order, in.CacheTTL, b2i(in.Disabled), now, now)
+	quota := ""
+	if in.Quota != nil {
+		quota = quotaJSON(*in.Quota)
+	}
+	res, err := m.db.Exec(`INSERT INTO storages(mount_path, driver, config, remark, icon, sort_order, cache_ttl, disabled, quota, created_at, updated_at)
+		VALUES (?, ?, '{}', ?, ?, ?, ?, ?, ?, ?, ?)`, mp, in.Driver, in.Remark, icon, in.Order, in.CacheTTL, b2i(in.Disabled), quota, now, now)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return StorageView{}, errors.New("这个挂载路径已经有存储了")
@@ -353,8 +360,12 @@ func (m *Manager) UpdateStorage(ctx context.Context, id int64, in StorageInput) 
 	if in.CacheTTL < 0 {
 		in.CacheTTL = 0
 	}
-	_, err = m.db.Exec(`UPDATE storages SET mount_path = ?, config = ?, remark = ?, icon = ?, sort_order = ?, cache_ttl = ?, disabled = ?, updated_at = ? WHERE id = ?`,
-		mp, cfg, in.Remark, icon, in.Order, in.CacheTTL, b2i(in.Disabled), time.Now().Unix(), id)
+	quota := old.quota
+	if in.Quota != nil {
+		quota = quotaJSON(*in.Quota)
+	}
+	_, err = m.db.Exec(`UPDATE storages SET mount_path = ?, config = ?, remark = ?, icon = ?, sort_order = ?, cache_ttl = ?, disabled = ?, quota = ?, updated_at = ? WHERE id = ?`,
+		mp, cfg, in.Remark, icon, in.Order, in.CacheTTL, b2i(in.Disabled), quota, time.Now().Unix(), id)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return StorageView{}, errors.New("这个挂载路径已经有存储了")

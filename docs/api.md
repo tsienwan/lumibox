@@ -150,7 +150,8 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | GET | `/admin/actions` | 全部动作名 |
 | GET/PUT | `/admin/metas` | 列表；保存一条 `{path, password?:{value,self}, hide?:{value:[正则],self}, readme?:{value,self}, header?:{value,self}, sort?:{value,self}, view?:{value,self}}`（`password.value` 为空表示保留原密码） |
 | DELETE | `/admin/metas?path=` | |
-| GET/POST/PUT/DELETE | `/admin/storages`、`/admin/drivers` | 见 v0.1。存储多了 `groups`（组编号列表）：非空时只有这些组的成员和管理员能访问这个存储，权限规则也放不开；空表示只看规则。被存储引用的组不能删除。`icon` 是自定义图标：空表示按存储类型显示，否则写成“图标名”或“图标名/颜色名”（小写字母、数字和连字符，比如 `photo`、`folder/green`），图标名也可以是某个存储类型的短名；目录列表里的挂载点也带这个字段 |
+| GET | `/admin/storages/usage?refresh=1` | 设了显示用量的存储的用量，按存储编号：`{used,total,objects,class_a,class_b,scope?,supported,error?,at}`，不知道的项为 -1。结果缓存 10 分钟，`refresh=1` 强制重新查 |
+| GET/POST/PUT/DELETE | `/admin/storages`、`/admin/drivers` | 见 v0.1。存储多了 `quota`（`{show,capacity,class_a,class_b}`，0 表示不设）；修改时不带 `quota` 表示不改。存储多了 `groups`（组编号列表）：非空时只有这些组的成员和管理员能访问这个存储，权限规则也放不开；空表示只看规则。被存储引用的组不能删除。`icon` 是自定义图标：空表示按存储类型显示，否则写成“图标名”或“图标名/颜色名”（小写字母、数字和连字符，比如 `photo`、`folder/green`），图标名也可以是某个存储类型的短名；目录列表里的挂载点也带这个字段 |
 | GET/PUT | `/admin/settings/{section}` | **设置令牌**。`site`：`{title,welcome,custom_css}`；`guest`：`{enabled,root}`；`links`：`{ttl_hours}`；`tasks`：`{transfer_workers,offline_workers,decompress_workers}`；`index`：`{auto_sync}` |
 | PUT | `/admin/site/logo` | 请求体是图片（PNG、JPEG、GIF，不超过 1 MiB）→ `{logo}`（更新时间）。服务器按比例缩放到 256×256 以内、居中放在透明底上，重新编码成 PNG |
 | DELETE | `/admin/site/logo` | 恢复默认标志 |

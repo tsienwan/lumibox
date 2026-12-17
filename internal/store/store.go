@@ -239,6 +239,9 @@ var migrations = []string{
 		data       BLOB NOT NULL,
 		updated_at INTEGER NOT NULL
 	);`,
+
+	// 7：存储的额度设置（JSON，见 vfs.Quota；空表示没设）
+	`ALTER TABLE storages ADD COLUMN quota TEXT NOT NULL DEFAULT '';`,
 }
 
 // Open 打开（必要时创建）数据库并执行未执行过的迁移。
