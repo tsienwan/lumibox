@@ -9,7 +9,7 @@ import type HlsType from "hls.js";
 import { Captions, CircleAlert, ExternalLink, Gauge, SkipBack, SkipForward } from "lucide-react";
 import type { VideoQuality } from "../api";
 import { currentLang, useT } from "../i18n";
-import { Menu, toast } from "../components/ui";
+import { Menu, fmtSize, toast } from "../components/ui";
 import { videoExts } from "./index";
 import { findSubtitles, convertSubtitle } from "./subtitles";
 import type { PreviewProps } from "./types";
@@ -34,6 +34,26 @@ async function failReason(u: string, t: (s: string) => string): Promise<string> 
     const j = await r.json().catch(() => null);
     return j?.error?.message ? t(j.error.message) : "HTTP " + r.status;
   } catch { return ""; }
+}
+
+/** 加载情况：rate 是浏览器每秒收到的字节（只有 HLS 能算出来，原生播放时为 null）；
+ * ahead 是当前位置往后已经缓冲好的秒数；ratio 是每秒能缓冲多少秒的视频（大于 1 就不会卡）。 */
+interface Net { rate: number | null; ahead: number; ratio: number | null }
+/** 速度按最近这么多个采样（每秒一个）算，不会跳得太厉害。 */
+const netWindow = 4;
+type FragStats = { stats: { loaded: number; aborted?: boolean } };
+
+/** 当前位置所在的那段缓冲往后还有多少秒。 */
+function bufferedAhead(v: HTMLVideoElement): number {
+  const b = v.buffered, now = v.currentTime;
+  for (let i = 0; i < b.length; i++) if (b.start(i) <= now + 0.5 && b.end(i) > now) return b.end(i) - now;
+  return 0;
+}
+/** 一共缓冲了多少秒（用来算缓冲增长得多快）。 */
+function bufferedTotal(v: HTMLVideoElement): number {
+  let s = 0;
+  for (let i = 0; i < v.buffered.length; i++) s += v.buffered.end(i) - v.buffered.start(i);
+  return s;
 }
 
 /** 加载超过这么久还没缓冲到任何画面，就提示可能是线路慢。 */
@@ -61,6 +81,10 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
     setSlow(false);
     slowTimer.current = window.setTimeout(() => { if (art.current === a && !(a.video.buffered.length > 0)) setSlow(true); }, slowAfter);
   };
+  // 加载速度：hls.js 每个分片的已收字节（包括还在下载的）加起来，每秒采样一次。
+  const [net, setNet] = useState<Net | null>(null);
+  const [waiting, setWaiting] = useState(true);
+  const bytes = useRef({ done: 0, loading: new Set<FragStats>() });
   const qualitiesRef = useRef(qualities);
   qualitiesRef.current = qualities;
   const subs = useMemo(() => findSubtitles(item.name, siblings), [item.name, siblings]);
@@ -109,6 +133,13 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
             setLevels([]); setLevel(-1);
             if (Hls.isSupported()) {
               const h = new Hls({ enableWorker: true });
+              bytes.current = { done: 0, loading: new Set() };
+              h.on(Hls.Events.FRAG_LOADING, (_e, d) => { if (hlsRef.current === h) bytes.current.loading.add(d.frag as unknown as FragStats); });
+              h.on(Hls.Events.FRAG_LOADED, (_e, d) => {
+                const b = bytes.current, fr = d.frag as unknown as FragStats;
+                if (hlsRef.current !== h || !b.loading.delete(fr)) return;
+                b.done += fr.stats.loaded;
+              });
               h.on(Hls.Events.MANIFEST_PARSED, (_e, d) => {
                 if (hlsRef.current !== h) return;
                 setLevels(d.levels.map((l, index) => ({ index, height: l.height, bitrate: l.bitrate })).filter((l) => l.height > 0 || l.bitrate > 0));
@@ -144,7 +175,32 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
     });
     art.current = a;
     watchSlow(a);
+    setWaiting(true); setNet(null);
     a.on("video:canplay", () => { window.clearTimeout(slowTimer.current); setSlow(false); });
+    a.on("video:waiting", () => setWaiting(true));
+    a.on("video:playing", () => setWaiting(false));
+    a.on("video:canplay", () => { if (!a.video.paused || a.video.readyState >= 3) setWaiting(false); });
+    // 每秒采样一次加载情况。
+    const samples: { at: number; bytes: number | null; buf: number }[] = [];
+    const sampler = setInterval(() => {
+      if (art.current !== a) return;
+      const v = a.video;
+      let got: number | null = null;
+      if (hlsRef.current) {
+        const b = bytes.current;
+        got = b.done;
+        for (const fr of b.loading) {
+          if (fr.stats.aborted) { b.loading.delete(fr); b.done += fr.stats.loaded; got += fr.stats.loaded; } else got += fr.stats.loaded;
+        }
+      }
+      samples.push({ at: performance.now(), bytes: got, buf: bufferedTotal(v) });
+      if (samples.length > netWindow + 1) samples.shift();
+      const first = samples[0], last = samples[samples.length - 1];
+      const dt = (last.at - first.at) / 1000;
+      if (dt <= 0) { setNet({ rate: got === null ? null : 0, ahead: bufferedAhead(v), ratio: null }); return; }
+      const rate = got !== null && first.bytes !== null ? Math.max(0, (last.bytes! - first.bytes) / dt) : null;
+      setNet({ rate, ahead: bufferedAhead(v), ratio: Math.max(0, (last.buf - first.buf) / dt) });
+    }, 1000);
     a.on("video:error", () => {
       if (hlsRef.current || art.current !== a) return; // HLS 的错误由上面的 hls.js 报
       const src = a.url;
@@ -203,6 +259,7 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
     return () => {
       alive = false;
       clearInterval(timer);
+      clearInterval(sampler);
       window.clearTimeout(slowTimer.current);
       save();
       hlsRef.current?.destroy();
@@ -221,6 +278,7 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
     setLevels([]); setLevel(-1);
     setSource(q ? q.key : "");
     setFail("");
+    setWaiting(true);
     watchSlow(a);
     // artplayer 按 option.type 选解码方式；原画按扩展名判断。
     a.option.type = hls ? "m3u8" : "";
@@ -261,6 +319,16 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
     return () => ac.abort();
   }, [sub, urlOf, url, t]);
 
+  // 加载情况的文字：HLS 有下载速度；浏览器直接播的只能看出缓冲了多少、缓冲得多快。
+  const netParts: string[] = [];
+  if (net) {
+    if (net.rate !== null) netParts.push("↓ " + fmtSize(net.rate) + "/s");
+    netParts.push(t("缓冲 {s} 秒", { s: String(Math.floor(net.ahead)) }));
+    // 缓冲够多时浏览器会暂停下载，这时的加载倍数是 0，没有意义，只在缓冲不多时显示。
+    if (net.rate === null && net.ratio !== null && net.ahead < 10) netParts.push(t("加载 {x}×", { x: net.ratio.toFixed(1) }));
+  }
+  const netTip = t("下载速度是浏览器从服务器收到数据的速度；缓冲是已经下载好、还没播放的时长；加载 2× 表示每秒能缓冲 2 秒的视频，大于 1× 就不会卡。");
+
   const abs = absURL(url);
   const players: { name: string; href: string }[] = [
     { name: "PotPlayer", href: "potplayer://" + abs },
@@ -273,6 +341,9 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
     <div className="pv-video">
       <div className="pv-video-stage">
         <div className="pv-video-box" ref={box} />
+        {waiting && !fail && net && (
+          <div className="pv-video-net" role="status" title={netTip}>{t("正在加载")} · {netParts.join(" · ")}</div>
+        )}
         {(fail || slow) && (
           <div className={"pv-video-msg" + (fail ? " err" : "")} role={fail ? "alert" : "status"}>
             <CircleAlert aria-hidden="true" />
@@ -287,6 +358,7 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
         <button className="btn sm ghost" disabled={!prev} onClick={() => prev && open(prev.name)} title={prev?.name}><SkipBack />{t("上一集")}</button>
         <button className="btn sm ghost" disabled={!next} onClick={() => next && open(next.name)} title={next?.name}><SkipForward />{t("下一集")}</button>
         <div className="grow" />
+        {net && netParts.length > 0 && <span className="pv-net muted" title={netTip}>{netParts.join(" · ")}</span>}
         {quals.length > 0 && (
           <label className="row pv-bar-item">
             <Gauge className="muted pv-ic" aria-hidden="true" />

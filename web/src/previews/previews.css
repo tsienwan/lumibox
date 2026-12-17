@@ -158,6 +158,9 @@ button.pv-zoom:hover { background: var(--hover); color: var(--text); }
 .pv-video-msg > svg { width: 18px; height: 18px; flex: none; color: var(--warn); }
 .pv-video-msg.err > svg { color: var(--crit); }
 .pv-video-msg .btn { flex: none; }
+/* 加载速度：转圈时显示在圈的下方，平时在下面的工具栏里 */
+.pv-video-net { position: absolute; left: 50%; top: calc(50% + 34px); transform: translateX(-50%); z-index: 20; padding: 4px 12px; border-radius: 999px; background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
+.pv-net { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .pv-video > .pv-bar { border-bottom: 0; border-top: 1px solid var(--glass-edge); background: var(--glass-strong); }
 .pv-video .menu { bottom: calc(100% + 8px); }
 
