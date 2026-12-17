@@ -1,6 +1,6 @@
 // 上传队列：同时传 3 个文件；大文件分片，可以暂停、继续、取消；显示速度。
 // 拖进来的文件夹用 webkitGetAsEntry 递归展开，先按层级建好子目录再上传。
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { CircleAlert, CircleCheck, CirclePause, LoaderCircle, Pause, Play, RotateCw, Upload, X } from "lucide-react";
 import { api, upload, type UploadHandle } from "../../api";
 import { useT } from "../../i18n";
@@ -188,6 +188,37 @@ export function useUploads(onDone: (dir: string) => void) {
   }, [ups]);
 
   return { ups, enqueue, pause, resume, cancel, clearFinished };
+}
+
+/** 上传队列放在页面外壳上：离开文件页（去任务、分享、设置）时上传照常进行，进度面板也还在。 */
+export interface Uploads extends ReturnType<typeof useUploads> {
+  /** 订阅“某个目录里有文件传完了”，返回取消订阅的函数。 */
+  onDone: (f: (dir: string) => void) => () => void;
+  /** 显示进度面板。 */
+  show: () => void;
+}
+
+const UploadsContext = createContext<Uploads | null>(null);
+
+export function UploadsProvider({ children }: { children: ReactNode }) {
+  const listeners = useRef(new Set<(dir: string) => void>());
+  const u = useUploads((dir) => { for (const f of listeners.current) f(dir); });
+  const [shown, setShown] = useState(false);
+  const onDone = useCallback((f: (dir: string) => void) => { listeners.current.add(f); return () => { listeners.current.delete(f); }; }, []);
+  const show = useCallback(() => setShown(true), []);
+  return (
+    <UploadsContext.Provider value={{ ...u, onDone, show }}>
+      {children}
+      {shown && u.ups.length > 0 && <UploadPanel ups={u.ups} pause={u.pause} resume={u.resume} cancel={u.cancel}
+        onClose={() => { u.clearFinished(); setShown(false); }} />}
+    </UploadsContext.Provider>
+  );
+}
+
+export function useUploadsContext(): Uploads {
+  const v = useContext(UploadsContext);
+  if (!v) throw new Error("UploadsProvider 缺失");
+  return v;
 }
 
 export function UploadPanel({ ups, pause, resume, cancel, onClose }: {

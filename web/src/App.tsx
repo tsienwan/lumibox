@@ -8,6 +8,7 @@ import { useT } from "./i18n";
 import { Avatar, Backdrop, Empty, LangButton, Menu, SiteLogo, ThemeButton, Toasts, toastErr } from "./components/ui";
 import { Login, Setup, redirectTarget } from "./pages/Login";
 import { Files } from "./pages/Files";
+import { UploadsProvider } from "./pages/files/uploads";
 
 // 文件页之外的页面按需加载，主包只放登录和文件页。
 const Tasks = lazy(() => import("./pages/Tasks").then((m) => ({ default: m.Tasks })));
@@ -90,6 +91,7 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
   ];
   const inAdmin = loc.pathname.startsWith("/@admin");
   return (
+    <UploadsProvider>
     <div className="lb-shell">
       <aside className="lb-sidebar">
         {/* 没登录的访客看不到程序名和标识，只看到站点名 */}
@@ -156,5 +158,6 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
         </Routes>
       </main>
     </div>
+    </UploadsProvider>
   );
 }

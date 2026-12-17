@@ -16,7 +16,7 @@ import { ShareDialog } from "../components/ShareDialog";
 import { BatchRenameDialog, CopyMoveDialog, DecompressDialog, DeleteDialog, NameDialog, OfflineDialog, TransferConfirm, UnlockForm } from "./files/dialogs";
 import { DRAG_TYPE, setClip, useClip } from "./files/clipboard";
 import { ArchiveView } from "./files/ArchiveView";
-import { UploadPanel, collectDrop, fromDirInput, useUploads, type PendingFile } from "./files/uploads";
+import { collectDrop, fromDirInput, useUploadsContext, type PendingFile } from "./files/uploads";
 
 export { pathFromURL, urlFromPath };
 
@@ -239,18 +239,19 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
   const pathRef = useRef(path);
   pathRef.current = path;
   const upTimer = useRef<number | null>(null);
-  const uploads = useUploads((dir) => {
+  const uploads = useUploadsContext();
+  useEffect(() => uploads.onDone((dir) => {
     // 传完的文件在当前目录（或它的子目录）里时，合并成一次刷新。
     const cur = pathRef.current;
     if (dir !== cur && !dir.startsWith(cur === "/" ? "/" : cur + "/")) return;
     if (upTimer.current !== null) clearTimeout(upTimer.current);
-    upTimer.current = window.setTimeout(() => { upTimer.current = null; refresh(true); }, 600);
-  });
-  const [showUps, setShowUps] = useState(false);
+    upTimer.current = window.setTimeout(() => { upTimer.current = null; refreshRef.current(true); }, 600);
+  }), [uploads.onDone]);
+  useEffect(() => () => { if (upTimer.current !== null) clearTimeout(upTimer.current); }, []);
   const enqueue = (list: PendingFile[]) => {
     if (!list.length) return;
     if (!writable) { toast(t("这里不能上传"), "err"); return; }
-    setShowUps(true);
+    uploads.show();
     uploads.enqueue(path, list).catch(toastErr);
   };
 
@@ -519,8 +520,6 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
         {meta?.readme && !search && <section className="glass md-card readme" aria-label="README"><Md text={meta.readme} /></section>}
       </div>
 
-      {showUps && uploads.ups.length > 0 && <UploadPanel ups={uploads.ups} pause={uploads.pause} resume={uploads.resume} cancel={uploads.cancel}
-        onClose={() => { uploads.clearFinished(); setShowUps(false); }} />}
 
       {ctx && <ContextMenu x={ctx.x} y={ctx.y} items={menuItems(ctx.names)} onClose={() => setCtx(null)} label={t("文件操作")} />}
 
