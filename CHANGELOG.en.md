@@ -4,6 +4,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.17
+
+- **Unlock vaults with a passkey or authenticator code**: accounts with a passkey can unlock with it (only that account's own passkeys work), and accounts with an authenticator app can enter a code (each code works only once). The sign-in password still works, and failed attempts count toward the same rate limit as sign-in.
+
 ## v0.1.16
 
 - **Crypt ciphertext folders are hidden by default**: when a crypt layer is mounted on a folder inside another storage, that ciphertext folder no longer shows up in file lists, search, WebDAV, MCP, shares or zip downloads, so it can't be deleted or changed by accident. It can still be opened directly by its path. To show it, tick "Show the ciphertext folder in file lists" in the crypt layer's settings.
