@@ -303,6 +303,7 @@ export default {
   "这里没有挂载存储，不能写入": "No storage is mounted here, so it can't be written to",
   "连不上服务器": "Can't reach the server",
   "退出登录": "Sign out",
+  "账号菜单": "Account menu",
   "选择存储类型": "Choose a storage type",
   "重命名": "Rename",
   "重试": "Retry",

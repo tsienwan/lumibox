@@ -174,6 +174,12 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 .nav-item.active svg { color: var(--accent); }
 .nav-item .nav-dot { margin-left: auto; width: 7px; height: 7px; border-radius: 50%; background: var(--crit); }
 .side-foot { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 8px; }
+/* 账号菜单：头像、名字和箭头整行都能点，菜单里有账号设置和退出登录 */
+.side-foot .who-menu { flex: 1; min-width: 0; }
+.who-btn { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 4px 6px 4px 4px; margin-left: -4px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text); font: inherit; font-weight: 600; font-size: 13px; text-align: left; cursor: pointer; }
+.who-btn:hover, .who-btn[aria-expanded="true"] { background: var(--hover); }
+.who-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.who-btn .who-chev { width: 14px; height: 14px; flex: none; color: var(--text-3); }
 .avatar { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; flex: none; font-size: 12.5px; font-weight: 700; color: #fff; background: var(--grad); }
 
 .lb-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -439,7 +445,9 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 @media (max-width: 860px) {
   .lb-shell { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }
   .lb-sidebar { order: 2; flex-direction: row; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); border-right: 0; border-top: 1px solid var(--border); gap: 4px; }
-  .lb-brand, .nav-label, .side-foot .who { display: none; }
+  .lb-brand, .nav-label, .side-foot .who, .who-btn .who-chev { display: none; }
+  .side-foot .who-menu { flex: none; }
+  .who-btn { width: auto; margin: 0; padding: 4px; }
   .nav-item { flex: 1; flex-direction: column; justify-content: center; height: 50px; gap: 3px; font-size: 11px; padding: 0 4px; }
   .nav-item.active { background: transparent; color: var(--accent); }
   .side-foot { margin: 0; padding: 0; border: 0; }

@@ -1,7 +1,7 @@
 // 设置页的个人分区：头像、密码、两步验证、Passkey、应用密码（WebDAV）、API 令牌（MCP 和 HTTP 接口）、单点登录绑定、语言和主题。
 import { Select } from "../components/Select";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Camera, CircleAlert, Download, ExternalLink, Fingerprint, ImageUp, KeyRound, Link2, Plus, ShieldCheck, ShieldOff, Trash2, Unlink, UserRound } from "lucide-react";
+import { Bot, Camera, CircleAlert, Download, ExternalLink, Fingerprint, ImageUp, KeyRound, Link2, LogOut, Plus, ShieldCheck, ShieldOff, Trash2, Unlink, UserRound } from "lucide-react";
 import { api, saveBlob, type AppPassword, type MCPToken, type Me, type User } from "../api";
 import { languages, langMode, setLang, t, useT, type LangMode } from "../i18n";
 import { setTheme, useTheme, type ThemeMode } from "../theme";
@@ -72,7 +72,10 @@ function ProfileCard({ user, avatar, onChanged }: { user: User; avatar?: number;
   };
   return (
     <section className="glass" aria-labelledby="h-prof">
-      <div className="card-head"><UserRound className="card-ic" /><h2 id="h-prof">{t("账号")}</h2></div>
+      <div className="card-head">
+        <UserRound className="card-ic" /><h2 id="h-prof" className="grow">{t("账号")}</h2>
+        <button className="btn sm" onClick={async () => { try { await api.logout(); } catch (e) { toastErr(e); return; } location.assign("/@login"); }}><LogOut />{t("退出登录")}</button>
+      </div>
       <div className="card-body profile">
         <input ref={file} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={(e) => pick(e.target.files?.[0])} />
         <button type="button" className="profile-avatar" disabled={busy} onClick={() => file.current?.click()} title={avatar ? t("更换头像") : t("上传头像")} aria-label={avatar ? t("更换头像") : t("上传头像")}>

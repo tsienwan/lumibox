@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import {
-  Ellipsis, FolderCog, FolderOpen, HardDrive, ListChecks, LogIn, LogOut, Settings as SettingsIcon, Share2, ShieldCheck, UserRound, Users as UsersIcon,
+  ChevronsUpDown, Ellipsis, FolderCog, FolderOpen, HardDrive, ListChecks, LogIn, LogOut, Settings as SettingsIcon, Share2, ShieldCheck, UserRound, Users as UsersIcon,
 } from "lucide-react";
 import { api, logoURL, type Boot } from "./api";
 import { useT } from "./i18n";
@@ -120,14 +120,19 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
         </nav>
         <div className="side-foot">
           {user ? <>
-            <Menu align="up" button={(_, tg) => <button className="icon-btn bare" style={{ width: "auto", padding: 0 }} onClick={tg} aria-label={t("账号")}><Avatar id={user.id} name={user.name} v={boot.avatar} /></button>}>
+            <Menu className="who-menu" align="up" button={(open, tg) => (
+              <button className="who-btn" onClick={tg} aria-haspopup="menu" aria-expanded={open} aria-label={t("账号菜单")} title={t("账号菜单")}>
+                <Avatar id={user.id} name={user.name} v={boot.avatar} />
+                <span className="who grow ellipsis">{user.name}</span>
+                <ChevronsUpDown className="who-chev" aria-hidden="true" />
+              </button>
+            )}>
               {(close) => <>
                 <div className="menu-label">{user.name}{boot.version && <span className="muted"> · v{boot.version}</span>}</div>
                 <button className="menu-item" onClick={() => { close(); nav("/@settings"); }}><UserRound />{t("账号设置")}</button>
                 <button className="menu-item" onClick={async () => { close(); try { await api.logout(); } catch (e) { toastErr(e); } reload(); nav("/@login"); }}><LogOut />{t("退出登录")}</button>
               </>}
             </Menu>
-            <div className="who grow ellipsis" style={{ fontWeight: 600, fontSize: 13 }}>{user.name}</div>
           </> : (
             <button className="btn primary sm grow" onClick={() => nav("/@login?redirect=" + encodeURIComponent(loc.pathname + loc.search))}><LogIn /><span>{t("登录")}</span></button>
           )}
