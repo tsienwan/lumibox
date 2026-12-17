@@ -1,6 +1,6 @@
 import { Select } from "../components/Select";
-import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, ChevronDown, CircleAlert, Copy, Dices, ExternalLink, Eye, EyeOff, HardDrive, LoaderCircle, Lock, Pencil, Plus, Smartphone, Trash2, TriangleAlert } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ChevronDown, CircleAlert, Copy, Dices, Eye, EyeOff, HardDrive, Lock, Pencil, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { IconPicker } from "../components/IconPicker";
 import { StorageIcon } from "../components/StorageIcon";
 import { api, type DriverInfo, type Field, type Group, type Quota, type Storage, type StorageInput, type UsageReport } from "../api";
@@ -186,59 +186,6 @@ function IconDialog({ storage, typeNames, onClose, onSaved }: { storage: Storage
   );
 }
 
-/**
- * 在网盘 App 里授权：服务器向网盘要一个授权页，用户打开后在 App 或网页里点同意；页面每两秒问一次服务器结果。
- * 拿到的令牌留在服务器上，这里只拿到一次性的编号，保存存储时带上。
- */
-function AppAuthorize({ driver, id, cfg, done, onDone }: { driver: DriverInfo; id: number; cfg: Record<string, unknown>; done: boolean; onDone: (h: string) => void }) {
-  const t = useT();
-  const [url, setUrl] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
-  const timer = useRef<number>(0);
-  const cfgRef = useRef(cfg);
-  cfgRef.current = cfg;
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-  const begin = async () => {
-    window.clearTimeout(timer.current);
-    setBusy(true); setErr(""); setUrl("");
-    try {
-      const r = await api.storageAuthorize({ driver: driver.slug, id, config: cfgRef.current });
-      if (!r.url || !r.state) throw new Error(t("没有拿到授权页地址"));
-      setUrl(r.url);
-      window.open(r.url, "_blank", "noopener,noreferrer");
-      const until = Date.now() + 5 * 60_000;
-      const poll = async () => {
-        try {
-          const p = await api.storageAuthorize({ driver: driver.slug, id, config: cfgRef.current, state: r.state });
-          if (p.done && p.auth) { onDone(p.auth); setBusy(false); setUrl(""); return; }
-        } catch (e) { setErr((e as Error).message); setBusy(false); return; }
-        if (Date.now() > until) { setErr(t("等了 5 分钟还没有授权，请重新开始")); setBusy(false); return; }
-        timer.current = window.setTimeout(poll, 2000);
-      };
-      timer.current = window.setTimeout(poll, 2000);
-    } catch (e) { setErr((e as Error).message); setBusy(false); }
-  };
-  return (
-    <div className="app-auth full">
-      <div className="app-auth-head">
-        {done ? <CheckCircle2 className="ok" /> : <Smartphone />}
-        <div className="col" style={{ gap: 2, minWidth: 0 }}>
-          <b>{done ? t("已授权，保存后生效") : t("用夸克 App 授权")}</b>
-          <span className="hint">{done
-            ? t("刷新令牌、访问令牌和授权设备 ID 已经在服务器上准备好，点“保存”写进这个存储。")
-            : t("填好应用 ID 和签名密钥后点“去授权”，在打开的页面里用夸克 App 扫码或登录并同意。授权后刷新令牌、访问令牌和授权设备 ID 会自动填好，不用手动填写。")}</span>
-        </div>
-        <button type="button" className={"btn sm" + (done ? "" : " primary")} onClick={begin} disabled={busy}>
-          {busy ? <LoaderCircle className="spin" /> : <ExternalLink />}{done ? t("重新授权") : busy ? t("等待授权…") : t("去授权")}
-        </button>
-      </div>
-      {busy && url && <span className="hint">{t("没有自动打开？")} <a href={url} target="_blank" rel="noopener noreferrer">{t("打开授权页")}</a></span>}
-      {err && <span className="hint" role="alert" style={{ color: "var(--crit)" }}>{t(err)}</span>}
-    </div>
-  );
-}
-
 function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: { driver: DriverInfo; storage?: Storage; typeNames: Record<string, string>; onClose: () => void; onSaved: () => void; onBack?: () => void }) {
   const t = useT();
   const [icon, setIcon] = useState(storage?.icon ?? "");
@@ -262,7 +209,6 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
     return init;
   });
   const [busy, setBusy] = useState(false);
-  const [authHandle, setAuthHandle] = useState("");
   const set = (k: string, v: unknown) => setCfg((c) => ({ ...c, [k]: v }));
   // 能随机生成的凭据默认明文显示，方便当场记下；用户自己输入的口令仍然隐藏。
   const [shown, setShown] = useState<Set<string>>(() => new Set(storage ? [] : driver.fields.filter((f) => f.generate === "auto").map((f) => f.name)));
@@ -277,13 +223,13 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
       if (f.type === "number") config[f.name] = v === "" ? undefined : Number(v);
       else config[f.name] = v;
     }
-    const input: StorageInput = { mount_path: mount, driver: driver.slug, config, remark, icon, order: storage?.order ?? 0, cache_ttl: Number(ttl) || 0, disabled, groups: limited ? limit : [], quota, auth: authHandle || undefined };
+    const input: StorageInput = { mount_path: mount, driver: driver.slug, config, remark, icon, order: storage?.order ?? 0, cache_ttl: Number(ttl) || 0, disabled, groups: limited ? limit : [], quota };
     try {
       const s = storage ? await api.updateStorage(storage.id, input) : await api.createStorage(input);
       if (s.status === "error") toast(t("已保存，但存储没有加载成功：{err}", { err: t(s.error ?? "") }), "err");
       else toast(t("已保存"));
       onSaved();
-    } catch (e) { toastErr(e); setAuthHandle(""); } finally { setBusy(false); }
+    } catch (e) { toastErr(e); } finally { setBusy(false); }
   };
 
   const input = (f: Field) => {
@@ -349,7 +295,6 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
           {iconOpen && <IconPicker value={icon} slug={driver.slug} typeNames={typeNames} onChange={setIcon} />}
         </div>
         {driver.fields.map(input)}
-        {driver.authorize && <AppAuthorize driver={driver} id={storage?.id ?? 0} cfg={cfg} done={!!authHandle} onDone={setAuthHandle} />}
         {!storage && genFields.length > 0 && (
           <div className="note warn full"><TriangleAlert /><span>{t("{names}保存后不再显示，服务器也找不回来。请先复制下来，存进密码管理器之类安全的地方：丢了就再也解不开这些数据。", { names: genFields.map((f) => t(f.label)).join(t("、")) })}</span></div>
         )}

@@ -1,6 +1,5 @@
-// Package quarkopen 是夸克网盘开放平台的驱动。应用 ID 和签名密钥由用户自己填写：可以是自己在开放平台申请的应用，
-// 也可以是夸克官方网盘 Skill 用的公共应用（这时在存储表单里点“用夸克 App 授权”，见 appauth.go）。
-// 令牌只在服务器和夸克官方接口之间刷新，不经过任何第三方中转服务。
+// Package quarkopen 是夸克网盘开放平台的驱动。只用用户自己在开放平台申请的应用（app_id / sign_key）
+// 向夸克官方接口刷新令牌，不经过任何第三方中转服务。
 //
 // 部分实现参照 OpenList（AGPL-3.0）drivers/quark_open：接口地址、请求签名（x-pan-token）、
 // 预上传的 proof 校验算法、分片上传与完成的流程。
@@ -33,11 +32,10 @@ import (
 
 // Config 是夸克网盘开放平台的配置。
 type Config struct {
-	AppID        string `json:"app_id" label:"应用 ID（app_id）" required:"true" help:"自己在夸克网盘开放平台创建的应用的 ID；或者夸克官方网盘 Skill 用的公共应用 ID，再点下面的“用夸克 App 授权”"`
-	SignKey      string `json:"sign_key" label:"签名密钥（sign_key）" secret:"true" required:"true" help:"和应用 ID 配套的签名密钥，用来给每个请求签名"`
-	RefreshToken string `json:"refresh_token" label:"刷新令牌（refresh_token）" secret:"true" required:"true" help:"用自己的应用完成一次授权得到；用夸克 App 授权时会自动填好。之后程序会自动刷新并保存新的令牌"`
+	AppID        string `json:"app_id" label:"应用 ID（app_id）" required:"true" help:"在夸克网盘开放平台创建自己的应用后，在应用详情里查看"`
+	SignKey      string `json:"sign_key" label:"签名密钥（sign_key）" secret:"true" required:"true" help:"和应用 ID 在同一个页面，用来给每个请求签名"`
+	RefreshToken string `json:"refresh_token" label:"刷新令牌（refresh_token）" secret:"true" required:"true" help:"用自己的应用完成一次授权得到；之后程序会自动刷新并保存新的令牌"`
 	AccessToken  string `json:"access_token" label:"访问令牌（access_token）" secret:"true" help:"可以留空，程序会自动获取并保存"`
-	DeviceID     string `json:"device_id" label:"授权设备 ID" help:"用夸克 App 授权时自动填写，令牌绑定在这个设备上；用自己的应用时留空"`
 	RootID       string `json:"root_id" label:"根目录 ID" default:"0" help:"只显示这个文件夹里的内容：网页版打开文件夹后地址里 # 后面最后一段的 ID；0 表示整个网盘"`
 }
 
@@ -47,7 +45,6 @@ func init() {
 		// 下载地址要带上应用和令牌组成的 Cookie，只能由服务器代理。
 		ProxyOnly: true,
 		IDBased:   true,
-		Authorize: appAuth{},
 		New:       func() driver.Driver { return &Quark{} },
 	})
 }
@@ -123,12 +120,8 @@ func (d *Quark) token() string {
 // sign 生成一次请求的签名：x-pan-token = sha256(方法&路径&毫秒时间戳&sign_key)。
 func (d *Quark) sign(method, uri string) (tm, tok string) {
 	tm = strconv.FormatInt(time.Now().UnixMilli(), 10)
-	return tm, signWith(d.cfg.SignKey, method, uri, tm)
-}
-
-func signWith(key, method, uri, tm string) string {
-	sum := sha256.Sum256([]byte(method + "&" + uri + "&" + tm + "&" + key))
-	return hex.EncodeToString(sum[:])
+	sum := sha256.Sum256([]byte(method + "&" + uri + "&" + tm + "&" + d.cfg.SignKey))
+	return tm, hex.EncodeToString(sum[:])
 }
 
 // reqID 生成随机的请求 ID（UUID v4 格式）。
@@ -163,15 +156,12 @@ func (d *Quark) refresh(ctx context.Context, used string) error {
 		RefreshToken string `json:"refresh_token"`
 	}
 	var got tokens
-	// 用夸克 App 授权的令牌绑定在设备上，用另一个接口轮换。
-	p, payload := refreshPath, map[string]string{"client_id": d.cfg.AppID, "grant_type": "refresh_token", "refresh_token": d.cfg.RefreshToken}
-	if d.cfg.DeviceID != "" {
-		p, payload = rotatePath, map[string]string{"refresh_token": d.cfg.RefreshToken, "device_id": d.cfg.DeviceID}
-	}
 	err := cnbase.Retry(rctx, 3, func() error {
-		body, _ := json.Marshal(payload)
-		tm, tok := d.sign(http.MethodPost, p)
-		req, err := http.NewRequestWithContext(rctx, http.MethodPost, d.api+p+"?req_id="+reqID(), bytes.NewReader(body))
+		body, _ := json.Marshal(map[string]string{
+			"client_id": d.cfg.AppID, "grant_type": "refresh_token", "refresh_token": d.cfg.RefreshToken,
+		})
+		tm, tok := d.sign(http.MethodPost, refreshPath)
+		req, err := http.NewRequestWithContext(rctx, http.MethodPost, d.api+refreshPath+"?req_id="+reqID(), bytes.NewReader(body))
 		if err != nil {
 			return cnbase.Permanent(err)
 		}
@@ -243,9 +233,6 @@ func (d *Quark) callWith(ctx context.Context, method, uri string, build func(xPa
 			rd = bytes.NewReader(data)
 		}
 		q := url.Values{"req_id": {reqID()}, "access_token": {access}}
-		if d.cfg.DeviceID != "" {
-			q.Set("device_id", d.cfg.DeviceID)
-		}
 		req, err := http.NewRequestWithContext(ctx, method, d.api+uri+"?"+q.Encode(), rd)
 		if err != nil {
 			return cnbase.Permanent(err)

@@ -56,7 +56,6 @@ type Manager struct {
 
 	cache *dirCache
 	sf    singleflight.Group
-	auths authStore // 在网盘 App 里授权得到、还没保存的令牌
 }
 
 // New 创建存储管理器（还没加载存储，调用 Reload）。
@@ -444,15 +443,13 @@ type DriverView struct {
 	Name     string         `json:"name"`
 	Category string         `json:"category"`
 	Fields   []driver.Field `json:"fields"`
-	// Authorize 表示可以在网盘 App 或网页里点授权来取得令牌。
-	Authorize bool `json:"authorize,omitempty"`
 }
 
 // Drivers 返回全部驱动。
 func Drivers() []DriverView {
 	var out []DriverView
 	for _, i := range driver.All() {
-		out = append(out, DriverView{Slug: i.Slug, Name: i.Name, Category: string(i.Category), Fields: driver.Fields(i.Config), Authorize: i.Authorize != nil})
+		out = append(out, DriverView{Slug: i.Slug, Name: i.Name, Category: string(i.Category), Fields: driver.Fields(i.Config)})
 	}
 	return out
 }

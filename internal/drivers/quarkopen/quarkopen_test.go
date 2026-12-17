@@ -49,8 +49,6 @@ type fake struct {
 	tasks   map[string]*task
 	next    int
 	calls   map[string]int
-	device  string // 不为空时模拟用 App 授权的令牌：要带设备 ID，用另一个接口轮换
-	agreed  bool   // 用户已经在 App 里点了同意
 }
 
 const partSize = 4
@@ -136,47 +134,6 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 	var body map[string]any
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	str := func(k string) string { s, _ := body[k].(string); return s }
-	switch r.URL.Path {
-	case authPagePath:
-		if str("client_id") != "app" || str("agent_id") == "" || str("client_device_id") == "" {
-			fail(w, 400, 10001, "bad params")
-			return
-		}
-		ok(w, map[string]any{"authorize_page_url": f.srv.URL + "/authorize?from=quark", "page_code": "pc1", "device_id": "dev1"})
-		return
-	case authPollPath:
-		if r.URL.Query().Get("page_code") != "pc1" {
-			fail(w, 400, 10001, "bad page")
-			return
-		}
-		if !f.agreed {
-			ok(w, map[string]any{"status": "pending"})
-			return
-		}
-		ok(w, map[string]any{"status": "success", "agent_auth_code": "aac1"})
-		return
-	case authCodePath:
-		if r.URL.Query().Get("agent_auth_code") != "aac1" {
-			fail(w, 400, 10001, "bad code")
-			return
-		}
-		f.device, f.refresh, f.access = "dev1", "art1", "aat1"
-		ok(w, map[string]any{"status": "success", "access_token": f.access, "refresh_token": f.refresh, "device_id": f.device, "user_id": "u42"})
-		return
-	case rotatePath:
-		if f.device == "" || str("device_id") != f.device || str("refresh_token") != f.refresh {
-			fail(w, 400, 14002, "invalid refresh_token")
-			return
-		}
-		f.gen++
-		f.refresh, f.access = fmt.Sprintf("art%d", f.gen+1), fmt.Sprintf("aat%d", f.gen+1)
-		ok(w, map[string]any{"access_token": f.access, "refresh_token": f.refresh, "expires_in": 7200})
-		return
-	}
-	if f.device != "" && r.URL.Path != "/oauth/token" && r.URL.Query().Get("device_id") != f.device {
-		fail(w, 401, 11001, "access_token expired")
-		return
-	}
 	if r.URL.Path == "/oauth/token" {
 		if str("client_id") != "app" || str("refresh_token") != f.refresh || str("grant_type") != "refresh_token" {
 			fail(w, 400, 14002, "invalid refresh_token")
@@ -515,46 +472,5 @@ func TestCancelUpload(t *testing.T) {
 	_, err := d.Put(ctx, driver.Ref{Path: "/"}, driver.Upload{Name: "c", Size: 10, Reader: bytes.NewReader(make([]byte, 10))})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("取消后应当返回 context.Canceled：%v", err)
-	}
-}
-
-// 用夸克 App 授权：发起、等用户同意、换令牌；之后令牌绑定设备，用设备接口轮换。
-func TestAppAuthorize(t *testing.T) {
-	f := newFake(t)
-	a := appAuth{api: f.srv.URL}
-	ctx := context.Background()
-	if _, _, err := a.AuthBegin(ctx, f.srv.Client(), map[string]string{"app_id": "app"}); err == nil {
-		t.Fatal("没填签名密钥时应该报错")
-	}
-	cfg := map[string]string{"app_id": "app", "sign_key": "skey"}
-	u, state, err := a.AuthBegin(ctx, f.srv.Client(), cfg)
-	if err != nil || state != "pc1" || !strings.Contains(u, "device_id=dev1") || !strings.Contains(u, "client_id=app") {
-		t.Fatalf("发起授权：%q %q %v", u, state, err)
-	}
-	if _, done, err := a.AuthPoll(ctx, f.srv.Client(), cfg, state); done || err != nil {
-		t.Fatalf("用户还没同意时不应该完成：%v %v", done, err)
-	}
-	f.mu.Lock()
-	f.agreed = true
-	f.mu.Unlock()
-	got, done, err := a.AuthPoll(ctx, f.srv.Client(), cfg, state)
-	if err != nil || !done || got["refresh_token"] != "art1" || got["access_token"] != "aat1" || got["device_id"] != "dev1" {
-		t.Fatalf("授权完成后应该拿到令牌：%v %v %v", got, done, err)
-	}
-
-	// 用拿到的令牌挂载，令牌失效后用设备接口轮换并写回。
-	env := cnbasetest.New(Config{AppID: "app", SignKey: "skey", RefreshToken: got["refresh_token"], AccessToken: got["access_token"], DeviceID: got["device_id"]}, f.srv.Client(), 2)
-	d := &Quark{api: f.srv.URL, lim: cnbase.NewLimiter(0)}
-	if err := d.Init(ctx, env); err != nil {
-		t.Fatal(err)
-	}
-	f.mu.Lock()
-	f.access = "revoked"
-	f.mu.Unlock()
-	if _, err := d.List(ctx, driver.Ref{Path: "/"}); err != nil {
-		t.Fatal(err)
-	}
-	if env.Saved("refresh_token") != "art2" || env.Saved("access_token") != "aat2" || f.calls[rotatePath] != 1 || f.calls["/oauth/token"] != 0 {
-		t.Fatalf("应该用设备接口轮换并写回：%q %q %v", env.Saved("refresh_token"), env.Saved("access_token"), f.calls)
 	}
 }

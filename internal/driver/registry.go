@@ -1,9 +1,7 @@
 package driver
 
 import (
-	"context"
 	"fmt"
-	"net/http"
 	"reflect"
 	"sort"
 	"strconv"
@@ -39,18 +37,7 @@ type Info struct {
 	NoCache     bool     // 目录不缓存
 	LinkBinding Binding
 	IDBased     bool // 按 ID 定位：驱动自己缓存路径到 ID 的解析
-	// Authorize 不为空时，存储表单上可以“在网盘 App 或网页里点授权”来取得令牌（见 Authorizer）。
-	Authorize Authorizer
-	New       func() Driver
-}
-
-// Authorizer 让用户在网盘的 App 或网页里点同意来授权。cfg 是表单里的配置（含凭据明文），只在服务器上使用；
-// 授权结果（令牌等）由上层留在服务器上，保存存储时才写进配置，不经过浏览器。
-type Authorizer interface {
-	// AuthBegin 发起授权，返回让用户打开的地址和轮询用的状态。
-	AuthBegin(ctx context.Context, c *http.Client, cfg map[string]string) (url, state string, err error)
-	// AuthPoll 查询授权结果；用户还没同意时 done 为 false。完成时返回要写进配置的字段。
-	AuthPoll(ctx context.Context, c *http.Client, cfg map[string]string, state string) (fields map[string]string, done bool, err error)
+	New         func() Driver
 }
 
 var registry = map[string]Info{}

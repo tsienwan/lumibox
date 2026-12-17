@@ -1087,10 +1087,3 @@ img.site-logo { display: block; flex: none; object-fit: contain; }
 .keys-table kbd { display: inline-block; padding: 2px 7px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 6px; background: var(--hover); font: 600 12px/1.5 var(--mono); color: var(--text); }
 
 @keyframes sheet-up { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
-
-/* 存储表单：在网盘 App 里授权 */
-.app-auth { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 12px; background: var(--hover); }
-.app-auth-head { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 12px; }
-.app-auth-head > svg { width: 20px; height: 20px; color: var(--accent); }
-.app-auth-head > svg.ok { color: var(--ok); }
-@media (max-width: 640px) { .app-auth-head { grid-template-columns: 22px minmax(0, 1fr); } .app-auth-head .btn { grid-column: 1 / -1; justify-self: start; } }

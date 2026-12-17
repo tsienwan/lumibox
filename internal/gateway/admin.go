@@ -184,32 +184,6 @@ func (s *Server) handleDrivers(w http.ResponseWriter, _ *http.Request, _ *auth.U
 	return writeJSON(w, vfs.Drivers())
 }
 
-// handleStorageAuthorize 在网盘 App 里授权：没有 state 时发起，返回 {url, state}；有 state 时查询，
-// 完成后返回 {done: true, auth}，auth 是一次性编号，保存存储时带上。令牌本身不经过浏览器。
-func (s *Server) handleStorageAuthorize(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
-	var in struct {
-		Driver string         `json:"driver"`
-		ID     int64          `json:"id"`
-		Config map[string]any `json:"config"`
-		State  string         `json:"state"`
-	}
-	if err := readJSON(r, &in); err != nil {
-		return err
-	}
-	if in.State == "" {
-		u, st, err := s.FS.AuthBegin(r.Context(), in.Driver, in.ID, in.Config)
-		if err != nil {
-			return badRequest(err.Error())
-		}
-		return writeJSON(w, map[string]string{"url": u, "state": st})
-	}
-	h, done, err := s.FS.AuthPoll(r.Context(), in.Driver, in.ID, in.Config, in.State)
-	if err != nil {
-		return badRequest(err.Error())
-	}
-	return writeJSON(w, map[string]any{"done": done, "auth": h})
-}
-
 func (s *Server) handleStorages(w http.ResponseWriter, _ *http.Request, _ *auth.User) error {
 	list, err := s.FS.ListStorages()
 	if err != nil {
