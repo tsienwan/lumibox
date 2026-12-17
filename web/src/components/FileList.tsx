@@ -164,16 +164,43 @@ export function ListView({ items, sel, click, toggle, allSelected, selectAll, op
   );
 }
 
+// 网格的排法：格子最窄 140px，间距 12px，四周留 14px。
+const GRID_MIN = 140, GRID_GAP = 12, GRID_PAD = 14;
+
 export function GridView({ items, sel, click, toggle, allSelected, selectAll, open, onMenu, focusName, label, drag }: FileListProps) {
   const t = useT();
   const dnd = useDnd(drag);
   const box = useRef<HTMLDivElement>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  // 网格也只渲染看得见的几行：先按容器宽度算出一行放几格（和原来 minmax(140px, 1fr) 的排法一样），再按行虚拟滚动。
+  const [cols, setCols] = useState(1);
+  const [margin, setMargin] = useState(0);
+  useEffect(() => {
+    const el = grid.current;
+    if (!el) return;
+    const fit = () => {
+      const w = el.clientWidth - GRID_PAD * 2;
+      setCols(Math.max(1, Math.floor((w + GRID_GAP) / (GRID_MIN + GRID_GAP))));
+      setMargin(el.offsetTop);
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const rows = Math.ceil(items.length / cols);
+  const v = useVirtualizer({
+    count: rows, getScrollElement: () => box.current, estimateSize: () => 170, overscan: 4,
+    gap: GRID_GAP, paddingStart: GRID_PAD, paddingEnd: GRID_PAD, scrollMargin: margin,
+  });
   useEffect(() => {
     if (!focusName) return;
-    const el = box.current?.querySelector<HTMLElement>(`[data-name="${CSS.escape(focusName)}"]`);
-    el?.scrollIntoView({ block: "center" });
-    el?.querySelector<HTMLElement>("button.tname")?.focus();
-  }, [focusName, items]);
+    const i = items.findIndex((x) => x.name === focusName);
+    if (i < 0) return;
+    v.scrollToIndex(Math.floor(i / cols), { align: "auto" });
+    const id = setTimeout(() => box.current?.querySelector<HTMLElement>(`[data-name="${CSS.escape(focusName)}"] button.tname`)?.focus({ preventScroll: true }), 60);
+    return () => clearTimeout(id);
+  }, [focusName, items, cols]);
   return (
     <div className="lb-filelist" ref={box}>
       {sel && selectAll && (
@@ -185,8 +212,13 @@ export function GridView({ items, sel, click, toggle, allSelected, selectAll, op
           <span className="muted">{sel.size > 0 ? t("已选 {n} / {total} 项", { n: sel.size, total: items.length }) : t("共 {n} 项", { n: items.length })}</span>
         </div>
       )}
-      <div className="lb-grid" role="listbox" aria-multiselectable={sel ? true : undefined} aria-label={label}>
-        {items.map((it, i) => {
+      <div ref={grid} className="lb-grid-v" role="listbox" aria-multiselectable={sel ? true : undefined} aria-label={label} data-cols={cols}
+        style={{ height: v.getTotalSize(), position: "relative" }}>
+        {v.getVirtualItems().map((r) => (
+          <div key={r.key} data-index={r.index} ref={v.measureElement} className="lb-grid" role="presentation"
+            style={{ position: "absolute", top: r.start - margin, left: 0, right: 0, gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+        {items.slice(r.index * cols, r.index * cols + cols).map((it, j) => {
+          const i = r.index * cols + j;
           const on = !!sel?.has(it.name);
           return (
             <div key={it.name} data-name={it.name} className={"lb-tile" + (on ? " selected" : "") + (dnd.over === it.name ? " drop-target" : "")} role="option" aria-selected={on}
@@ -201,6 +233,8 @@ export function GridView({ items, sel, click, toggle, allSelected, selectAll, op
             </div>
           );
         })}
+          </div>
+        ))}
       </div>
     </div>
   );

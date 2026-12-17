@@ -318,7 +318,8 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 .ficon.archive { --fc: var(--ficon-tint, #e0b04a); }
 .tag-mount { font-size: 11px; color: var(--text-3); border: 1px solid var(--border); border-radius: 999px; padding: 0 7px; line-height: 18px; flex: none; }
 
-.lb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; padding: 14px; }
+.lb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; padding: 0 14px; }
+.lb-grid-v { flex: none; }
 .lb-tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 18px 10px 14px; border-radius: 14px; border: 1px solid transparent; cursor: default; user-select: none; transition: background 0.15s, border-color 0.15s; text-align: center; }
 .lb-tile:hover { background: var(--hover); }
 .lb-tile.selected { background: var(--selected); border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
@@ -854,7 +855,7 @@ h1, h2, h3 { letter-spacing: -0.02em; }
   background: var(--popover); border: 1px solid var(--glass-edge); box-shadow: var(--shadow); animation: selbar-in 0.2s var(--ease) both; }
 @keyframes selbar-in { from { opacity: 0; transform: translate(-50%, 10px); } to { opacity: 1; transform: translate(-50%, 0); } }
 .lb-filebox.has-selbar .lb-filelist > [role="rowgroup"] { padding-bottom: 72px; box-sizing: content-box; }
-.lb-filebox.has-selbar .lb-grid { padding-bottom: 80px; }
+.lb-filebox.has-selbar .lb-grid-v { margin-bottom: 80px; }
 @media (max-width: 860px) { .selbar.float { bottom: 10px; width: calc(100% - 20px); } }
 
 /* ---- 文件列表第二版：表头和行同样的左右缩进让勾选框对齐；类型、大小、时间都左对齐，间距一致 ---- */

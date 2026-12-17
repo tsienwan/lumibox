@@ -355,15 +355,8 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
       el?.querySelector<HTMLElement>("button.link")?.focus({ preventScroll: true });
     });
   };
-  // 网格视图一行有几格：数第一行的格子。
-  const gridCols = () => {
-    const tiles = box.current?.querySelectorAll<HTMLElement>(".lb-tile");
-    if (!tiles || !tiles.length) return 1;
-    const top = tiles[0].offsetTop;
-    let n = 0;
-    for (const x of tiles) { if (x.offsetTop !== top) break; n++; }
-    return Math.max(1, n);
-  };
+  // 网格视图一行有几格：网格自己按宽度算好记在 data-cols 上。
+  const gridCols = () => Math.max(1, Number(box.current?.querySelector<HTMLElement>("[data-cols]")?.dataset.cols) || 1);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (dialog || preview || ctx || arcPreview || (e.target as HTMLElement).closest("input:not([type=checkbox]), textarea, select, [role=dialog]")) return;
