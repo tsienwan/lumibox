@@ -40,6 +40,9 @@ type Dialog =
 
 interface ArchivePreview { archive: string; item: Item; inner: string; siblings: Item[]; innerDir: string }
 
+/** 只有触屏、没有鼠标（手机、平板）：这时没有双击和悬停。 */
+const touchOnly = () => typeof matchMedia === "function" && matchMedia("(hover: none) and (pointer: coarse)").matches;
+
 /** 不能改名、移动、删除的条目：挂载点和虚拟目录。 */
 const fixed = (it: Item) => !!(it.mount || it.virtual);
 
@@ -70,16 +73,21 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
   const box = useRef<HTMLElement>(null);
 
   const dataPath = useRef(""); // data 是哪个目录的列表
+  // 最近一次请求的编号：先点 A 再快速点 B，A 的结果晚到时不能显示在 B 下面。
+  const reqSeq = useRef(0);
   const refresh = useCallback(async (force = false) => {
+    const seq = ++reqSeq.current;
     setLoading(true);
     try {
       const r = await api.list(path, force);
+      if (seq !== reqSeq.current) return;
       dataPath.current = path;
       setData(r); setError(null);
     } catch (e) {
+      if (seq !== reqSeq.current) return;
       const ae = e as ApiError;
       setData(null); setError({ msg: ae.message, code: ae.code ?? "", status: ae.status ?? 0 });
-    } finally { setLoading(false); }
+    } finally { if (seq === reqSeq.current) setLoading(false); }
   }, [path]);
 
   useEffect(() => { setSel(new Set()); anchor.current = -1; setData(null); setError(null); setSearch(null); setPreview(null); refresh(); }, [refresh]);
@@ -179,8 +187,15 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
 
   const click = (e: React.MouseEvent, idx: number) => {
     const name = sorted[idx].name;
+    const plain = !e.metaKey && !e.ctrlKey && !e.shiftKey;
+    // 触屏上没有双击：点一下就打开；已经勾选了东西时，点一下是加选或取消（和常见的手机文件管理一样）。
+    if (plain && touchOnly()) {
+      if (sel.size > 0) toggle(name);
+      else open(sorted[idx]);
+      return;
+    }
     // 单击文件夹不勾选也不进入（双击才进入）；要选文件夹用勾选框，或按住 Ctrl / Shift 点。
-    if (sorted[idx].is_dir && !e.metaKey && !e.ctrlKey && !e.shiftKey) return;
+    if (sorted[idx].is_dir && plain) return;
     setSel((prev) => {
       const next = new Set(e.metaKey || e.ctrlKey ? prev : []);
       if (e.shiftKey && anchor.current >= 0) {
