@@ -18,8 +18,9 @@ import (
 // gwEnv 是在 env 上再组装一个网关，用来测权限从接口层到任务层的整条路。
 type gwEnv struct {
 	*env
-	ts    *httptest.Server
-	metas *meta.Store
+	ts     *httptest.Server
+	metas  *meta.Store
+	shares *share.Store
 }
 
 func newGW(t *testing.T) *gwEnv {
@@ -30,12 +31,13 @@ func newGW(t *testing.T) *gwEnv {
 	st, _ := settings.New(db)
 	metas, _ := meta.New(db)
 	signer, _ := linksign.New(e.sec)
+	shares := share.New(db)
 	srv := gateway.New(gateway.Config{Version: "test", DataDir: e.dir + "/data"}, gateway.Deps{DB: db, Auth: e.auth, Access: e.acc, FS: e.fs, Settings: st,
-		Meta: metas, Signer: signer, Shares: share.New(db), Tasks: e.tasks, Transfer: e.xfer, Search: e.idx, Secrets: e.sec,
+		Meta: metas, Signer: signer, Shares: shares, Tasks: e.tasks, Transfer: e.xfer, Search: e.idx, Secrets: e.sec,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
-	return &gwEnv{env: e, ts: ts, metas: metas}
+	return &gwEnv{env: e, ts: ts, metas: metas, shares: shares}
 }
 
 func (g *gwEnv) login(name string) *client {
@@ -128,5 +130,64 @@ func TestTransferRespectsSubtree(t *testing.T) {
 	g.runTask(admin, "/api/v1/fs/copy", map[string]any{"src": []string{"/甲/d1"}, "dst": "/乙"})
 	if g.read("/乙/d1/锁/秘密.txt") != "secret" {
 		t.Fatal("管理员应该能复制带密码的目录")
+	}
+}
+
+// 分享只是把创建者自己能读的东西给别人看：下面的密码目录、禁止读取的子目录不能借分享绕过去；访问次数限制对每个公开接口都算数。
+func TestShareRespectsSubtree(t *testing.T) {
+	g := newGW(t)
+	g.auth.CreateUser("bob", "password1", auth.RoleUser, "/")
+	g.rule("/甲", "allow", access.List, access.Read, access.Share)
+	g.rule("/甲/t/禁", "deny", access.Read)
+	for _, d := range []string{"s", "t"} {
+		g.fs.Mkdir(g.ctx, "/甲", d)
+	}
+	g.fs.Mkdir(g.ctx, "/甲/s", "锁")
+	g.put("/甲/s/锁", "秘密.txt", "secret")
+	g.metas.Save(meta.Meta{Path: "/甲/s/锁", Password: &meta.Field[string]{Value: "opensesame"}}, auth.HashPassword)
+	g.fs.Mkdir(g.ctx, "/甲/t", "禁")
+	g.put("/甲/t/禁", "x.txt", "denied")
+	g.put("/甲/t", "ok.txt", "fine")
+	bob := g.login("bob")
+
+	// 分享范围里有没解锁的密码目录：不能创建。
+	if code, out := bob.do("POST", "/api/v1/shares", map[string]any{"paths": []string{"/甲/s"}, "allow_download": true}); code != 403 {
+		t.Fatalf("分享带密码子目录的目录应该要求密码：%d %v", code, out)
+	}
+	code, out := bob.do("POST", "/api/v1/shares", map[string]any{"paths": []string{"/甲/t"}, "allow_download": true, "allow_preview": true, "max_access": 1})
+	if code != 200 {
+		t.Fatalf("创建分享失败：%d %v", code, out)
+	}
+	id := out["id"].(string)
+	anon := newClient(t, g.ts.URL)
+	// 不经过分享首页，直接列目录：照样计一次访问，并且看不到创建者不能读的子目录。
+	code, out = anon.do("GET", "/api/v1/s/"+id+"/list?path=/t", nil)
+	if code != 200 {
+		t.Fatalf("列分享目录失败：%d %v", code, out)
+	}
+	for _, it := range out["items"].([]any) {
+		if it.(map[string]any)["name"] == "禁" {
+			t.Fatal("分享里不能看到创建者不能读的子目录")
+		}
+	}
+	if code, _ := anon.do("GET", "/api/v1/s/"+id+"/list?path=/t/禁", nil); code != 404 {
+		t.Fatalf("分享里不能进创建者不能读的子目录：%d", code)
+	}
+	if code, _ := anon.do("GET", "/sd/"+id+"/t/禁/x.txt?download=1", nil); code != 404 {
+		t.Fatalf("分享里不能下载创建者不能读的文件：%d", code)
+	}
+	if code, _ := anon.do("GET", "/sd/"+id+"/t/ok.txt?download=1", nil); code != 200 {
+		t.Fatalf("分享里能读的文件应该能下载：%d", code)
+	}
+	// 次数限制是 1：已经计过数的访问者还能接着看，新的访问者被拒绝。
+	if code, _ := anon.do("GET", "/api/v1/s/"+id, nil); code != 200 {
+		t.Fatalf("计过数的访问者应该还能看：%d", code)
+	}
+	sh, _ := g.shares.Get(id)
+	if sh.Accessed != 1 {
+		t.Fatalf("直接列目录也要计数：%d", sh.Accessed)
+	}
+	if err := g.shares.Visit(id, "203.0.113.9"); err == nil {
+		t.Fatal("次数用完后新的访问者应该被拒绝")
 	}
 }

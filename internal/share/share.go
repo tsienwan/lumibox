@@ -252,21 +252,24 @@ func (s *Store) List(creator int64) ([]*Share, error) {
 	return out, nil
 }
 
-// Valid 报告分享本身是否还有效（不含创建者权限，由调用方另外判定）。
+// Valid 报告分享本身是否还有效（不含创建者权限，由调用方另外判定）。访问次数用完了也算失效（列表里这样显示）。
 func (sh *Share) Valid() bool {
+	return sh.Open() && (sh.MaxAccess == 0 || sh.Accessed < sh.MaxAccess)
+}
+
+// Open 报告分享有没有停用、过期。访问次数由 Visit 判定：已经计过数的访问者用完次数后还能接着看。
+func (sh *Share) Open() bool {
 	if sh.Disabled || len(sh.Paths) == 0 {
 		return false
 	}
-	if sh.ExpiresAt > 0 && time.Now().Unix() > sh.ExpiresAt {
-		return false
-	}
-	return sh.MaxAccess == 0 || sh.Accessed < sh.MaxAccess
+	return sh.ExpiresAt == 0 || time.Now().Unix() <= sh.ExpiresAt
 }
 
 // PasswordHash 返回密码哈希（校验用）。
 func (sh *Share) PasswordHash() string { return sh.pwdHash }
 
-// Visit 记录一次访问：同一个地址 30 分钟内只计一次；达到上限时原子地拒绝。
+// Visit 记录一次访问：同一个地址 30 分钟内只计一次；达到上限时原子地拒绝新的访问者。
+// 分享的每个公开接口（信息、解锁、列目录、下载）都要先过它，直接调用列目录或下载接口也一样计数。
 func (s *Store) Visit(id, ip string) error {
 	now := time.Now().Unix()
 	var at int64

@@ -20,19 +20,35 @@ type shareView struct {
 
 // shareUsable 校验分享现在能不能用：分享本身有效、创建者还在且有分享权限、每个路径创建者仍然能读。
 func (s *Server) shareUsable(sh *share.Share) bool {
-	if !sh.Valid() {
-		return false
-	}
+	return sh.Valid() && s.shareCreator(sh) != nil
+}
+
+// shareCreator 返回分享的创建者；创建者不在了、被停用，或者对某个分享路径没了分享或读取权限时返回 nil。
+func (s *Server) shareCreator(sh *share.Share) *auth.User {
 	u, err := s.Auth.UserByID(sh.CreatorID)
 	if err != nil || u.Disabled {
-		return false
+		return nil
 	}
 	for _, p := range sh.Paths {
 		if s.Access.Decide(u, p, access.Share) != nil || s.Access.Decide(u, p, access.Read) != nil {
-			return false
+			return nil
 		}
 	}
-	return true
+	return u
+}
+
+// shareResolve 把分享里的相对路径换成全局路径，并按创建者的权限重新判定：
+// 分享只是把创建者自己能读的东西给别人看，分享目录下面创建者不能读的子目录和文件（禁止规则、按组限定的存储）一律当作不存在。
+func (s *Server) shareResolve(sh *share.Share, rel string) (string, error) {
+	g, err := sh.Resolve(rel)
+	if err != nil || g == "" {
+		return g, err
+	}
+	u := s.shareCreator(sh)
+	if u == nil || s.Access.Decide(u, g, access.Read) != nil {
+		return "", share.ErrNotFound
+	}
+	return g, nil
 }
 
 func (s *Server) handleShares(w http.ResponseWriter, r *http.Request, u *auth.User) error {
@@ -74,6 +90,10 @@ func (s *Server) shareInput(r *http.Request, u *auth.User) (share.Input, error) 
 			return in, err
 		}
 		if err := s.Access.Decide(u, g, access.Read); err != nil {
+			return in, err
+		}
+		// 分享出去的人不用输目录密码：创建者自己得先解锁分享范围里所有设了密码的目录。
+		if err := s.checkTree(r, u, g); err != nil {
 			return in, err
 		}
 		in.Paths[i] = g
@@ -146,9 +166,13 @@ func (s *Server) handleShareDelete(w http.ResponseWriter, r *http.Request, u *au
 
 func shareCookie(id string) string { return "lumibox_share_" + id }
 
+// loadShare 取出公开访问的分享并记一次访问（同一地址 30 分钟内只计一次，次数用完后新的访问者被拒绝）。
 func (s *Server) loadShare(r *http.Request) (*share.Share, error) {
 	sh, err := s.Shares.Get(r.PathValue("id"))
-	if err != nil || !s.shareUsable(sh) {
+	if err != nil || !sh.Open() || s.shareCreator(sh) == nil {
+		return nil, share.ErrNotFound
+	}
+	if err := s.Shares.Visit(sh.ID, s.clientIP(r)); err != nil {
 		return nil, share.ErrNotFound
 	}
 	return sh, nil
@@ -178,9 +202,6 @@ var errShareLocked = &apiError{http.StatusForbidden, "password_required", "这�
 func (s *Server) handleShareInfo(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
 	sh, err := s.loadShare(r)
 	if err != nil {
-		return err
-	}
-	if err := s.Shares.Visit(sh.ID, s.clientIP(r)); err != nil {
 		return err
 	}
 	title := path.Base(sh.Paths[0])
@@ -227,7 +248,7 @@ func (s *Server) handleShareList(w http.ResponseWriter, r *http.Request, _ *auth
 		return errShareLocked
 	}
 	rel := vfs.Clean(r.URL.Query().Get("path"))
-	g, err := sh.Resolve(rel)
+	g, err := s.shareResolve(sh, rel)
 	if err != nil {
 		return err
 	}
@@ -256,9 +277,10 @@ func (s *Server) handleShareList(w http.ResponseWriter, r *http.Request, _ *auth
 			}
 			eff := s.Meta.Resolve(g)
 			readme = eff.Readme
+			creator := s.shareCreator(sh)
 			kept := items[:0]
 			for _, it := range items {
-				if !eff.Hidden(it.Name) {
+				if !eff.Hidden(it.Name) && creator != nil && s.Access.Decide(creator, path.Join(g, it.Name), access.Read) == nil {
 					kept = append(kept, it)
 				}
 			}
@@ -287,7 +309,7 @@ func (s *Server) handleShareDownload(w http.ResponseWriter, r *http.Request, _ *
 	if !attach && !sh.AllowPreview {
 		attach = true
 	}
-	g, err := sh.Resolve("/" + r.PathValue("path"))
+	g, err := s.shareResolve(sh, "/"+r.PathValue("path"))
 	if err != nil || g == "" {
 		return share.ErrNotFound
 	}
