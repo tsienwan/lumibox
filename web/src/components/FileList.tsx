@@ -103,7 +103,7 @@ function menuKey(e: React.KeyboardEvent, it: Item, onMenu?: FileListProps["onMen
   }
 }
 
-export function ListView({ items, sel, click, toggle, allSelected, selectAll, open, onMenu, rowMenu, sort, setSort, focusName, label, drag }: FileListProps) {
+export function ListView({ items, sel, click, toggle, allSelected, selectAll, open, onMenu, rowMenu, sort, setSort, focusName, label, drag, thumb }: FileListProps) {
   const t = useT();
   const dnd = useDnd(drag);
   const scroller = useRef<HTMLDivElement>(null);
@@ -149,7 +149,7 @@ export function ListView({ items, sel, click, toggle, allSelected, selectAll, op
                 onKeyDown={(e) => menuKey(e, it, onMenu)}>
                 {selectable && <span role="gridcell"><label className="check" onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={on} onChange={() => toggle?.(it.name)} aria-label={t("选择 {name}", { name: it.name })} /></label></span>}
                 <span className="name" role="gridcell">
-                  <FileIcon item={it} />
+                  {thumb ? <TileMedia item={it} src={thumb(it)} small /> : <FileIcon item={it} />}
                   <button className="link" onClick={(e) => { if (e.detail === 0) { e.stopPropagation(); open(it); } }} title={it.name}>{it.name}</button>
                   {it.status === "error" && <span className="badge crit">{t("出错")}</span>}
                 </span>
@@ -169,8 +169,8 @@ export function ListView({ items, sel, click, toggle, allSelected, selectAll, op
 // 加载过的缩略图：滚动时格子会被回收再重建，已经加载过的直接显示，不再先闪一下图标。
 const loadedThumbs = new Set<string>();
 
-/** 网格格子里的图：有缩略图时先显示文件图标，图加载好了淡入替换；加载失败就一直显示图标。 */
-function TileMedia({ item, src }: { item: Item; src?: string }) {
+/** 格子里（或列表行里，small）的图：有缩略图时先显示文件图标，图加载好了淡入替换；加载失败就一直显示图标。 */
+function TileMedia({ item, src, small }: { item: Item; src?: string; small?: boolean }) {
   const [state, setState] = useState<"load" | "ok" | "err">(() => (!src ? "err" : loadedThumbs.has(src) ? "ok" : "load"));
   // 只给真正进了屏幕、并且停留了 120 毫秒的格子加载：虚拟滚动预先渲染的屏幕外的行、快速滚动时一闪而过的格子都不加载，
   // 免得它们占着请求，挡住停下来后眼前要看的。
@@ -191,8 +191,8 @@ function TileMedia({ item, src }: { item: Item; src?: string }) {
     return () => { io.disconnect(); if (timer !== undefined) clearTimeout(timer); };
   }, [src]);
   return (
-    <div className="lb-tile-media" ref={box}>
-      {state !== "ok" && <FileIcon item={item} size={64} />}
+    <div className={small ? "lb-row-media" : "lb-tile-media"} ref={box}>
+      {state !== "ok" && <FileIcon item={item} size={small ? undefined : 64} />}
       {src && go && state !== "err" && (
         <img src={src} alt="" loading="lazy" decoding="async" draggable={false} className={"lb-thumb" + (state === "ok" ? " on" : "")}
           onLoad={() => { loadedThumbs.add(src); setState("ok"); }} onError={() => setState("err")} />

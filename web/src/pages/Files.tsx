@@ -566,7 +566,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
               {segs.length === 0 && !guest ? t("到“存储”里添加本地目录或对象存储。") : writable ? t("把文件拖到这里，或者点右上角的上传。") : ""}
             </Empty>
           ) : view === "list" ? (
-            <ListView items={sorted} sel={sel} sort={sort} setSort={setSort} allSelected={allSelected} label={t("文件")}
+            <ListView items={sorted} sel={sel} sort={sort} setSort={setSort} allSelected={allSelected} label={t("文件")} thumb={thumbOf}
               selectAll={() => setSel(allSelected ? new Set() : new Set(sorted.map((x) => x.name)))}
               click={click} toggle={toggle} open={open} onMenu={onMenu} rowMenu={rowMenu} focusName={focusName} drag={drag} />
           ) : (
