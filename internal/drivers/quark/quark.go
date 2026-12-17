@@ -1,6 +1,7 @@
 // Package quark 是夸克网盘网页版接口的驱动，用浏览器里复制的 Cookie 登录。
 // Cookie 只发给夸克官方的接口和它返回的上传、下载地址，不经过任何第三方中转服务；
-// 服务器在响应里续期的 Cookie（例如 __puus）会合并后写回凭据库。
+// 服务器在响应里续期的 Cookie（例如 __puus）会合并后写回凭据库。存储加载后在后台定时访问一次夸克（保活），
+// 长时间没人用时 Cookie 也会一直续着。
 //
 // 部分实现参照 OpenList（AGPL-3.0）drivers/quark_uc：接口地址、请求参数、
 // 预上传 → 提交哈希（秒传）→ 逐片向网盘要签名后直传对象存储 → 提交分片列表 → 完成 的上传流程。
@@ -35,7 +36,7 @@ import (
 
 // Config 是夸克网盘网页版的配置。
 type Config struct {
-	Cookie string `json:"cookie" label:"Cookie" secret:"true" required:"true" type:"text" help:"用电脑浏览器登录 https://pan.quark.cn 后按 F12 打开开发者工具，切到“网络（Network）”面板并刷新页面，点开任意一个发往 drive.quark.cn 的请求，在“请求标头（Request Headers）”里把 Cookie 一行的值整段复制过来。退出网页登录会让它失效；程序会自动保存网盘续期后的 Cookie"`
+	Cookie string `json:"cookie" label:"Cookie" secret:"true" required:"true" type:"text" help:"用电脑浏览器登录 https://pan.quark.cn 后按 F12 打开开发者工具，切到“网络（Network）”面板并刷新页面，点开任意一个发往 drive.quark.cn 的请求，在“请求标头（Request Headers）”里把 Cookie 一行的值整段复制过来。退出网页登录会让它失效；程序会自动保存网盘续期后的 Cookie，并且每半小时在后台访问一次夸克，长时间不用也会一直续着"`
 	RootID string `json:"root_id" label:"根目录 ID" default:"0" help:"只显示这个文件夹里的内容：网页版打开文件夹后地址里 # 后面最后一段的 ID；0 表示整个网盘"`
 }
 
@@ -68,6 +69,10 @@ type Quark struct {
 	lim  *cnbase.Limiter
 	poll time.Duration // 查询异步任务的间隔
 	page int           // 列目录时每页的条数；测试时改小以验证翻页
+	// alive 是后台保活的间隔；测试时改小。
+	alive time.Duration
+	stop  chan struct{}
+	once  sync.Once
 
 	mu     sync.Mutex // 保护 cookie
 	cookie string
@@ -105,11 +110,49 @@ func (d *Quark) Init(ctx context.Context, env driver.Env) error {
 		return fmt.Errorf("读取账号信息失败：%w", err)
 	}
 	d.tree = cnbase.NewTree(d.cfg.RootID, d.listDir)
+	if d.alive == 0 {
+		d.alive = keepAlive
+	}
+	d.stop = make(chan struct{})
+	go d.keepAlive()
 	return nil
 }
 
-// Close 无需释放。
-func (d *Quark) Close() error { return nil }
+// keepAlive 是后台保活的默认间隔。夸克网页登录里有的 Cookie（例如 __puus）有效期很短，平时靠每次请求的响应续期；
+// 存储长时间没人用时就没有请求，过期后可能要重新复制。定时访问一次就能一直续着。
+const keepAlive = 30 * time.Minute
+
+// keepAlive 定时访问一次夸克，让服务器续期 Cookie（call 会把续期后的 Cookie 写回）。失效时只记日志，不停止：
+// 用户重新填 Cookie 会重建这个存储。
+func (d *Quark) keepAlive() {
+	t := time.NewTicker(d.alive)
+	defer t.Stop()
+	for {
+		select {
+		case <-d.stop:
+			return
+		case <-t.C:
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			err := d.call(ctx, http.MethodGet, "/config", nil, nil, nil)
+			cancel()
+			if errors.Is(err, errExpired) {
+				d.env.Logger().Warn("夸克网盘的 Cookie 已失效，请重新从浏览器复制")
+			} else if err != nil {
+				d.env.Logger().Info("夸克网盘保活失败，稍后再试", "err", err)
+			}
+		}
+	}
+}
+
+// Close 停止后台保活。
+func (d *Quark) Close() error {
+	d.once.Do(func() {
+		if d.stop != nil {
+			close(d.stop)
+		}
+	})
+	return nil
+}
 
 func (d *Quark) getCookie() string {
 	d.mu.Lock()

@@ -583,3 +583,35 @@ func TestVideoStreams(t *testing.T) {
 		t.Fatal("目录不应请求播放接口")
 	}
 }
+
+// 后台保活：没有任何操作时也定时访问夸克，续期后的 Cookie 会写回；关闭存储后停止。
+func TestKeepAlive(t *testing.T) {
+	f := newFake(t)
+	env := cnbasetest.New(Config{Cookie: "a=1; __puus=p0; __pus=s0"}, f.srv.Client(), 2)
+	d := &Quark{api: f.srv.URL, lim: cnbase.NewLimiter(0), poll: time.Millisecond, page: 2, alive: 20 * time.Millisecond}
+	if err := d.Init(context.Background(), env); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.rotate = true
+	f.mu.Unlock()
+	deadline := time.Now().Add(2 * time.Second)
+	for !strings.Contains(env.Saved("cookie"), "__puus=p1") {
+		if time.Now().After(deadline) {
+			t.Fatalf("保活没有把续期后的 Cookie 写回：%q", env.Saved("cookie"))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	d.Close()
+	d.Close() // 关两次也没事
+	time.Sleep(30 * time.Millisecond)
+	f.mu.Lock()
+	n := f.calls["/config"]
+	f.mu.Unlock()
+	time.Sleep(80 * time.Millisecond)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.calls["/config"] != n {
+		t.Fatalf("关闭后不应该再访问：%d → %d", n, f.calls["/config"])
+	}
+}
