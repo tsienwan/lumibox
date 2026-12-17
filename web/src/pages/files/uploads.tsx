@@ -10,9 +10,22 @@ import { fmtSize, fmtSpeed } from "../../components/ui";
 export interface PendingFile { file: File; /** 相对于目标目录的子目录，"" 表示就在目标目录里 */ rel: string }
 
 type State = "wait" | "run" | "paused" | "ok" | "err" | "canceled";
+/** 目标里已经有同名文件时怎么办：覆盖，或者另起一个名字（“名字 (1).扩展名”）都保留。 */
+export type ConflictMode = "overwrite" | "keep";
 export interface UpTask {
   id: number; name: string; dir: string; size: number; loaded: number; speed: number; state: State; error?: string;
   file: File; resumable: boolean;
+  /** 因为同名失败，等用户选覆盖、都保留还是跳过 */
+  conflict?: boolean;
+  mode?: ConflictMode;
+  /** 都保留时试到第几个编号 */
+  n?: number;
+}
+
+/** 都保留时的新名字：a.txt → a (1).txt，没有扩展名的 a → a (1)。 */
+export function keepName(name: string, n: number): string {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? `${name.slice(0, dot)} (${n})${name.slice(dot)}` : `${name} (${n})`;
 }
 
 /** 读出拖放的内容：文件夹递归展开（readEntries 一次只给一批，要循环读到空为止）。 */
@@ -97,6 +110,7 @@ export function useUploads(onDone: (dir: string) => void) {
       let lastT = performance.now();
       let lastL = task.loaded;
       let speed = 0;
+      const target = task.mode === "keep" ? keepName(task.file.name, task.n ?? 1) : task.file.name;
       const h = upload(task.dir, task.file, (loaded) => {
         const now = performance.now();
         const dt = now - lastT;
@@ -106,16 +120,22 @@ export function useUploads(onDone: (dir: string) => void) {
           lastT = now; lastL = loaded;
         }
         patch(id, { loaded, speed }, false);
-      });
+      }, task.mode === "overwrite", target);
       handles.current.set(id, h);
       patch(id, { state: "run", resumable: h.resumable, error: undefined });
       h.promise.then(
-        () => { patch(id, { state: "ok", loaded: task.size, speed: 0 }); doneCb.current(task.dir); },
+        () => { patch(id, { state: "ok", loaded: task.size, speed: 0, name: target }); doneCb.current(task.dir); },
         (e: Error & { code?: string }) => {
           const cur = tasks.current.get(id);
           // 暂停和取消时状态已经由按钮设好了，不要覆盖成失败。
           if (cur && (cur.state === "paused" || cur.state === "canceled")) return;
-          patch(id, { state: "err", error: e.message, speed: 0 });
+          if (e.code === "exists" && cur?.mode === "keep" && (cur.n ?? 1) < 99) {
+            // 另起的名字也有了：换下一个编号接着试。
+            tasks.current.set(id, { ...cur, n: (cur.n ?? 1) + 1, state: "wait", loaded: 0 });
+            queue.current.push(id);
+            return;
+          }
+          patch(id, { state: "err", error: e.message, speed: 0, conflict: e.code === "exists" && !cur?.mode });
         },
       ).finally(() => {
         // 暂停的保留句柄，取消时用它放弃服务器上的分片会话。
@@ -173,6 +193,18 @@ export function useUploads(onDone: (dir: string) => void) {
     if (cur.state === "paused") handles.current.delete(id);
     queue.current = queue.current.filter((x) => x !== id);
   }, [patch]);
+  /** 同名冲突的处理：覆盖、都保留重新排队；跳过就是取消。ids 为空时处理全部冲突项。 */
+  const resolve = useCallback((mode: ConflictMode | "skip", ids?: number[]) => {
+    for (const [id, x] of tasks.current) {
+      if (!x.conflict || x.state !== "err" || (ids && !ids.includes(id))) continue;
+      if (mode === "skip") { tasks.current.set(id, { ...x, conflict: false, state: "canceled", error: undefined }); continue; }
+      tasks.current.set(id, { ...x, conflict: false, mode, n: 1, state: "wait", error: undefined, loaded: 0 });
+      handles.current.delete(id);
+      queue.current.push(id);
+    }
+    flush(true);
+    pump();
+  }, [flush, pump]);
   const clearFinished = useCallback(() => {
     for (const [id, x] of tasks.current) if (x.state === "ok" || x.state === "canceled" || x.state === "err") tasks.current.delete(id);
     flush(true);
@@ -187,7 +219,7 @@ export function useUploads(onDone: (dir: string) => void) {
     return () => window.removeEventListener("beforeunload", f);
   }, [ups]);
 
-  return { ups, enqueue, pause, resume, cancel, clearFinished };
+  return { ups, enqueue, pause, resume, cancel, resolve, clearFinished };
 }
 
 /** 上传队列放在页面外壳上：离开文件页（去任务、分享、设置）时上传照常进行，进度面板也还在。 */
@@ -209,7 +241,7 @@ export function UploadsProvider({ children }: { children: ReactNode }) {
   return (
     <UploadsContext.Provider value={{ ...u, onDone, show }}>
       {children}
-      {shown && u.ups.length > 0 && <UploadPanel ups={u.ups} pause={u.pause} resume={u.resume} cancel={u.cancel}
+      {shown && u.ups.length > 0 && <UploadPanel ups={u.ups} pause={u.pause} resume={u.resume} cancel={u.cancel} resolve={u.resolve}
         onClose={() => { u.clearFinished(); setShown(false); }} />}
     </UploadsContext.Provider>
   );
@@ -221,8 +253,9 @@ export function useUploadsContext(): Uploads {
   return v;
 }
 
-export function UploadPanel({ ups, pause, resume, cancel, onClose }: {
-  ups: UpTask[]; pause: (id: number) => void; resume: (id: number) => void; cancel: (id: number) => void; onClose: () => void;
+export function UploadPanel({ ups, pause, resume, cancel, resolve, onClose }: {
+  ups: UpTask[]; pause: (id: number) => void; resume: (id: number) => void; cancel: (id: number) => void;
+  resolve: (mode: ConflictMode | "skip", ids?: number[]) => void; onClose: () => void;
 }) {
   const t = useT();
   const [min, setMin] = useState(false);
@@ -231,6 +264,7 @@ export function UploadPanel({ ups, pause, resume, cancel, onClose }: {
   const loaded = ups.reduce((s, u) => s + (u.state === "canceled" ? 0 : u.state === "ok" ? u.size : u.loaded), 0);
   const speed = ups.reduce((s, u) => s + (u.state === "run" ? u.speed : 0), 0);
   const failed = ups.filter((u) => u.state === "err").length;
+  const conflicts = ups.filter((u) => u.state === "err" && u.conflict).length;
   return (
     <aside className="uploads glass" aria-label={t("上传")}>
       <div className="uploads-head">
@@ -244,6 +278,14 @@ export function UploadPanel({ ups, pause, resume, cancel, onClose }: {
         </button>
         {!active.length && <button className="icon-btn sm bare" onClick={onClose} aria-label={t("关闭")}><X /></button>}
       </div>
+      {!min && conflicts > 1 && (
+        <div className="uploads-conflicts">
+          <span className="grow">{t("{n} 个文件和已有文件同名", { n: conflicts })}</span>
+          <button className="btn sm" onClick={() => resolve("overwrite")}>{t("全部覆盖")}</button>
+          <button className="btn sm" onClick={() => resolve("keep")}>{t("全部保留")}</button>
+          <button className="btn sm" onClick={() => resolve("skip")}>{t("全部跳过")}</button>
+        </div>
+      )}
       {!min && (
         <ul className="uploads-list" role="list">
           {ups.map((u) => {
@@ -260,10 +302,17 @@ export function UploadPanel({ ups, pause, resume, cancel, onClose }: {
                   </span>
                   {u.state === "run" && u.resumable && <button className="icon-btn sm bare" onClick={() => pause(u.id)} aria-label={t("暂停")} title={t("暂停")}><Pause /></button>}
                   {u.state === "paused" && <button className="icon-btn sm bare" onClick={() => resume(u.id)} aria-label={t("继续")} title={t("继续")}><Play /></button>}
-                  {u.state === "err" && <button className="icon-btn sm bare" onClick={() => resume(u.id)} aria-label={t("重试")} title={t("重试")}><RotateCw /></button>}
+                  {u.state === "err" && !u.conflict && <button className="icon-btn sm bare" onClick={() => resume(u.id)} aria-label={t("重试")} title={t("重试")}><RotateCw /></button>}
                   {(u.state === "run" || u.state === "wait" || u.state === "paused") && <button className="icon-btn sm bare" onClick={() => cancel(u.id)} aria-label={t("取消")} title={t("取消")}><X /></button>}
                 </div>
-                {u.state === "err" ? <span style={{ color: "var(--crit)", fontSize: 12 }}>{u.error}</span>
+                {u.state === "err" && u.conflict ? (
+                  <div className="up-conflict">
+                    <span className="grow">{t("已经有同名文件")}</span>
+                    <button className="btn sm" onClick={() => resolve("overwrite", [u.id])}>{t("覆盖")}</button>
+                    <button className="btn sm" onClick={() => resolve("keep", [u.id])} title={t("另存为 {name}", { name: keepName(u.file.name, 1) })}>{t("都保留")}</button>
+                    <button className="btn sm" onClick={() => resolve("skip", [u.id])}>{t("跳过")}</button>
+                  </div>
+                ) : u.state === "err" ? <span style={{ color: "var(--crit)", fontSize: 12 }}>{u.error}</span>
                   : u.state !== "canceled" && <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(pct)} aria-label={u.name}><i style={{ width: pct + "%" }} /></div>}
               </li>
             );

@@ -345,6 +345,8 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 .uploads-list { overflow: auto; padding: 6px 0; }
 .up-item { padding: 8px 16px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .up-item .row { gap: 8px; }
+.uploads-conflicts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 16px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.up-conflict { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: var(--text-2); }
 .up-item svg { width: 15px; height: 15px; flex: none; }
 .bar { height: 4px; border-radius: 4px; background: var(--border); overflow: hidden; }
 .bar > i { display: block; height: 100%; border-radius: 4px; background: var(--grad); transition: width 0.2s; }
