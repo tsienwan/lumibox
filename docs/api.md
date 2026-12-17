@@ -77,6 +77,9 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | --- | --- | --- |
 | GET | `/fs/list?path=&refresh=1` | **令牌**。`{path, items, write, perms, meta:{readme,header,sort,view}}`。`items[i]` 是 `{name,size,mtime,is_dir,mount?,virtual?,status?,driver?,driver_name?,icon?,sign?}`（挂载点带上存储类型的短名 `driver`、中文显示名 `driver_name` 和自定义图标 `icon`），`sign` 是签名查询串，拼成 `/d/<路径>?<sign>` 就能在外部播放器等地方直接访问。`perms` 是当前目录上的动作列表（`write`、`rename`、`delete`、`share`、`offline`、`archive`、`copy`、`move`…）。目录有密码且没解锁时返回 403，`code` 为 `password_required` |
 | POST | `/fs/unlock` | **令牌**。`{path, password}`：解锁有密码的目录（发一个只对该目录有效的 cookie） |
+| POST | `/fs/vault/unlock` | `{path, password}`：用登录密码解锁设了空闲自动锁定的加密库（只对这个登录会话有效）。API 令牌不受这种锁定限制，不需要调用 |
+| POST | `/fs/vault/lock` | `{path}`：立即锁上；`path` 为空时锁上这个会话打开的所有加密库 |
+| POST | `/fs/vault/touch` | `{path}`：页面上有操作时续期；已经锁上时返回 403，`code` 为 `vault_locked` |
 | GET | `/fs/stat?path=` | **令牌**。单个对象，形状同 `items[i]` |
 | POST | `/fs/mkdir` | **令牌**。`{path, name}` |
 | POST | `/fs/rename` | **令牌**。`{path, name}` |

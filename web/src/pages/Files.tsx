@@ -2,7 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   ArrowLeft, ChevronRight, CircleAlert, ClipboardCopy, ClipboardPaste, Copy, CloudDownload, Download, Ellipsis, ExternalLink, Eye, FileArchive, FolderInput, FolderOpen, FolderDown,
-  FolderPlus, FolderUp, House, LayoutGrid, Link as LinkIcon, List as ListIcon, LoaderCircle, LogIn, Pencil, PencilLine, RefreshCw, Search, Share2,
+  FolderPlus, FolderUp, House, LayoutGrid, Lock, Link as LinkIcon, List as ListIcon, LoaderCircle, LogIn, Pencil, PencilLine, RefreshCw, Search, Share2,
   ImagePlus, Info, ListChecks, Scissors, Settings2, Trash2, Upload, UploadCloud,
 } from "lucide-react";
 import { DetailsDialog } from "./files/DetailsDialog";
@@ -13,7 +13,8 @@ import { isArchive, join, parentOf, pathFromURL, urlFromPath } from "../paths";
 import { ContextMenu, Empty, Md, Modal, copyText, fmtSize, fmtTime, toast, toastErr, type CtxItem, Menu } from "../components/ui";
 import { GridView, ListView, parseSort, sortItems, type DragHandlers, type SortState } from "../components/FileList";
 import { ShareDialog } from "../components/ShareDialog";
-import { BatchRenameDialog, CopyMoveDialog, DecompressDialog, DeleteDialog, NameDialog, OfflineDialog, TransferConfirm, UnlockForm } from "./files/dialogs";
+import { BatchRenameDialog, CopyMoveDialog, DecompressDialog, DeleteDialog, NameDialog, OfflineDialog, TransferConfirm, UnlockForm, VaultUnlockForm } from "./files/dialogs";
+import { useVaultIdle } from "./files/vault";
 import { DRAG_TYPE, setClip, useClip } from "./files/clipboard";
 import { ArchiveView } from "./files/ArchiveView";
 import { collectDrop, fromDirInput, useUploadsContext, type PendingFile } from "./files/uploads";
@@ -92,6 +93,15 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
   }, [path]);
 
   useEffect(() => { setSel(new Set()); anchor.current = -1; setData(null); setError(null); setSearch(null); setPreview(null); refresh(); }, [refresh]);
+
+  // 加密库锁上了：收起所有能看到内容的东西（列表、预览、对话框、搜索结果），换成解锁框。
+  const vaultLocked = useCallback(() => {
+    reqSeq.current++;
+    setPreview(null); setArcPreview(null); setDialog(null); setCtx(null); setSearch(null); setSel(new Set());
+    setData(null); setError({ msg: "", code: "vault_locked", status: 403 });
+  }, []);
+  useVaultIdle(data?.vault, vaultLocked);
+  const lockVault = () => { const vp = data?.vault?.path; if (vp) api.vaultLock(vp).catch(() => {}); vaultLocked(); };
 
   // 从搜索结果跳过来：选中并滚动到那一项；双击过来的还要直接打开它。
   const jump = loc.state as { focus?: string; open?: boolean } | null;
@@ -498,6 +508,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
             <button className={view === "list" ? "on" : ""} role="radio" aria-checked={view === "list"} onClick={() => setView("list")} aria-label={t("列表")} title={t("列表")}><ListIcon /></button>
             <button className={view === "grid" ? "on" : ""} role="radio" aria-checked={view === "grid"} onClick={() => setView("grid")} aria-label={t("网格")} title={t("网格")}><LayoutGrid /></button>
           </div>
+          {data?.vault && <button className="icon-btn" onClick={lockVault} aria-label={t("锁定加密库")} title={t("锁定加密库")}><Lock /></button>}
           <button className="icon-btn" onClick={() => refresh(true)} aria-label={t("刷新")} title={t("刷新")}>{loading ? <LoaderCircle className="spin" /> : <RefreshCw />}</button>
           {canPaste && clip && (
             <button className="btn sm paste-btn" onClick={paste} title={t("粘贴 {n} 项到这里（Ctrl+V）", { n: clip.names.length })}>
@@ -549,6 +560,8 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
           )}
           {search ? (
             <SearchResults search={search} scope={path} onClose={() => { setSearch(null); setQuery(""); }} onOpen={(h) => goHit(h, true)} onReveal={(h) => goHit(h)} />
+          ) : error?.code === "vault_locked" ? (
+            <VaultUnlockForm path={path} onUnlocked={() => refresh(true)} />
           ) : error?.code === "password_required" ? (
             <UnlockForm path={path} onUnlocked={() => refresh(true)} />
           ) : error ? (

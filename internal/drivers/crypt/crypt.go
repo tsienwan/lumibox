@@ -9,6 +9,7 @@ import (
 	"io"
 	"path"
 	"strings"
+	"time"
 
 	cc "github.com/tsienwan/lumibox/internal/crypt"
 	"github.com/tsienwan/lumibox/internal/driver"
@@ -23,6 +24,7 @@ type Config struct {
 	DirNameEncrypt bool   `json:"dir_name_encrypt" label:"加密目录名" default:"true"`
 	Encoding       string `json:"encoding" label:"文件名编码" type:"select" options:"base32,base64,base32768" default:"base32" help:"和 rclone 默认一致的是 base32"`
 	Suffix         string `json:"suffix" label:"不加密文件名时的后缀" default:".bin"`
+	LockMinutes    int    `json:"lock_minutes" label:"空闲自动锁定（分钟）" default:"0" help:"在网页上这么久没有访问就自动锁上，要重新输入登录密码才能查看；0 表示不锁。不影响正在进行的上传下载、后台任务、API 令牌和 MCP"`
 }
 
 func init() {
@@ -36,6 +38,7 @@ func init() {
 // Crypt 是加密层驱动。
 type Crypt struct {
 	remote string
+	lock   time.Duration
 	c      *cc.Cipher
 	r      driver.Resolver
 }
@@ -59,6 +62,9 @@ func (d *Crypt) Init(_ context.Context, env driver.Env) error {
 		return err
 	}
 	d.remote, d.c, d.r = path.Clean(cfg.Remote), c, re.Resolver()
+	if cfg.LockMinutes > 0 {
+		d.lock = time.Duration(cfg.LockMinutes) * time.Minute
+	}
 	return nil
 }
 
@@ -319,3 +325,6 @@ func (d *Crypt) Put(ctx context.Context, dir driver.Ref, up driver.Upload) (driv
 	e.Name, e.Size, e.Hashes = up.Name, up.Size, nil
 	return e, nil
 }
+
+// LockAfter 实现 driver.Locker。
+func (d *Crypt) LockAfter() time.Duration { return d.lock }

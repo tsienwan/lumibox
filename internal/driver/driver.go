@@ -123,6 +123,11 @@ type Putter interface {
 	Put(ctx context.Context, dir Ref, up Upload) (Entry, error)
 }
 
+// Locker 由需要在网页上单独解锁的存储（设了空闲自动锁定的加密层）实现：返回空闲多久后锁上，0 表示不锁。
+type Locker interface {
+	LockAfter() time.Duration
+}
+
 // Spacer 报告容量。
 type Spacer interface {
 	Space(ctx context.Context) (used, total int64, err error)

@@ -136,6 +136,20 @@ func (m *Manager) resolve(p string) (*Mount, string) {
 	return m.tree.lookup(p)
 }
 
+// LockOf 报告路径所在的存储要不要在网页上单独解锁：返回存储编号、挂载路径和空闲多久锁上（0 表示不锁）。
+func (m *Manager) LockOf(p string) (int64, string, time.Duration) {
+	mt, _ := m.resolve(Clean(p))
+	if mt == nil || mt.Driver == nil {
+		return 0, "", 0
+	}
+	if l, ok := mt.Driver.(driver.Locker); ok {
+		if d := l.LockAfter(); d > 0 {
+			return mt.ID, mt.Path, d
+		}
+	}
+	return 0, "", 0
+}
+
 func (m *Manager) usable(mt *Mount) error {
 	if mt == nil {
 		return ErrVirtual

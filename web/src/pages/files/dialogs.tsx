@@ -421,3 +421,29 @@ export function UnlockForm({ path, onUnlocked }: { path: string; onUnlocked: () 
     </div>
   );
 }
+
+/** 加密库空闲锁定后的解锁框：用登录密码解锁。 */
+export function VaultUnlockForm({ path, onUnlocked }: { path: string; onUnlocked: () => void }) {
+  const t = useT();
+  const [pwd, setPwd] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const submit = async () => {
+    setBusy(true); setErr("");
+    try { await api.vaultUnlock(path, pwd); onUnlocked(); } catch (e) { setErr((e as Error).message); setPwd(""); } finally { setBusy(false); }
+  };
+  return (
+    <div className="lb-empty">
+      <Lock />
+      <b>{t("加密库已锁定")}</b>
+      <span>{t("这个加密库设了空闲自动锁定，输入登录密码解锁后查看。")}</span>
+      <form className="unlock-form" onSubmit={(e) => { e.preventDefault(); if (pwd) submit(); }}>
+        <input type="text" name="username" autoComplete="username" hidden readOnly />
+        <label htmlFor="vault-pwd" className="sr-only">{t("登录密码")}</label>
+        <input id="vault-pwd" className="input" type="password" autoComplete="current-password" value={pwd} onChange={(e) => setPwd(e.target.value)} autoFocus placeholder={t("登录密码")} />
+        <button className="btn primary" type="submit" disabled={busy || !pwd}><LockOpen />{t("解锁")}</button>
+      </form>
+      {err && <span role="alert" style={{ color: "var(--crit)" }}>{err}</span>}
+    </div>
+  );
+}

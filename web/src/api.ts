@@ -21,7 +21,7 @@ export interface Item {
   sign?: string;
 }
 export interface DirMeta { readme?: string; header?: string; sort?: string; view?: string }
-export interface ListReply { path: string; items: Item[]; write: boolean; perms?: string[]; meta?: DirMeta }
+export interface ListReply { path: string; items: Item[]; write: boolean; perms?: string[]; meta?: DirMeta; vault?: { path: string; lock_after: number } | null }
 export interface Field {
   name: string; label: string; type: "string" | "number" | "bool" | "select" | "text";
   default?: string; options?: string[]; required?: boolean; secret?: boolean; help?: string;
@@ -235,6 +235,9 @@ export const api = {
   // ---- 文件 ----
   list: (path: string, refresh = false) => call<ListReply>("GET", V + "/fs/list?" + q({ path, ...(refresh ? { refresh: "1" } : {}) })),
   unlock: (path: string, password: string) => call<unknown>("POST", V + "/fs/unlock", { path, password }),
+  vaultUnlock: (path: string, password: string) => call<unknown>("POST", V + "/fs/vault/unlock", { path, password }),
+  vaultLock: (path = "") => call<unknown>("POST", V + "/fs/vault/lock", { path }),
+  vaultTouch: (path: string) => call<unknown>("POST", V + "/fs/vault/touch", { path }),
   stat: (path: string) => call<Item>("GET", V + "/fs/stat?" + q({ path })),
   mkdir: (path: string, name: string) => call<Item>("POST", V + "/fs/mkdir", { path, name }),
   rename: (path: string, name: string) => call<Item>("POST", V + "/fs/rename", { path, name }),

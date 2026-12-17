@@ -188,6 +188,10 @@ var errPasswordRequired = &apiError{http.StatusForbidden, "password_required", "
 
 // checkPassword 检查目录密码。dir 是目录的全局路径（文件用它所在的目录）。管理员不受目录密码限制。
 func (s *Server) checkPassword(r *http.Request, u *auth.User, dir string) error {
+	// 加密库的空闲锁定对管理员也一样：防的是人走开后别人用这台电脑。
+	if err := s.checkVault(r, dir, true); err != nil {
+		return err
+	}
 	if u.IsAdmin() {
 		return nil
 	}
@@ -320,7 +324,7 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request, u *auth.User
 		}
 	}
 	writable := s.Access.Decide(u, g, access.Write) == nil && s.FS.Writable(g)
-	return writeJSON(w, map[string]any{"path": access.Strip(u, g), "items": out, "write": writable, "perms": perms, "meta": eff})
+	return writeJSON(w, map[string]any{"path": access.Strip(u, g), "items": out, "write": writable, "perms": perms, "meta": eff, "vault": s.vaultInfo(u, g)})
 }
 
 func (s *Server) handleStat(w http.ResponseWriter, r *http.Request, u *auth.User) error {
@@ -761,7 +765,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, u *auth.Us
 		return err
 	}
 	hits, err := s.Search.Search(r.Context(), q.Get("q"), scope, 200, func(p string) bool {
-		if !s.Access.CanSee(u, p) {
+		if !s.Access.CanSee(u, p) || s.checkVault(r, p, false) != nil {
 			return false
 		}
 		if !u.IsAdmin() {
