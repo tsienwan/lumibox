@@ -4,6 +4,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.16
+
+- **Crypt ciphertext folders are hidden by default**: when a crypt layer is mounted on a folder inside another storage, that ciphertext folder no longer shows up in file lists, search, WebDAV, MCP, shares or zip downloads, so it can't be deleted or changed by accident. It can still be opened directly by its path. To show it, tick "Show the ciphertext folder in file lists" in the crypt layer's settings.
+
 ## v0.1.15
 
 - **Redesigned Storage page**: each storage is its own card, with the status next to the mount path, the type, remark and access limits below, and errors in a separate notice.
