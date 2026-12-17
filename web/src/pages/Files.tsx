@@ -213,6 +213,27 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
   const toggle = (name: string) => setSel((prev) => { const n = new Set(prev); if (n.has(name)) n.delete(name); else n.add(name); return n; });
   const allSelected = sorted.length > 0 && sel.size === sorted.length;
 
+  // ---- 后台任务结束后刷新 ----
+  // 复制、移动、批量重命名、解压、离线下载都是后台任务，提交后跟着看：每结束一个就刷新一次列表，全部结束就停。
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+  const watchTimer = useRef<number | null>(null);
+  const watchTasks = useCallback(() => {
+    if (watchTimer.current !== null) return;
+    let last = -1, rounds = 0;
+    const tick = async () => {
+      watchTimer.current = null;
+      let active = 0;
+      try { active = ((await api.tasks()) ?? []).filter((x) => x.state === "waiting" || x.state === "running").length; } catch { active = 0; }
+      if (last >= 0 && active < last || active === 0) refreshRef.current(true);
+      last = active;
+      // 最多跟 30 分钟；之后的变化等用户手动刷新。
+      if (active > 0 && ++rounds < 1200) watchTimer.current = window.setTimeout(tick, 1500);
+    };
+    watchTimer.current = window.setTimeout(tick, 800);
+  }, []);
+  useEffect(() => () => { if (watchTimer.current !== null) clearTimeout(watchTimer.current); }, []);
+
   // ---- 上传 ----
   const pathRef = useRef(path);
   pathRef.current = path;
@@ -498,15 +519,15 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
           setSel(new Set()); refresh(true);
         }} />}
       {(dialog?.kind === "copy" || dialog?.kind === "move") && <CopyMoveDialog mode={dialog.kind} dir={path} names={dialog.names} goTasks={goTasks}
-        onClose={() => { setDialog(null); if (dialog.kind === "move") setTimeout(() => refresh(true), 1500); }} />}
+        onClose={() => { setDialog(null); watchTasks(); }} />}
       {dialog?.kind === "xfer" && <TransferConfirm mode={dialog.mode} from={dialog.from} names={dialog.names} to={dialog.to} goTasks={goTasks}
-        onDone={() => { if (dialog.fromClip && dialog.mode === "move") setClip(null); setSel(new Set()); setTimeout(() => refresh(true), 1500); }}
+        onDone={() => { if (dialog.fromClip && dialog.mode === "move") setClip(null); setSel(new Set()); watchTasks(); }}
         onClose={() => setDialog(null)} />}
       {dialog?.kind === "batch" && <BatchRenameDialog dir={path} names={sorted.filter((x) => dialog.names.includes(x.name)).map((x) => x.name)}
-        existing={sorted.map((x) => x.name)} goTasks={goTasks} onClose={() => { setDialog(null); setTimeout(() => refresh(true), 1500); }} />}
+        existing={sorted.map((x) => x.name)} goTasks={goTasks} onClose={() => { setDialog(null); watchTasks(); }} />}
       {dialog?.kind === "share" && <ShareDialog paths={dialog.names.map((n) => join(path, n))} onClose={() => setDialog(null)} />}
-      {dialog?.kind === "offline" && <OfflineDialog dir={path} goTasks={goTasks} onClose={() => setDialog(null)} />}
-      {dialog?.kind === "decompress" && <DecompressDialog path={join(path, dialog.name)} dir={path} goTasks={goTasks} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "offline" && <OfflineDialog dir={path} goTasks={goTasks} onClose={() => { setDialog(null); watchTasks(); }} />}
+      {dialog?.kind === "decompress" && <DecompressDialog path={join(path, dialog.name)} dir={path} goTasks={goTasks} onClose={() => { setDialog(null); watchTasks(); }} />}
       {dialog?.kind === "archive" && (
         <ArchiveView path={join(path, dialog.item.name)} item={dialog.item} download={fileURL(dialog.item, true)} canExtract={can("archive")}
           onExtract={() => setDialog({ kind: "decompress", name: dialog.item.name })}
