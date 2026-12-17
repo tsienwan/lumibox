@@ -230,6 +230,8 @@ export const api = {
   move: (src: string[], dst: string, conflict: Conflict) => call<{ task: number }>("POST", V + "/fs/move", { src, dst, conflict }),
   batchRename: (dir: string, pairs: { from: string; to: string }[]) => call<{ task: number }>("POST", V + "/fs/batch-rename", { dir, pairs }),
   videoStreams: (path: string) => call<{ streams: VideoQuality[] }>("GET", V + "/fs/video?" + q({ path })),
+  /** 准备打包下载：返回几分钟内有效的下载地址。skipped 是没有下载权限或需要目录密码、没有打进包里的项数。 */
+  zip: (paths: string[]) => call<{ url: string; name: string; files: number; size: number; skipped: number }>("POST", V + "/fs/zip", { paths }),
   archive: (path: string) => call<{ entries: ArchiveEntry[] | null }>("GET", V + "/fs/archive?" + q({ path })),
   decompress: (path: string, dst: string, new_dir: boolean, conflict: Conflict) => call<{ task: number }>("POST", V + "/fs/decompress", { path, dst, new_dir, conflict }),
   search: (qs: string, scope: string) => call<{ hits: SearchHit[] | null; indexed: boolean }>("GET", V + "/fs/search?" + q({ q: qs, scope })),

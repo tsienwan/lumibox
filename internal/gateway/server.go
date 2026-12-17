@@ -91,6 +91,8 @@ type Server struct {
 	videoHTTP *http.Client
 
 	changes changeQueue // 写操作之后更新搜索索引的队列
+
+	zips zipTickets // 打包下载的下载地址
 }
 
 // New 创建 HTTP 服务。Static 为空表示前端还没构建。
@@ -167,6 +169,8 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/fs/move", s.apiT(s.handleMove, loggedIn, withToken))
 	m.HandleFunc("POST /api/v1/fs/batch-rename", s.apiT(s.handleBatchRename, loggedIn, withToken))
 	m.HandleFunc("GET /api/v1/fs/archive", s.apiT(s.handleArchiveList, viewer, withToken))
+	m.HandleFunc("POST /api/v1/fs/zip", s.apiT(s.handleZipPrepare, viewer, withToken))
+	m.HandleFunc("GET /api/v1/fs/zip/{id}", s.apiT(s.handleZipDownload, viewer, withToken))
 	m.HandleFunc("GET /api/v1/fs/video", s.api(s.handleVideoStreams, viewer))
 	m.HandleFunc("GET /api/v1/fs/video/play", s.api(s.handleVideoPlay, viewer))
 	m.HandleFunc("GET /api/v1/fs/video/seg", s.api(s.handleVideoSeg, viewer))
@@ -385,7 +389,7 @@ func (s *Server) tokenUser(r *http.Request, tok string, tk tokenUse) (u *auth.Us
 		return nil, http.StatusForbidden, "forbidden", "这个 API 令牌不能管理设置"
 	}
 	readMethod := r.Method == http.MethodGet || r.Method == http.MethodHead ||
-		(r.Method == http.MethodPost && r.URL.Path == "/api/v1/fs/unlock")
+		(r.Method == http.MethodPost && (r.URL.Path == "/api/v1/fs/unlock" || r.URL.Path == "/api/v1/fs/zip"))
 	if cred.ReadOnly && !readMethod {
 		return nil, http.StatusForbidden, "forbidden", "这个 API 令牌是只读的"
 	}

@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
-  ArrowLeft, ChevronRight, CircleAlert, ClipboardCopy, ClipboardPaste, Copy, CloudDownload, Download, Ellipsis, ExternalLink, Eye, FileArchive, FolderInput, FolderOpen,
+  ArrowLeft, ChevronRight, CircleAlert, ClipboardCopy, ClipboardPaste, Copy, CloudDownload, Download, Ellipsis, ExternalLink, Eye, FileArchive, FolderInput, FolderOpen, FolderDown,
   FolderPlus, FolderUp, House, LayoutGrid, Link as LinkIcon, List as ListIcon, LoaderCircle, LogIn, Pencil, PencilLine, RefreshCw, Search, Share2,
   ImagePlus, Info, ListChecks, Scissors, Settings2, Trash2, Upload, UploadCloud,
 } from "lucide-react";
@@ -313,6 +313,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
       }
     }
     if (its.length > 1 && its.every((x) => !x.is_dir)) out.push({ label: t("下载 {n} 个文件", { n: its.length }), icon: <Download />, onClick: () => downloadAll(its) });
+    if ((one?.is_dir || its.length > 1) && canZip(its)) out.push({ label: t("打包下载"), icon: <FolderDown />, onClick: () => zipDownload(names) });
     sep();
     if (one && can("rename") && !anyFixed) out.push({ label: t("重命名"), icon: <Pencil />, onClick: () => setDialog({ kind: "rename", item: one }) });
     if (its.length > 1 && can("rename") && !anyFixed) out.push({ label: t("批量重命名"), icon: <PencilLine />, onClick: () => setDialog({ kind: "batch", names }) });
@@ -339,6 +340,19 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
     }
     while (items.length > 0 && items[items.length - 1].sep) items.pop();
     return items;
+  };
+
+  // 打包下载：服务器按当前权限核对一遍、给出几分钟内有效的地址，再交给浏览器下载（边读边打包，不占页面内存）。
+  // 文件夹没有签名，只能按当前目录的读取权限估计；选中的文件带签名就说明能读。最终以服务器的判定为准。
+  const canZip = (its: Item[]) => its.length > 0 && (can("read") || its.some((x) => !!x.sign));
+  const zipDownload = async (names: string[]) => {
+    try {
+      const r = await api.zip(names.map((n) => join(path, n)));
+      if (r.skipped > 0) toast(t("有 {n} 项没有下载权限或需要密码，没有打进包里", { n: r.skipped }));
+      const a = document.createElement("a");
+      a.href = r.url; a.download = r.name; a.rel = "noopener";
+      document.body.appendChild(a); a.click(); a.remove();
+    } catch (e) { toastErr(e); }
   };
 
   // 一次下载多个文件：逐个触发浏览器下载，间隔一点免得被当成弹窗拦掉。
@@ -522,6 +536,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
               <span><b>{sel.size}</b> {t("项已选择")}</span>
               <span className="grow" />
               {single && !single.is_dir && <a className="btn sm" title={t("下载")} aria-label={t("下载")} href={fileURL(single, true)}><Download /><span className="lbl">{t("下载")}</span></a>}
+              {(single?.is_dir || selItems.length > 1) && canZip(selItems) && <button className="btn sm" title={t("打包下载")} aria-label={t("打包下载")} onClick={() => zipDownload([...sel])}><FolderDown /><span className="lbl">{t("打包下载")}</span></button>}
               {single && can("rename") && !selFixed && <button className="btn sm" title={t("重命名")} aria-label={t("重命名")} onClick={() => setDialog({ kind: "rename", item: single })}><Pencil /><span className="lbl">{t("重命名")}</span></button>}
               {selItems.length > 1 && can("rename") && !selFixed && <button className="btn sm" title={t("批量重命名")} aria-label={t("批量重命名")} onClick={() => setDialog({ kind: "batch", names: [...sel] })}><PencilLine /><span className="lbl">{t("批量重命名")}</span></button>}
               {can("copy") && !selFixed && <button className="btn sm" title={t("复制到…")} aria-label={t("复制到…")} onClick={() => setDialog({ kind: "copy", names: [...sel] })}><Copy /><span className="lbl">{t("复制到…")}</span></button>}
