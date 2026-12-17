@@ -29,9 +29,10 @@ import (
 // 连接上游时还会拦截本机和内网地址。
 
 const (
-	videoSegTTL      = 6 * time.Hour
-	videoSourceTTL   = 5 * time.Minute
-	maxVideoPlaylist = 2 << 20
+	videoSegTTL    = 6 * time.Hour
+	videoSourceTTL = 5 * time.Minute
+	// 长视频的低清晰度分片多、地址又长（夸克 2 个半小时的 270P 超过 2 MB），上限放宽些。
+	maxVideoPlaylist = 16 << 20
 )
 
 type videoCacheEntry struct {
@@ -42,6 +43,8 @@ type videoCacheEntry struct {
 type videoCache struct {
 	mu sync.Mutex
 	m  map[string]videoCacheEntry
+
+	ahead segAheadCache // 预取的分片
 }
 
 func (c *videoCache) get(k string) *driver.VideoSource {
@@ -161,6 +164,7 @@ func (s *Server) handleVideoPlay(w http.ResponseWriter, r *http.Request, u *auth
 		}
 		base = resp.Request.URL.String()
 	}
+	s.videos.ahead.remember(g+"\x00"+key, mediaSegments(raw, base))
 	return writePlaylist(w, rewriteM3U8(raw, base, seg))
 }
 
@@ -180,6 +184,26 @@ func (s *Server) handleVideoSeg(w http.ResponseWriter, r *http.Request, u *auth.
 	if err != nil {
 		return err
 	}
+	ck := g + "\x00" + key
+	// 顺带预取后面几个分片；这个分片已经预取（或正在预取）时等它取完直接给。
+	s.videos.ahead.ahead(ck, up, s.videoSegFetcher(src))
+	if r.Header.Get("Range") == "" {
+		if e := s.videos.ahead.get(ck, up); e != nil {
+			select {
+			case <-e.done:
+			case <-r.Context().Done():
+				return nil
+			}
+			if e.ok {
+				h := w.Header()
+				h.Set("Content-Type", safeMediaType(e.ctype))
+				h.Set("Content-Length", strconv.Itoa(len(e.body)))
+				h.Set("Cache-Control", "private, max-age=300")
+				w.Write(e.body)
+				return nil
+			}
+		}
+	}
 	resp, err := s.videoFetch(r, src, up, true)
 	if err != nil {
 		return err
@@ -190,7 +214,9 @@ func (s *Server) handleVideoSeg(w http.ResponseWriter, r *http.Request, u *auth.
 		if err != nil {
 			return err
 		}
-		return writePlaylist(w, rewriteM3U8(raw, resp.Request.URL.String(), s.segURLer(q.Get("path"), g, key, u)))
+		base := resp.Request.URL.String()
+		s.videos.ahead.remember(ck, mediaSegments(raw, base))
+		return writePlaylist(w, rewriteM3U8(raw, base, s.segURLer(q.Get("path"), g, key, u)))
 	}
 	h := w.Header()
 	h.Set("Content-Type", safeMediaType(resp.Header.Get("Content-Type")))

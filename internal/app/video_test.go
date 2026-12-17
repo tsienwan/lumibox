@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -50,11 +52,103 @@ func (f *fakeVideo) VideoSource(_ context.Context, _ driver.Ref, key string) (*d
 	switch key {
 	case "hd":
 		return &driver.VideoSource{URL: f.cfg.Upstream + "/hd/master.m3u8", Header: h, HLS: true}, nil
+	case "long":
+		// 很长的媒体播放列表：分片多、地址长（超过 2 MB）。
+		var pl strings.Builder
+		pl.WriteString("#EXTM3U\n")
+		for i := 0; i < 12000; i++ {
+			fmt.Fprintf(&pl, "#EXTINF:2,\nlong/seg%d.ts?auth=%s\n", i, strings.Repeat("x", 160))
+		}
+		pl.WriteString("#EXT-X-ENDLIST\n")
+		return &driver.VideoSource{URL: f.cfg.Upstream + "/", Playlist: []byte(pl.String()), Header: h, HLS: true}, nil
 	case "sd":
 		// 驱动直接给出播放列表文本时，相对地址按 URL 解析。
 		return &driver.VideoSource{URL: f.cfg.Upstream + "/sd/", Playlist: []byte("#EXTM3U\n#EXTINF:4,\nseg0.ts\n#EXT-X-ENDLIST\n"), Header: h, HLS: true}, nil
 	}
 	return nil, driver.ErrNotFound
+}
+
+// 代取分片时并行预取后面几个分片；播放器再来要时直接给，不再去上游取。
+func TestVideoSegAhead(t *testing.T) {
+	var mu sync.Mutex
+	hits := map[string]int{}
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Need") != "1" {
+			http.Error(w, "no header", http.StatusForbidden)
+			return
+		}
+		mu.Lock()
+		hits[r.URL.Path]++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "video/mp2t")
+		io.WriteString(w, "TS:"+r.URL.Path)
+	}))
+	defer up.Close()
+	e := newEnv(t)
+	e.storage("/影", "test-video", map[string]any{"upstream": up.URL})
+	db, _ := OpenDB(e.dir + "/data")
+	defer db.Close()
+	st, _ := settings.New(db)
+	metas, _ := meta.New(db)
+	signer, _ := linksign.New(e.sec)
+	srv := gateway.New(gateway.Config{Version: "test", DataDir: e.dir + "/data"}, gateway.Deps{DB: db, Auth: e.auth, Access: e.acc, FS: e.fs, Settings: st,
+		Meta: metas, Signer: signer, Shares: share.New(db), Tasks: e.tasks, Transfer: e.xfer, Search: e.idx, Secrets: e.sec,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), VideoClient: up.Client()})
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	admin := newClient(t, ts.URL)
+	admin.do("POST", "/api/v1/auth/login", map[string]string{"name": "admin", "password": "password1"})
+	get := func(p string) (int, string) {
+		t.Helper()
+		resp, err := admin.c.Get(ts.URL + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	code, pl := get("/api/v1/fs/video/play?" + url.Values{"path": {"/影/电影.mp4"}, "key": {"long"}}.Encode())
+	if code != 200 {
+		t.Fatalf("超过 2 MB 的播放列表也要能播：%d %.200s", code, pl)
+	}
+	links := regexp.MustCompile(`/api/v1/fs/video/seg\?[^\s"]+`).FindAllString(pl, 8)
+	if len(links) != 8 {
+		t.Fatalf("播放列表里的分片不对：%d", len(links))
+	}
+	if code, body := get(links[0]); code != 200 || body != "TS:/long/seg0.ts" {
+		t.Fatalf("第一个分片：%d %q", code, body)
+	}
+	// 后面 4 个分片应该已经在后台取了。
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		mu.Lock()
+		n := hits["/long/seg4.ts"]
+		mu.Unlock()
+		if n == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("没有预取后面的分片")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	for i := 1; i <= 4; i++ {
+		if code, body := get(links[i]); code != 200 || body != fmt.Sprintf("TS:/long/seg%d.ts", i) {
+			t.Fatalf("预取的分片 %d：%d %q", i, code, body)
+		}
+	}
+	time.Sleep(100 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	for i := 0; i <= 4; i++ {
+		if n := hits[fmt.Sprintf("/long/seg%d.ts", i)]; n != 1 {
+			t.Fatalf("分片 %d 应该只从上游取一次，实际 %d 次", i, n)
+		}
+	}
+	if hits["/long/seg8.ts"] != 1 || hits["/long/seg9.ts"] != 0 {
+		t.Fatalf("应该一直往后预取 4 个：%v", hits)
+	}
 }
 
 func TestVideoQualityProxy(t *testing.T) {
