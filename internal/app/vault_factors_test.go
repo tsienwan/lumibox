@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// 解锁加密库也可以用动态码；没有 Passkey 时开始 Passkey 解锁会直接说明原因。
+// 解锁加密库也可以用动态码，绑定了动态码就不再接受登录密码；没有 Passkey 时开始 Passkey 解锁会直接说明原因。
 func TestVaultUnlockFactors(t *testing.T) {
 	g := newGW(t)
 	g.storage("/保险箱", "crypt", map[string]any{"remote": "/乙", "password": "correct horse", "salt": "battery",
@@ -40,6 +40,10 @@ func TestVaultUnlockFactors(t *testing.T) {
 	}
 	if list() != 403 {
 		t.Fatal("应该还锁着")
+	}
+	// 绑定了动态码之后，登录密码不能再用来解锁。
+	if n, _ := admin.do("POST", "/api/v1/fs/vault/unlock", map[string]string{"path": "/保险箱", "password": "password1"}); n != 403 || list() != 403 {
+		t.Fatalf("绑定动态码后登录密码不应该能解锁：%d", n)
 	}
 	next := totpNow(t, secret, 30)
 	if n, out := admin.do("POST", "/api/v1/fs/vault/unlock", map[string]string{"path": "/保险箱", "code": next}); n != 200 {

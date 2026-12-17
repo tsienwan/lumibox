@@ -304,6 +304,8 @@ export default {
   "这里没有挂载存储，不能写入": "No storage is mounted here, so it can't be written to",
   "连不上服务器": "Can't reach the server",
   "退出登录": "Sign out",
+  "这个账号绑定了动态码，请用动态码或 Passkey 解锁": "This account uses an authenticator app. Unlock with a code or a passkey",
+  "验证器 App 里的 6 位动态码": "6-digit code from your authenticator app",
   "这个加密库设了空闲自动锁定，验证身份后才能查看。": "This vault locks when idle. Verify it's you to view it.",
   "用 Passkey 解锁": "Unlock with a passkey",
   "验证方式": "Verification method",

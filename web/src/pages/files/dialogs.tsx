@@ -426,19 +426,18 @@ export function UnlockForm({ path, onUnlocked }: { path: string; onUnlocked: () 
 /** 加密库空闲锁定后的解锁框：用登录密码解锁。 */
 export function VaultUnlockForm({ path, onUnlocked }: { path: string; onUnlocked: () => void }) {
   const t = useT();
-  // 当前用户能用哪些方式：绑了动态码就能输动态码，加了 Passkey（并且浏览器支持）就能用 Passkey。
+  // 当前用户能用哪些方式：加了 Passkey（并且浏览器支持）就能用 Passkey；绑定了动态码就输动态码，否则输登录密码。
   const [ways, setWays] = useState<{ totp: boolean; passkey: boolean } | null>(null);
-  const [mode, setMode] = useState<"password" | "code">("password");
   const [val, setVal] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     let live = true;
     api.me().then((m) => { if (live) setWays({ totp: m.totp, passkey: (m.passkeys ?? []).length > 0 && passkeySupported() }); })
       .catch(() => { if (live) setWays({ totp: false, passkey: false }); });
     return () => { live = false; };
   }, []);
+  const code = !!ways?.totp;
   const run = async (f: () => Promise<unknown>) => {
     setBusy(true); setErr("");
     try { await f(); onUnlocked(); } catch (e) {
@@ -446,13 +445,12 @@ export function VaultUnlockForm({ path, onUnlocked }: { path: string; onUnlocked
       setVal("");
     } finally { setBusy(false); }
   };
-  const submit = () => run(() => api.vaultUnlock(path, mode === "code" ? { code: val } : { password: val }));
+  const submit = () => run(() => api.vaultUnlock(path, code ? { code: val } : { password: val }));
   const passkey = () => run(async () => {
     const b = await api.vaultPasskey();
     const credential = await getAssertion(b.options);
     await api.vaultUnlock(path, { ceremony: b.ceremony, credential });
   });
-  const switchMode = (m: "password" | "code") => { setMode(m); setVal(""); setErr(""); setTimeout(() => input.current?.focus()); };
   return (
     <div className="lb-empty vault-lock">
       <Lock />
@@ -464,20 +462,18 @@ export function VaultUnlockForm({ path, onUnlocked }: { path: string; onUnlocked
           <span className="vault-or">{t("或者")}</span>
         </>
       )}
-      {ways?.totp && (
-        <Pills label={t("验证方式")} value={mode} onChange={switchMode}
-          options={[{ v: "password", label: t("登录密码") }, { v: "code", label: t("动态码") }]} />
+      {ways && (
+        <form className="unlock-form" onSubmit={(e) => { e.preventDefault(); if (val) submit(); }}>
+          <input type="text" name="username" autoComplete="username" hidden readOnly />
+          <label htmlFor="vault-pwd" className="sr-only">{code ? t("动态码") : t("登录密码")}</label>
+          {code
+            ? <input id="vault-pwd" key="code" className="input mono" autoFocus={!ways.passkey} inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={val}
+              onChange={(e) => setVal(e.target.value.replace(/\D/g, ""))} placeholder={t("验证器 App 里的 6 位动态码")} />
+            : <input id="vault-pwd" key="pwd" className="input" type="password" autoComplete="current-password" value={val}
+              onChange={(e) => setVal(e.target.value)} autoFocus={!ways.passkey} placeholder={t("登录密码")} />}
+          <button className={"btn" + (ways.passkey ? "" : " primary")} type="submit" disabled={busy || !val}><LockOpen />{t("解锁")}</button>
+        </form>
       )}
-      <form className="unlock-form" onSubmit={(e) => { e.preventDefault(); if (val) submit(); }}>
-        <input type="text" name="username" autoComplete="username" hidden readOnly />
-        <label htmlFor="vault-pwd" className="sr-only">{mode === "code" ? t("动态码") : t("登录密码")}</label>
-        {mode === "code"
-          ? <input id="vault-pwd" ref={input} key="code" className="input mono" autoFocus inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={val}
-            onChange={(e) => setVal(e.target.value.replace(/\D/g, ""))} placeholder={t("验证器 App 里的 6 位数字")} />
-          : <input id="vault-pwd" ref={input} key="pwd" className="input" type="password" autoComplete="current-password" value={val}
-            onChange={(e) => setVal(e.target.value)} autoFocus={!ways?.passkey} placeholder={t("登录密码")} />}
-        <button className={"btn" + (ways?.passkey ? "" : " primary")} type="submit" disabled={busy || !val}><LockOpen />{t("解锁")}</button>
-      </form>
       {err && <span role="alert" style={{ color: "var(--crit)" }}>{err}</span>}
     </div>
   );

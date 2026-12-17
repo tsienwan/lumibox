@@ -77,7 +77,8 @@ func (s *Server) checkVault(r *http.Request, g string, touch bool) error {
 }
 
 func (s *Server) handleVaultUnlock(w http.ResponseWriter, r *http.Request, u *auth.User) error {
-	// 三种验证方式任选一种：登录密码、动态码，或者用 /vault/passkey 开始的 Passkey 验证。
+	// 验证方式：加了 Passkey 的可以用 Passkey（先调 /vault/passkey）；绑定了动态码的用动态码，不再接受登录密码；
+	// 没绑定动态码的用登录密码。
 	var in struct {
 		Path       string          `json:"path"`
 		Password   string          `json:"password"`
@@ -113,6 +114,8 @@ func (s *Server) handleVaultUnlock(w http.ResponseWriter, r *http.Request, u *au
 			s.Auth.NoteFailure(ip)
 			return &apiError{http.StatusForbidden, "bad_password", "动态码不对或已经用过"}
 		}
+	case s.Auth.HasTOTP(u.ID):
+		return &apiError{http.StatusForbidden, "bad_password", "这个账号绑定了动态码，请用动态码或 Passkey 解锁"}
 	default:
 		if !s.Auth.VerifyPassword(u.ID, in.Password) {
 			s.Auth.NoteFailure(ip)
