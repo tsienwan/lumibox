@@ -70,6 +70,8 @@ type StorageInput struct {
 	Disabled  bool           `json:"disabled"`
 	Groups    []int64        `json:"groups"`
 	Quota     *Quota         `json:"quota,omitempty"` // 为空表示不修改（例如只换图标时）
+	// Auth 是在网盘 App 里授权后拿到的一次性编号（见 AuthPoll）：保存时把服务器上的令牌合并进配置。
+	Auth string `json:"auth,omitempty"`
 }
 
 type storageRow struct {
@@ -283,6 +285,11 @@ func (m *Manager) CreateStorage(ctx context.Context, in StorageInput) (StorageVi
 	if !ok {
 		return StorageView{}, errors.New("不认识的存储类型")
 	}
+	authed, err := m.applyAuth(in.Driver, in.Auth, in.Config)
+	if err != nil {
+		return StorageView{}, err
+	}
+	in.Config = authed
 	mp, err := validMountPath(in.MountPath)
 	if err != nil {
 		return StorageView{}, err
@@ -343,6 +350,11 @@ func (m *Manager) UpdateStorage(ctx context.Context, id int64, in StorageInput) 
 	if !ok {
 		return StorageView{}, errors.New("不认识的存储类型")
 	}
+	authed, err := m.applyAuth(old.driver, in.Auth, in.Config)
+	if err != nil {
+		return StorageView{}, err
+	}
+	in.Config = authed
 	mp, err := validMountPath(in.MountPath)
 	if err != nil {
 		return StorageView{}, err

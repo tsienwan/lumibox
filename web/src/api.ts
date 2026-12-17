@@ -28,12 +28,12 @@ export interface Field {
   /** 凭据可以随机生成："auto" 新建时预先填好（留空服务器也会生成），"offer" 只给一个生成按钮。 */
   generate?: "auto" | "offer";
 }
-export interface DriverInfo { slug: string; name: string; category: string; fields: Field[] }
+export interface DriverInfo { slug: string; name: string; category: string; fields: Field[]; authorize?: boolean }
 export interface Storage {
   id: number; mount_path: string; driver: string; config: Record<string, unknown>; secrets_set: string[];
   remark: string; icon: string; order: number; cache_ttl: number; disabled: boolean; groups: number[]; quota?: Quota; status: string; error?: string;
 }
-export type StorageInput = Omit<Storage, "id" | "secrets_set" | "status" | "error" | "quota"> & { quota?: Quota };
+export type StorageInput = Omit<Storage, "id" | "secrets_set" | "status" | "error" | "quota"> & { quota?: Quota; auth?: string };
 /** 存储的额度设置。0 表示不设。 */
 export interface Quota { show: boolean; capacity: number; class_a: number; class_b: number }
 /** 存储的用量；不知道的项为 -1。 */
@@ -304,6 +304,9 @@ export const api = {
   storages: () => call<Storage[]>("GET", V + "/admin/storages"),
   storageUsage: (refresh = false) => call<Record<string, UsageReport>>("GET", V + "/admin/storages/usage" + (refresh ? "?refresh=1" : "")),
   createStorage: (s: StorageInput) => call<Storage>("POST", V + "/admin/storages", s),
+  /** 在网盘 App 里授权：不带 state 时发起（返回 url、state），带 state 时查询（完成后返回一次性的 auth 编号）。 */
+  storageAuthorize: (b: { driver: string; id: number; config: Record<string, unknown>; state?: string }) =>
+    call<{ url?: string; state?: string; done?: boolean; auth?: string }>("POST", V + "/admin/storages/authorize", b),
   updateStorage: (id: number, s: StorageInput) => call<Storage>("PUT", V + "/admin/storages/" + id, s),
   deleteStorage: (id: number) => call<unknown>("DELETE", V + "/admin/storages/" + id),
 
