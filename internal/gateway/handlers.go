@@ -525,6 +525,21 @@ func (s *Server) requester(r *http.Request, u *auth.User, userPath string) (*aut
 	return u, vfs.Clean(g), false, nil
 }
 
+// embedded 判断请求是不是本站页面里嵌入加载的（图片、音视频、预览器用 fetch 取内容、内嵌框架）。
+// 页面的内容安全策略只允许从本站加载这些内容，跳到网盘或对象存储的地址会被浏览器拦下，
+// 所以这类请求改由服务器代理；地址栏打开、新标签打开和下载（Sec-Fetch-Dest 是 document 或没有）照旧跳转。
+// 只认同源的请求，免得别的网站嵌入签名链接时让本站替它代理流量。
+func embedded(r *http.Request) bool {
+	if r.Header.Get("Sec-Fetch-Site") != "same-origin" {
+		return false
+	}
+	switch r.Header.Get("Sec-Fetch-Dest") {
+	case "", "document":
+		return false
+	}
+	return true
+}
+
 // handleDownload 下载：能 302 的跳到直链，不能的（或要求代理的）由服务器代理（支持 Range）。
 func (s *Server) handleDownload(forceProxy bool) handler {
 	return func(w http.ResponseWriter, r *http.Request, u *auth.User) error {
@@ -550,6 +565,9 @@ func (s *Server) handleDownload(forceProxy bool) handler {
 
 // serveFile 把全局路径 g 上的文件发给客户端。
 func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, g string, forceProxy, attach bool) error {
+	if !attach && embedded(r) {
+		forceProxy = true
+	}
 	op, err := s.FS.Open(r.Context(), g, driver.OpenOptions{Redirect: !forceProxy, ClientIP: s.clientIP(r), UserAgent: r.UserAgent()})
 	if err != nil {
 		return err
