@@ -4,6 +4,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.26
+
+- **Preview top bar fits on one line on phones**: title, previous, next, download and close share one row, with download shown as an icon, instead of pushing Download and × to a second row.
+- **Videos say how long they've waited for data**: when the server hasn't received anything from the drive yet, the player shows "Waiting for the server to fetch from the drive · no data for Ns" instead of a row of zeros.
+
 ## v0.1.25
 
 - **Fixed the video notice being squeezed on phones**: the slow-loading and playback-error notice now spans the width with "Got it" below, and no longer overlaps the spinner.
