@@ -155,7 +155,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | POST | `/admin/index/clear` | |
 | POST | `/admin/links/revoke` | **设置令牌**。作废所有已签发的签名链接 |
 | POST | `/admin/backup` | `{passphrase}` → zip 文件下载 |
-| POST | `/admin/restore?passphrase=` | 请求体是备份文件 → `{restart_required:true}` |
+| POST | `/admin/restore` | 请求体是备份文件，口令放在 `X-Backup-Passphrase` 请求头里（URL 编码），不放在地址里 → `{restart_required:true}` |
 | GET | `/admin/update` | 检查更新和升级的状态 `{current, latest, url, newer, checked_at, can_apply, reason, dev, auto, state, error, notice}`。`state`：`idle` / `checking` / `downloading` / `restarting`；`can_apply` 为假时 `reason` 说明原因（仍然可以检查更新）；`auto` 为真表示自动升级 |
 | PUT | `/admin/update` | `{auto}`：选自动升级（`true`）或手动升级（`false`，默认）→ 同上。这个构建不能升级时不能选自动升级 |
 | POST | `/admin/update/check` | 立即去 GitHub Releases 检查最新版本 → 同上；失败时返回 502 和原因 |

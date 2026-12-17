@@ -644,7 +644,12 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request, _ *auth.U
 	if err != nil {
 		return err
 	}
-	if _, err := backup.Stage(tmp, n, r.URL.Query().Get("passphrase"), s.cfg.DataDir); err != nil {
+	// 口令放在请求头里（按 URL 编码，能放中文），不放在地址里：地址会进反向代理的访问日志。
+	pass, err := url.PathUnescape(r.Header.Get("X-Backup-Passphrase"))
+	if err != nil {
+		return badRequest("备份口令的编码不对")
+	}
+	if _, err := backup.Stage(tmp, n, pass, s.cfg.DataDir); err != nil {
 		return badRequest(err.Error())
 	}
 	s.Log.Warn("已暂存还原，重启后生效")

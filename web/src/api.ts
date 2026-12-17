@@ -127,10 +127,10 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
 }
 
 /** 请求体是原始字节（文件、种子、备份）时用。 */
-async function callRaw<T>(method: string, url: string, body: Blob): Promise<T> {
+async function callRaw<T>(method: string, url: string, body: Blob, extra: Record<string, string> = {}): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(url, { method, credentials: "same-origin", headers: { "Content-Type": "application/octet-stream" }, body });
+    res = await fetch(url, { method, credentials: "same-origin", headers: { "Content-Type": "application/octet-stream", ...extra }, body });
   } catch {
     throw new ApiError(0, "network", t("连不上服务器"));
   }
@@ -295,7 +295,8 @@ export const api = {
   buildIndex: (paths: string[], ignore: string[], depth: number) => call<{ task: number }>("POST", V + "/admin/index/build", { paths, ignore, depth }),
   clearIndex: () => call<unknown>("POST", V + "/admin/index/clear"),
   revokeLinks: () => call<unknown>("POST", V + "/admin/links/revoke"),
-  restore: (file: File, passphrase: string) => callRaw<{ restart_required: boolean }>("POST", V + "/admin/restore?" + q({ passphrase }), file),
+  // 口令放在请求头里，不放在地址里（地址会进反向代理的访问日志）；按 URL 编码，能放中文。
+  restore: (file: File, passphrase: string) => callRaw<{ restart_required: boolean }>("POST", V + "/admin/restore", file, { "X-Backup-Passphrase": encodeURIComponent(passphrase) }),
   updateStatus: () => call<UpdateStatus>("GET", V + "/admin/update"),
   setUpdateAuto: (auto: boolean) => call<UpdateStatus>("PUT", V + "/admin/update", { auto }),
   checkUpdate: () => call<UpdateStatus>("POST", V + "/admin/update/check"),

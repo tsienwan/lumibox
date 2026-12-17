@@ -912,6 +912,7 @@ export default {
   "在自己的电脑上运行 rclone authorize onedrive 客户端ID 客户端密码，在浏览器里登录授权后，从输出的 JSON 里复制 refresh_token。令牌只在你的电脑、微软和本服务器之间传递；微软换发新令牌后会自动保存": "Run rclone authorize onedrive <client ID> <client secret> on your own computer, sign in and authorize in the browser, then copy refresh_token from the JSON it prints. The token only travels between your computer, Microsoft and this server; renewed tokens are saved automatically",
   "在阿里云盘开放平台（https://www.alipan.com/developer）创建自己的应用后，在应用详情里查看": "After creating your own app on the Aliyun Drive open platform (https://www.alipan.com/developer), find it in the app details",
   "备份口令不对，或者备份文件已损坏": "Wrong backup passphrase, or the backup file is damaged",
+  "备份口令的编码不对": "The backup passphrase is not encoded correctly",
   "备份口令至少要 8 个字符": "The backup passphrase must be at least 8 characters",
   "备份文件已损坏": "The backup file is damaged",
   "备份里的数据库已损坏": "The database inside the backup is damaged",
