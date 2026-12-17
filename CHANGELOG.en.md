@@ -4,6 +4,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.18
+
+- **Accounts with an authenticator app must unlock vaults with a code or a passkey**; the sign-in password is no longer accepted for them. Accounts without an authenticator app still use their password (or a passkey, if they have one).
+
 ## v0.1.17
 
 - **Unlock vaults with a passkey or authenticator code**: accounts with a passkey can unlock with it (only that account's own passkeys work), and accounts with an authenticator app can enter a code (each code works only once). The sign-in password still works, and failed attempts count toward the same rate limit as sign-in.
