@@ -412,30 +412,50 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 
 /* ---------- 存储、设置 ---------- */
 .stack { display: flex; flex-direction: column; gap: 16px; max-width: 980px; }
-.st-list { display: flex; flex-direction: column; }
-.st-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 14px 20px; border-bottom: 1px solid var(--border); }
-.st-row:last-child { border-bottom: 0; }
-.st-row .t { font-weight: 600; }
-.st-row .s { font-size: 12.5px; color: var(--text-3); }
-.st-row .err { font-size: 12.5px; color: var(--crit); margin-top: 2px; }
+/* 存储页：每个存储一张卡片。上面是图标、挂载路径和状态、类型和备注、操作；设了显示用量的，下面是用量区块。 */
+.st-cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.st-card { overflow: hidden; }
+.st-card.off .st-head { opacity: 0.6; }
+.st-head { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 16px 14px 16px 20px; }
+.st-main { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.st-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.st-title .t { font-weight: 650; font-size: 15px; min-width: 0; }
+.st-title .badge { flex: none; }
+.st-main .s { display: flex; flex-wrap: wrap; align-items: center; font-size: 12.5px; color: var(--text-3); }
+.st-main .s > span { display: inline-flex; align-items: center; gap: 4px; }
+.st-main .s > span + span::before { content: "·"; margin: 0 7px; opacity: 0.7; }
+.st-acts { display: flex; gap: 2px; }
+.st-err { display: flex; align-items: flex-start; gap: 8px; margin: 0 20px 14px; padding: 9px 12px; border-radius: 10px; background: var(--crit-soft); color: var(--crit); font-size: 12.5px; }
+.st-err svg { width: 15px; height: 15px; flex: none; margin-top: 1px; }
+
+/* 用量区块：每一项一块（名称和百分比、用量和上限、进度条），几块并排，窄屏上一块一行。 */
+.usage { border-top: 1px solid var(--border); padding: 14px 20px 12px; display: flex; flex-direction: column; gap: 10px; }
+.usage-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+.usage-tile { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px 13px; border-radius: 12px; background: var(--hover); min-width: 0; }
+.usage-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.usage-label { font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.usage-pct { font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.usage-tile.warn .usage-pct { color: var(--warn); }
+.usage-tile.crit .usage-pct { color: var(--crit); }
+.usage-val { font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.usage-val b { font-size: 17px; font-weight: 650; color: var(--text); }
+.usage-val span { font-size: 12.5px; color: var(--text-3); }
+.usage-bar { display: block; height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--text) 9%, transparent); overflow: hidden; }
+.usage-fill { display: block; height: 100%; border-radius: 3px; background: var(--ok); transition: width 0.3s ease-out; }
+.usage-tile.warn .usage-fill { background: var(--warn); }
+.usage-tile.crit .usage-fill { background: var(--crit); }
+.usage-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; color: var(--text-3); font-size: 12px; }
+.usage-foot .err { color: var(--crit); }
+@media (max-width: 640px) {
+  .st-head { grid-template-columns: 40px minmax(0, 1fr) auto; gap: 12px; padding: 14px 8px 14px 14px; }
+  .usage { padding: 12px 14px 10px; }
+  .usage-grid { grid-template-columns: 1fr; gap: 8px; }
+  .usage-tile { padding: 10px 12px 11px; gap: 5px; }
+  .usage-val b { font-size: 16px; }
+  .st-err { margin: 0 14px 12px; }
+}
 .icon-btn.xs { width: 24px; height: 24px; border-radius: 7px; }
 .icon-btn.xs svg { width: 13px; height: 13px; }
-/* 存储的用量条 */
-.usage { display: flex; flex-direction: column; gap: 5px; margin-top: 8px; max-width: 520px; font-size: 12.5px; }
-.usage-row { display: grid; grid-template-columns: 110px minmax(60px, 1fr) auto; align-items: center; gap: 10px; }
-.usage-label { color: var(--text-3); white-space: nowrap; }
-.usage-bar { height: 6px; border-radius: 3px; background: var(--hover); overflow: hidden; }
-.usage-bar.empty { background: transparent; }
-.usage-fill { display: block; height: 100%; border-radius: 3px; background: var(--ok); transition: width 0.3s ease-out; }
-.usage-fill.warn { background: var(--warn); }
-.usage-fill.crit { background: var(--crit); }
-.usage-num { font-variant-numeric: tabular-nums; color: var(--text-2); white-space: nowrap; }
-.usage-num b { font-weight: 600; }
-.usage-num.warn b { color: var(--warn); }
-.usage-num.crit b { color: var(--crit); }
-.usage-foot { display: flex; align-items: center; gap: 6px; color: var(--text-3); font-size: 12px; }
-.usage-foot .err { margin: 0; }
-@media (max-width: 640px) { .usage-row { grid-template-columns: 1fr auto; } .usage-row .usage-bar { grid-column: 1 / -1; grid-row: 2; } }
 .drv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
 .drv-card { display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 14px; border: 1px solid var(--border); background: var(--field); cursor: pointer; text-align: left; transition: border-color 0.15s, background 0.15s; }
 .drv-card:hover { border-color: var(--accent); background: var(--accent-soft); }

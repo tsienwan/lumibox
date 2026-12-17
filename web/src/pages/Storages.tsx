@@ -57,40 +57,45 @@ export function Storages() {
       </header>
       <div className="lb-content">
         <div className="stack">
-          <section className="glass">
-            {list === null ? <div className="lb-empty">…</div> : list.length === 0 ? (
-              <div className="lb-empty"><HardDrive /><b>{t("还没有存储")}</b><span>{t("点右上角“添加存储”开始。")}</span></div>
-            ) : (
-              <div className="st-list">
-                {list.map((s) => {
-                  const d = drv(s.driver);
-                  return (
-                    <div className="st-row" key={s.id}>
+          {list === null ? <section className="glass"><div className="lb-empty">…</div></section> : list.length === 0 ? (
+            <section className="glass"><div className="lb-empty"><HardDrive /><b>{t("还没有存储")}</b><span>{t("点右上角“添加存储”开始。")}</span></div></section>
+          ) : (
+            <ul className="st-cards" role="list">
+              {list.map((s) => {
+                const d = drv(s.driver);
+                const shared = (s.groups ?? []).length > 0;
+                return (
+                  <li className={"glass st-card" + (s.status === "disabled" ? " off" : "")} key={s.id}>
+                    <div className="st-head">
                       <button className="st-icon" onClick={() => setIconFor(s)} title={t("更换图标")} aria-label={t("更换图标")}>
                         <StorageIcon slug={s.driver} icon={s.icon} />
                         <span className="st-icon-edit" aria-hidden="true"><Pencil /></span>
                       </button>
-                      <div style={{ minWidth: 0 }}>
-                        <div className="t mono ellipsis">{s.mount_path}</div>
-                        <div className="s">{d ? t(d.name) : s.driver}{s.remark && " · " + s.remark}
-                          {(s.groups ?? []).length > 0 && <> · <Lock className="ic-inline" aria-hidden="true" />{t("只限：{groups}", { groups: s.groups.map((id) => groupNames[id] ?? "#" + id).join("、") })}</>}
+                      <div className="st-main">
+                        <div className="st-title">
+                          <span className="t mono ellipsis">{s.mount_path}</span>
+                          {s.status === "ok" ? <span className="badge ok">{t("正常")}</span>
+                            : s.status === "disabled" ? <span className="badge off">{t("已停用")}</span>
+                              : <span className="badge crit">{t("出错")}</span>}
                         </div>
-                        {s.error && <div className="err">{t(s.error)}</div>}
-                        {s.quota?.show && !s.disabled && <UsageBars quota={s.quota} usage={usage[String(s.id)]} onRefresh={() => { setUsage((u) => { const n = { ...u }; delete n[String(s.id)]; return n; }); loadUsage(true); }} />}
+                        <div className="s">
+                          <span>{d ? t(d.name) : s.driver}</span>
+                          {s.remark && <span>{s.remark}</span>}
+                          {shared && <span><Lock className="ic-inline" aria-hidden="true" />{t("只限：{groups}", { groups: s.groups.map((id) => groupNames[id] ?? "#" + id).join("、") })}</span>}
+                        </div>
                       </div>
-                      {s.status === "ok" ? <span className="badge ok">{t("正常")}</span>
-                        : s.status === "disabled" ? <span className="badge off">{t("已停用")}</span>
-                          : <span className="badge crit">{t("出错")}</span>}
-                      <div className="row" style={{ gap: 4 }}>
-                        <button className="icon-btn sm" onClick={() => d && setEditing({ driver: d, storage: s })} disabled={!d} aria-label={t("编辑")} title={t("编辑")}><Pencil /></button>
-                        <button className="icon-btn sm" onClick={() => setDeleting(s)} aria-label={t("删除")} title={t("删除")}><Trash2 /></button>
+                      <div className="st-acts">
+                        <button className="icon-btn sm bare" onClick={() => d && setEditing({ driver: d, storage: s })} disabled={!d} aria-label={t("编辑")} title={t("编辑")}><Pencil /></button>
+                        <button className="icon-btn sm bare" onClick={() => setDeleting(s)} aria-label={t("删除")} title={t("删除")}><Trash2 /></button>
                       </div>
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
+                    {s.error && <div className="st-err"><CircleAlert />{t(s.error)}</div>}
+                    {s.quota?.show && !s.disabled && <UsageBars quota={s.quota} usage={usage[String(s.id)]} onRefresh={() => { setUsage((u) => { const n = { ...u }; delete n[String(s.id)]; return n; }); loadUsage(true); }} />}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </div>
       </div>
 
