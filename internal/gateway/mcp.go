@@ -617,7 +617,7 @@ var mcpTools = map[string]mcpTool{
 			if err != nil {
 				return nil, err
 			}
-			if err := s.mcpCheckPassword(c, path.Dir(g)); err != nil {
+			if err := s.mcpCheckWhole(c, g, path.Join(path.Dir(g), a.NewName)); err != nil {
 				return nil, err
 			}
 			if _, err := s.FS.Rename(r.Context(), g, a.NewName); err != nil {
@@ -657,7 +657,7 @@ var mcpTools = map[string]mcpTool{
 				if err != nil {
 					return nil, err
 				}
-				if err := s.mcpCheckPassword(c, path.Dir(g)); err != nil {
+				if err := s.mcpCheckWhole(c, g); err != nil {
 					return nil, err
 				}
 				targets = append(targets, g)
@@ -1000,9 +1000,19 @@ func (s *Server) mcpCheckTree(c *auth.MCPCredential, g string) error {
 		return err
 	}
 	if len(s.Meta.LockedUnder(g)) > 0 {
-		return errors.New("这个目录里有设了访问密码的子目录，MCP 不能整个复制、移动或分享它")
+		return errors.New("这个目录里有设了访问密码的子目录，MCP 不能整个复制、移动、改名、删除或分享它")
 	}
 	return nil
+}
+
+// mcpCheckWhole 是 checkWhole 的 MCP 版。
+func (s *Server) mcpCheckWhole(c *auth.MCPCredential, g string, others ...string) error {
+	for _, p := range append([]string{g}, others...) {
+		if !s.Access.Uniform(c.User, p) {
+			return errSubtreeRules
+		}
+	}
+	return s.mcpCheckTree(c, g)
 }
 
 func (s *Server) sectionValue(section string) (any, error) {

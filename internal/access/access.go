@@ -347,9 +347,10 @@ func (e *Engine) Decide(u *auth.User, p string, act Action) error {
 	return ErrDenied
 }
 
-// Uniform 报告 p 下面（不含 p 本身）有没有会让判定结果和 p 不一样的东西：适用于这个用户的规则、按组限定的存储、
-// 或者令牌限定在更深的目录。没有时，对 p 的判定就代表了整棵子树，可以把整个目录交给驱动一次搬走；
-// 有时调用方要逐项判定。
+// Uniform 报告 p 下面（不含 p 本身）有没有比 p 更严的限制：适用于这个用户的禁止规则、按组限定的存储、
+// 或者用户根目录、令牌限定在更深的目录。没有时，对 p 的判定就代表了整棵子树，可以整个改名、移动、删除；
+// 有时要逐项判定，或者拒绝整个操作——规则按路径生效，把目录整个挪走，下面禁止读取的子目录就跟着脱离了规则。
+// 更深处的允许规则不算：p 上已经允许了，再允许不会让人多拿到什么。
 func (e *Engine) Uniform(u *auth.User, p string) bool {
 	if u == nil {
 		return false
@@ -373,7 +374,7 @@ func (e *Engine) Uniform(u *auth.User, p string) bool {
 		}
 	}
 	for _, r := range e.rules {
-		if under(r.Path) && e.applies(r, u) {
+		if r.Effect != "allow" && under(r.Path) && e.applies(r, u) {
 			return false
 		}
 	}

@@ -218,6 +218,19 @@ func (s *Server) checkTree(r *http.Request, u *auth.User, g string) error {
 	return nil
 }
 
+var errSubtreeRules = &apiError{http.StatusForbidden, "forbidden", "这个目录下面有单独限制的子目录，不能整个改名、移动或删除，请联系管理员"}
+
+// checkWhole 检查能不能把 g 整个改名、移动或删除：下面不能有更严的权限限制（见 access.Uniform），
+// 设了密码的子目录要先解锁。others 是同一操作里还要核对的路径（例如改名后的新路径）。
+func (s *Server) checkWhole(r *http.Request, u *auth.User, g string, others ...string) error {
+	for _, p := range append([]string{g}, others...) {
+		if !s.Access.Uniform(u, p) {
+			return errSubtreeRules
+		}
+	}
+	return s.checkTree(r, u, g)
+}
+
 func (s *Server) handleUnlock(w http.ResponseWriter, r *http.Request, u *auth.User) error {
 	var in struct {
 		Path     string `json:"path"`
@@ -372,7 +385,7 @@ func (s *Server) handleRename(w http.ResponseWriter, r *http.Request, u *auth.Us
 	if err != nil {
 		return err
 	}
-	if err := s.checkPassword(r, u, path.Dir(g)); err != nil {
+	if err := s.checkWhole(r, u, g, path.Join(path.Dir(g), in.Name)); err != nil {
 		return err
 	}
 	it, err := s.FS.Rename(r.Context(), g, in.Name)
@@ -401,7 +414,7 @@ func (s *Server) handleRemove(w http.ResponseWriter, r *http.Request, u *auth.Us
 		if err != nil {
 			return err
 		}
-		if err := s.checkPassword(r, u, path.Dir(g)); err != nil {
+		if err := s.checkWhole(r, u, g); err != nil {
 			return err
 		}
 		targets = append(targets, g)
@@ -827,12 +840,18 @@ func (s *Server) handleBatchRename(w http.ResponseWriter, r *http.Request, u *au
 	if err != nil {
 		return err
 	}
+	if err := s.checkPassword(r, u, g); err != nil {
+		return err
+	}
 	seen := map[string]bool{}
 	for _, p := range in.Pairs {
 		if err := checkName(p.From); err != nil {
 			return err
 		}
 		if err := checkName(p.To); err != nil {
+			return err
+		}
+		if err := s.checkWhole(r, u, path.Join(g, p.From), path.Join(g, p.To)); err != nil {
 			return err
 		}
 		if seen[p.To] {

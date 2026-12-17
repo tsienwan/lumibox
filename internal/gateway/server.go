@@ -102,7 +102,7 @@ func New(cfg Config, d Deps) *Server {
 	if s.videoHTTP == nil {
 		s.videoHTTP = offline.SafeClient(cfg.Dev)
 	}
-	s.dav = &dav.Server{Auth: d.Auth, Access: d.Access, FS: d.FS, ClientIP: s.clientIP, OnChange: s.changed}
+	s.dav = &dav.Server{Auth: d.Auth, Access: d.Access, FS: d.FS, Meta: d.Meta, ClientIP: s.clientIP, OnChange: s.changed}
 	s.cleanUploads()
 	s.routes()
 	return s

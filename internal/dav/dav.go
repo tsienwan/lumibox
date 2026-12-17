@@ -20,6 +20,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/auth"
 	"github.com/tsienwan/lumibox/internal/driver"
 	"github.com/tsienwan/lumibox/internal/httpsec"
+	"github.com/tsienwan/lumibox/internal/meta"
 	"github.com/tsienwan/lumibox/internal/vfs"
 )
 
@@ -34,6 +35,7 @@ type Server struct {
 	Auth     *auth.Service
 	Access   *access.Engine
 	FS       *vfs.Manager
+	Meta     *meta.Store // 目录密码和隐藏规则：WebDAV 客户端没法输入目录密码，设了密码的目录对非管理员不可见
 	ClientIP func(*http.Request) string
 	OnChange func(p string) // 写操作之后通知（更新搜索索引等）
 	locks    webdav.LockSystem
@@ -100,6 +102,9 @@ func (f *fsys) global(name string, act access.Action) (string, error) {
 	if f.cred.ReadOnly && act != access.List && act != access.Read {
 		return "", os.ErrPermission
 	}
+	if f.locked(g) {
+		return "", os.ErrPermission
+	}
 	if f.s.Access.Decide(f.cred.User, g, access.WebDAV) != nil && !(act == access.List && f.s.Access.CanSee(f.cred.User, g)) {
 		return "", os.ErrPermission
 	}
@@ -113,6 +118,27 @@ func (f *fsys) global(name string, act access.Action) (string, error) {
 		return "", os.ErrPermission
 	}
 	return g, nil
+}
+
+// locked 报告 g 是不是在设了目录密码的地方（它自己或所在的目录）。管理员不受目录密码限制，和网页一样。
+func (f *fsys) locked(g string) bool {
+	if f.cred.User.IsAdmin() || f.s.Meta == nil {
+		return false
+	}
+	return f.s.Meta.Resolve(g).PasswordHash != "" || (g != "/" && f.s.Meta.Resolve(path.Dir(g)).PasswordHash != "")
+}
+
+// whole 检查能不能把 g 整个改名、移动或删除：下面不能有更严的权限限制，也不能有设了密码的子目录。
+func (f *fsys) whole(gs ...string) error {
+	if f.cred.User.IsAdmin() {
+		return nil
+	}
+	for _, g := range gs {
+		if !f.s.Access.Uniform(f.cred.User, g) || (f.s.Meta != nil && len(f.s.Meta.LockedUnder(g)) > 0) {
+			return os.ErrPermission
+		}
+	}
+	return nil
 }
 
 func mapErr(err error) error {
@@ -144,6 +170,9 @@ func (f *fsys) RemoveAll(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
+	if err := f.whole(g); err != nil {
+		return err
+	}
 	err = f.s.FS.Remove(ctx, g)
 	f.changed(g)
 	return mapErr(err)
@@ -156,6 +185,9 @@ func (f *fsys) Rename(ctx context.Context, oldName, newName string) error {
 	}
 	dst, err := f.global(newName, access.Write)
 	if err != nil {
+		return err
+	}
+	if err := f.whole(src, dst); err != nil {
 		return err
 	}
 	if path.Dir(src) == path.Dir(dst) {
@@ -197,6 +229,12 @@ func (f *fsys) OpenFile(ctx context.Context, name string, flag int, _ os.FileMod
 		g, err := f.global(name, access.Write)
 		if err != nil {
 			return nil, err
+		}
+		// 写入总是覆盖：已经有这个文件时还要有删除权限（和网页上传覆盖一样）。
+		if _, err := f.s.FS.Stat(ctx, g); err == nil {
+			if _, err := f.global(name, access.Delete); err != nil {
+				return nil, err
+			}
 		}
 		return newWriter(ctx, f, g), nil
 	}
@@ -264,8 +302,16 @@ func (d *dir) Readdir(count int) ([]os.FileInfo, error) {
 			return nil, mapErr(err)
 		}
 		d.list = []os.FileInfo{}
+		var eff *meta.Effective
+		if d.f.s.Meta != nil && !d.f.cred.User.IsAdmin() {
+			eff = d.f.s.Meta.Resolve(d.g)
+		}
 		for _, it := range items {
-			if d.f.s.Access.CanSee(d.f.cred.User, path.Join(d.g, it.Name)) {
+			child := path.Join(d.g, it.Name)
+			if eff != nil && (eff.Hidden(it.Name) || d.f.locked(child)) {
+				continue // 和网页一样：隐藏规则命中的不列出；设了密码的子目录 WebDAV 进不去，也不列出
+			}
+			if d.f.s.Access.CanSee(d.f.cred.User, child) {
 				d.list = append(d.list, info{it, it.Name})
 			}
 		}

@@ -3,7 +3,10 @@ package app
 import (
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/tsienwan/lumibox/internal/access"
@@ -189,5 +192,67 @@ func TestShareRespectsSubtree(t *testing.T) {
 	}
 	if err := g.shares.Visit(id, "203.0.113.9"); err == nil {
 		t.Fatal("次数用完后新的访问者应该被拒绝")
+	}
+}
+
+// 整个改名、删除会把下面禁止读取的子目录一起挪走（规则按路径生效）；WebDAV 不能输入目录密码，也要守住密码目录、隐藏项和覆盖权限。
+func TestWholeOpsAndWebDAV(t *testing.T) {
+	g := newGW(t)
+	bobU, _ := g.auth.CreateUser("bob", "password1", auth.RoleUser, "/")
+	g.rule("/甲", "allow", access.List, access.Read, access.Write, access.Rename, access.Delete, access.WebDAV)
+	g.rule("/乙", "allow", access.List, access.Read, access.Write, access.WebDAV)
+	g.rule("/甲/p/禁", "deny", access.Read)
+	g.fs.Mkdir(g.ctx, "/甲", "p")
+	g.fs.Mkdir(g.ctx, "/甲/p", "禁")
+	g.put("/甲/p/禁", "x.txt", "denied")
+	g.fs.Mkdir(g.ctx, "/甲", "锁")
+	g.put("/甲/锁", "a.txt", "secret")
+	g.metas.Save(meta.Meta{Path: "/甲/锁", Password: &meta.Field[string]{Value: "opensesame"}}, auth.HashPassword)
+	g.put("/甲", ".secret.txt", "hidden")
+	g.metas.Save(meta.Meta{Path: "/甲", Hide: &meta.Field[[]string]{Value: []string{`^\.secret`}}}, auth.HashPassword)
+	g.put("/乙", "old.txt", "old")
+	bob := g.login("bob")
+
+	if code, _ := bob.do("POST", "/api/v1/fs/rename", map[string]string{"path": "/甲/p", "name": "q"}); code != 403 {
+		t.Fatalf("下面有禁止读取的子目录时不能整个改名：%d", code)
+	}
+	if code, _ := bob.do("POST", "/api/v1/fs/remove", map[string]any{"paths": []string{"/甲/p"}}); code != 403 {
+		t.Fatalf("下面有禁止读取的子目录时不能整个删除：%d", code)
+	}
+	if !g.exists("/甲/p/禁/x.txt") {
+		t.Fatal("禁止读取的子目录不能被挪走或删掉")
+	}
+
+	pwd, _, _ := g.auth.CreateAppPassword(bobU, "挂载", "/", false)
+	dav := func(method, p string, body string) (int, string) {
+		req, _ := http.NewRequest(method, g.ts.URL+"/dav"+p, strings.NewReader(body))
+		req.SetBasicAuth("bob", pwd)
+		if method == "PROPFIND" {
+			req.Header.Set("Depth", "1")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	esc := func(s string) string { return "/" + url.PathEscape(s) }
+	code, body := dav("PROPFIND", esc("甲")+"/", "")
+	if code != 207 {
+		t.Fatalf("WebDAV 列目录失败：%d", code)
+	}
+	if strings.Contains(body, url.PathEscape("锁")) || strings.Contains(body, "锁") || strings.Contains(body, ".secret") {
+		t.Fatal("WebDAV 不能列出设了密码的目录和隐藏项")
+	}
+	if code, _ := dav("GET", esc("甲")+esc("锁")+"/a.txt", ""); code < 400 {
+		t.Fatalf("WebDAV 不能读设了密码的目录：%d", code)
+	}
+	if code, _ := dav("PUT", esc("乙")+"/old.txt", "new"); code < 400 || g.read("/乙/old.txt") != "old" {
+		t.Fatalf("没有删除权限时 WebDAV 不能覆盖已有文件：%d", code)
+	}
+	if code, _ := dav("MOVE", esc("甲")+"/p", ""); code < 400 {
+		t.Fatalf("WebDAV 也不能整个挪走下面有禁止规则的目录：%d", code)
 	}
 }
