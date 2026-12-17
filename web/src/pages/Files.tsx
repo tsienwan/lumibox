@@ -534,6 +534,10 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
         {meta?.header && !search && <section className="glass md-card" aria-label={t("目录说明")}><Md text={meta.header} /></section>}
         <section ref={box} className={"glass lb-filebox" + (sel.size > 0 && !search ? " has-selbar" : "")} aria-busy={loading}
           onContextMenu={onBlankMenu}
+          // 点列表里的空白处取消选中（点到文件、表头、按钮、勾选框、选中工具栏时不算）。
+          onClick={(e) => {
+            if (sel.size && !(e.target as HTMLElement).closest("[data-name], button, a, input, label, textarea, select, .selbar, .lb-gridbar, .lb-filehead, [role=columnheader]")) setSel(new Set());
+          }}
           onDragEnter={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDragging(true); } }}
           onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
           onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); }}
