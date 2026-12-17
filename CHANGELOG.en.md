@@ -4,6 +4,12 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.20
+
+- **Smoother playback of cloud-drive transcodes**: the server prefetches the next few segments in parallel, so playback keeps up even when the link to the drive is slow (for example Quark from a server abroad).
+- **Fixed low qualities of long videos not opening**: playlists over 2 MB (such as a 2.5-hour 270P) are no longer rejected.
+- **The player explains failures and slow loading** — such as an error from the drive or an unsupported codec — instead of spinning forever.
+
 ## v0.1.19
 
 - **Quark Drive (cookie) storages stay signed in**: Quark is contacted in the background every half hour so the cookie keeps being renewed, even when the storage isn't used for a long time.
