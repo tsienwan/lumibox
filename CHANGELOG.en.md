@@ -4,6 +4,13 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.13
+
+- **Vault auto-lock when idle**: encrypted storage can now set "Auto-lock when idle (minutes)". When set, viewing it on the web requires unlocking with your login password; after that long without activity it locks itself, hiding the contents behind an unlock form. You can also lock it right away with the lock button on the Files page. Unlocking applies only to the current browser's login. Uploads and downloads already in progress, background tasks, API tokens and MCP (AI operations) and WebDAV are not affected.
+- **Storage usage and quotas**: when editing a storage you can turn on "Show usage on the Storage page" and set limits for capacity and monthly operations; the Storage page shows progress bars that turn yellow and then red as you approach them. For Cloudflare R2, add a usage token with only the "Account Analytics: Read" permission to see the whole account's space used and this month's operations; the limits are pre-filled with the free tier. Cloud drives show space used and total capacity.
+- On phones, the upload menu no longer opens off-screen (on iPhone Safari only a blank edge was visible).
+- Button icons in empty states are no longer enlarged (this also affected the folder password unlock form).
+
 ## v0.1.12
 
 - In grid view, image thumbnails no longer cover the checkbox in the top-left corner.
