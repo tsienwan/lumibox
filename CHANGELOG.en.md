@@ -4,6 +4,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.25
+
+- **Fixed the video notice being squeezed on phones**: the slow-loading and playback-error notice now spans the width with "Got it" below, and no longer overlaps the spinner.
+- **Fixed "0s buffered" while playing**: when Safari on iOS doesn't report buffering, it's no longer shown; loading info is also hidden after a playback error.
+
 ## v0.1.24
 
 - **Video loading speed**: the player's bottom bar shows how loading is going, and it also appears under the spinner while waiting. Transcoded videos show bytes received per second and how many seconds are buffered ahead; videos the browser plays directly show the buffered seconds and, when the buffer is low, how many seconds of video load per second (above 1× playback won't stall).
