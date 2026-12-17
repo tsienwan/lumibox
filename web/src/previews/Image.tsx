@@ -1,4 +1,5 @@
 // 图片查看器：滚轮朝光标缩放、拖动、旋转、适应窗口、切换同目录图片、底部缩略条。HEIC/HEIF 在浏览器里解码。
+// 触屏上：两指捏合缩放，适应窗口时左右滑动切换上一张、下一张。
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type WheelEvent as RWheelEvent } from "react";
 import { ChevronLeft, ChevronRight, Expand, RotateCcw, RotateCw, ZoomIn, ZoomOut } from "lucide-react";
 import { useT } from "../i18n";
@@ -21,7 +22,10 @@ export default function Image({ item, url, downloadURL, siblings, urlOf, open }:
   const [view, setView] = useState<View>({ s: 1, x: 0, y: 0, r: 0 });
   const [fitted, setFitted] = useState(true);
   const stage = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ id: number; x: number; y: number; vx: number; vy: number } | null>(null);
+  const drag = useRef<{ id: number; x: number; y: number; vx: number; vy: number; touch: boolean; fitted: boolean } | null>(null);
+  // 屏幕上按着的手指；两根手指时是捏合缩放。
+  const pts = useRef(new Map<number, { x: number; y: number }>());
+  const pinch = useRef<{ d: number; s: number; mx: number; my: number; vx: number; vy: number } | null>(null);
 
   // 换图：普通图片直接用地址；HEIC 先下载再解码成 PNG。
   useEffect(() => {
@@ -90,25 +94,65 @@ export default function Image({ item, url, downloadURL, siblings, urlOf, open }:
     return () => el.removeEventListener("wheel", stop);
   }, []);
 
+  const peers = useMemo(() => sameKind(siblings, (it) => hasExt(it, imageExts)), [siblings]);
+  const idx = peers.findIndex((p) => p.name === item.name);
+  const go = (d: number) => { if (peers.length > 1 && idx >= 0) open(peers[(idx + d + peers.length) % peers.length].name); };
+
+  // 相对舞台中心的坐标。
+  const local = (x: number, y: number) => {
+    const r = stage.current?.getBoundingClientRect();
+    return r ? { x: x - r.left - r.width / 2, y: y - r.top - r.height / 2 } : { x: 0, y: 0 };
+  };
   const onDown = (e: RPointerEvent) => {
     if (e.button !== 0) return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
+    pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.current.size === 2) {
+      // 第二根手指落下：从拖动改成捏合。
+      const [a, b] = [...pts.current.values()];
+      const m = local((a.x + b.x) / 2, (a.y + b.y) / 2);
+      pinch.current = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, s: view.s, mx: m.x, my: m.y, vx: view.x, vy: view.y };
+      drag.current = null;
+      return;
+    }
+    if (pts.current.size > 2) return;
+    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, touch: e.pointerType === "touch", fitted };
   };
   const onMove = (e: RPointerEvent) => {
+    if (pts.current.has(e.pointerId)) pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const p = pinch.current;
+    if (p && pts.current.size >= 2) {
+      const [a, b] = [...pts.current.values()];
+      const m = local((a.x + b.x) / 2, (a.y + b.y) / 2);
+      const s = Math.min(maxScale, Math.max(minScale, p.s * (Math.hypot(a.x - b.x, a.y - b.y) / p.d)));
+      const k = s / p.s;
+      // 两指中点下的那一点跟着手指走。
+      setFitted(false);
+      setView((v) => ({ ...v, s, x: m.x - k * (p.mx - p.vx), y: m.y - k * (p.my - p.vy) }));
+      return;
+    }
     const d = drag.current;
     if (!d || d.id !== e.pointerId) return;
+    // 适应窗口时用手指横着滑是翻页，不拖动图片。
+    if (d.touch && d.fitted) return;
     setFitted(false);
     setView((v) => ({ ...v, x: d.vx + e.clientX - d.x, y: d.vy + e.clientY - d.y }));
   };
-  const onUp = (e: RPointerEvent) => { if (drag.current?.id === e.pointerId) drag.current = null; };
+  const onUp = (e: RPointerEvent) => {
+    pts.current.delete(e.pointerId);
+    if (pts.current.size < 2) pinch.current = null;
+    const d = drag.current;
+    if (d?.id !== e.pointerId) return;
+    drag.current = null;
+    if (d.touch && d.fitted && e.type === "pointerup") {
+      const dx = e.clientX - d.x, dy = e.clientY - d.y;
+      if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) go(dx < 0 ? 1 : -1);
+    }
+  };
 
   const rotate = (d: number) => { const r = (view.r + d + 360) % 360; if (fitted) fit(r); else setView((v) => ({ ...v, r })); };
   const actual = () => { setFitted(false); setView((v) => ({ ...v, s: 1, x: 0, y: 0 })); };
 
-  const peers = useMemo(() => sameKind(siblings, (it) => hasExt(it, imageExts)), [siblings]);
-  const idx = peers.findIndex((p) => p.name === item.name);
-  const go = (d: number) => { if (peers.length > 1 && idx >= 0) open(peers[(idx + d + peers.length) % peers.length].name); };
 
   // 键盘：+ - 缩放，0 适应窗口，1 原始大小，R 旋转。左右方向键由浮层处理。
   useEffect(() => {
@@ -165,7 +209,7 @@ export default function Image({ item, url, downloadURL, siblings, urlOf, open }:
         <div className="pv-strip" ref={strip} role="listbox" aria-label={t("同目录的图片")}>
           {peers.map((p) => (
             <button key={p.name} role="option" aria-selected={p.name === item.name} className={"pv-thumb" + (p.name === item.name ? " on" : "")} onClick={() => open(p.name)} title={p.name}>
-              {heicExts.includes(extOf(p.name)) ? <span className="pv-thumb-label">HEIC</span> : <img src={urlOf(p.name)} alt="" loading="lazy" draggable={false} />}
+              {heicExts.includes(extOf(p.name)) ? <span className="pv-thumb-label">HEIC</span> : <img src={urlOf(p.name)} alt="" loading="lazy" decoding="async" fetchPriority="low" draggable={false} />}
             </button>
           ))}
         </div>
