@@ -54,7 +54,7 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request, u *auth.Use
 	// 网盘自己给了缩略图的，从它那里取（又小又快）；否则从原图生成，只认常见的图片格式。
 	src := func(ctx context.Context) (io.ReadCloser, error) {
 		if it.Thumb != "" {
-			if rc, err := s.FS.HTTPRangeReader(it.Thumb, nil).ReadRange(ctx, 0, -1); err == nil && rc != nil {
+			if rc, err := s.FS.HTTPRangeReader(g, it.Thumb, nil).ReadRange(ctx, 0, -1); err == nil && rc != nil {
 				return rc, nil
 			}
 			// 网盘的缩略图取不到时，只有常见图片才退回原图（视频这类不能去读整个原文件）。

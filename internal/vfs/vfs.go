@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"path"
 	"runtime/debug"
 	"sort"
@@ -110,6 +111,15 @@ func (m *Manager) initMount(ctx context.Context, mt *Mount, r storageRow) {
 	}
 	d := info.New()
 	e := &env{m: m, id: r.id, info: info, config: r.config, log: m.log.With("storage", r.id, "driver", r.driver)}
+	if r.proxy != "" {
+		u, err := url.Parse(r.proxy)
+		if err != nil {
+			mt.Status, mt.Error = StatusError, "出口代理的地址格式不对"
+			return
+		}
+		mt.Proxy, mt.HTTP = u, newHTTPClient(u)
+		e.http = mt.HTTP
+	}
 	err := func() (err error) {
 		defer func() {
 			if p := recover(); p != nil {
@@ -127,6 +137,22 @@ func (m *Manager) initMount(ctx context.Context, mt *Mount, r storageRow) {
 		return
 	}
 	mt.Driver, mt.Status = d, StatusOK
+}
+
+// clientFor 返回路径所在存储的出站客户端：存储设了出口代理时走代理，否则用共用的。
+func (m *Manager) clientFor(p string) *http.Client {
+	if mt, _ := m.resolve(Clean(p)); mt != nil && mt.HTTP != nil {
+		return mt.HTTP
+	}
+	return m.http
+}
+
+// ProxyFor 返回路径所在存储的出口代理；没设时返回 nil。服务器代取这个存储的视频时也要走它。
+func (m *Manager) ProxyFor(p string) *url.URL {
+	if mt, _ := m.resolve(Clean(p)); mt != nil {
+		return mt.Proxy
+	}
+	return nil
 }
 
 // resolve 找到路径所在的存储和存储内路径。

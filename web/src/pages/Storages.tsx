@@ -193,6 +193,7 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
   const [mount, setMount] = useState(storage?.mount_path ?? "/" + t(driver.name).replace(/\s+/g, ""));
   const [remark, setRemark] = useState(storage?.remark ?? "");
   const [ttl, setTtl] = useState(String(storage?.cache_ttl ?? 60));
+  const [proxy, setProxy] = useState(storage?.proxy ?? "");
   const [disabled, setDisabled] = useState(storage?.disabled ?? false);
   const [limit, setLimit] = useState<number[]>(storage?.groups ?? []);
   const [limited, setLimited] = useState((storage?.groups ?? []).length > 0);
@@ -223,7 +224,7 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
       if (f.type === "number") config[f.name] = v === "" ? undefined : Number(v);
       else config[f.name] = v;
     }
-    const input: StorageInput = { mount_path: mount, driver: driver.slug, config, remark, icon, order: storage?.order ?? 0, cache_ttl: Number(ttl) || 0, disabled, groups: limited ? limit : [], quota };
+    const input: StorageInput = { mount_path: mount, driver: driver.slug, config, remark, icon, order: storage?.order ?? 0, cache_ttl: Number(ttl) || 0, disabled, groups: limited ? limit : [], quota, proxy: proxy.trim() };
     try {
       const s = storage ? await api.updateStorage(storage.id, input) : await api.createStorage(input);
       if (s.status === "error") toast(t("已保存，但存储没有加载成功：{err}", { err: t(s.error ?? "") }), "err");
@@ -307,6 +308,14 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
           <input type="checkbox" className="switch" checked={!disabled} onChange={(e) => setDisabled(!e.target.checked)} />
           <span style={{ fontWeight: 560 }}>{t("启用")}</span>
         </label>
+        {/* 只有走 HTTP 的对象存储和网盘会用它；SFTP、FTP、SMB 这类直接连接的协议用不上 */}
+        {(driver.category === "cloud" || driver.category === "object" || !!storage?.proxy) && (
+          <div className="field full">
+            <label htmlFor="proxy">{t("出口代理")}</label>
+            <input id="proxy" className="input mono" value={proxy} onChange={(e) => setProxy(e.target.value)} placeholder="socks5://192.0.2.10:1080" autoComplete="off" spellCheck={false} />
+            <span className="hint">{t("这个存储的所有出站请求（接口调用、服务器代取的下载和视频）都经这个代理发出，例如让它从线路更好的另一台服务器出去。支持 http、https、socks5、socks5h；不能带账号密码，请用只在内网开放的代理。留空表示直接连。")}</span>
+          </div>
+        )}
         <QuotaFields driver={driver} quota={quota} onChange={setQuota} />
         <fieldset className="field full fieldset">
           <legend className="label">{t("谁能访问")}</legend>

@@ -19,6 +19,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/access"
 	"github.com/tsienwan/lumibox/internal/auth"
 	"github.com/tsienwan/lumibox/internal/driver"
+	"github.com/tsienwan/lumibox/internal/offline"
 )
 
 // 网盘转码播放（清晰度切换）。
@@ -46,6 +47,22 @@ type videoCache struct {
 	m  map[string]videoCacheEntry
 
 	ahead segAheadCache // 预取的分片
+
+	proxied sync.Map // 出口代理地址 → 经这个代理代取视频的客户端
+}
+
+// videoClient 返回代取某个文件的视频用的客户端：文件所在的存储设了出口代理时也经代理去取
+// （网盘给的播放地址常常绑定取地址时的出口 IP，取地址和取分片必须走同一条路）。
+func (s *Server) videoClient(g string) *http.Client {
+	p := s.FS.ProxyFor(g)
+	if p == nil || s.Deps.VideoClient != nil { // 测试注入的客户端优先
+		return s.videoHTTP
+	}
+	if c, ok := s.videos.proxied.Load(p.String()); ok {
+		return c.(*http.Client)
+	}
+	c, _ := s.videos.proxied.LoadOrStore(p.String(), offline.SafeProxyClient(p, s.cfg.Dev))
+	return c.(*http.Client)
 }
 
 func (c *videoCache) get(k string) *driver.VideoSource {
@@ -155,7 +172,7 @@ func (s *Server) handleVideoPlay(w http.ResponseWriter, r *http.Request, u *auth
 		if !httpURL(src.URL) {
 			return errors.New("网盘没有返回可以播放的地址")
 		}
-		resp, err := s.videoFetch(r, src, src.URL, false)
+		resp, err := s.videoFetch(r, g, src, src.URL, false)
 		if err != nil {
 			return err
 		}
@@ -194,7 +211,7 @@ func (s *Server) handleVideoSeg(w http.ResponseWriter, r *http.Request, u *auth.
 	}
 	ck := g + "\x00" + key
 	// 顺带预取后面几个分片；这个分片已经预取（或正在预取）时等它取完直接给。
-	s.videos.ahead.ahead(ck, up, s.videoSegFetcher(src))
+	s.videos.ahead.ahead(ck, up, s.videoSegFetcher(g, src))
 	if r.Header.Get("Range") == "" {
 		if e := s.videos.ahead.get(ck, up); e != nil {
 			select {
@@ -218,7 +235,7 @@ func (s *Server) handleVideoSeg(w http.ResponseWriter, r *http.Request, u *auth.
 	defer cancel()
 	stall := time.AfterFunc(segIdle, cancel)
 	defer stall.Stop()
-	resp, err := s.videoFetch(r.WithContext(ctx), src, up, true)
+	resp, err := s.videoFetch(r.WithContext(ctx), g, src, up, true)
 	if err != nil {
 		if ctx.Err() != nil && r.Context().Err() == nil {
 			return &apiError{status: http.StatusGatewayTimeout, code: "upstream", msg: "网盘的播放地址没有响应，请稍后重试"}
@@ -269,8 +286,8 @@ func (s *Server) segURLer(userPath, g, key string, u *auth.User) func(string) st
 	}
 }
 
-// videoFetch 带着驱动要求的请求头取上游地址；passRange 时转发浏览器的 Range。
-func (s *Server) videoFetch(r *http.Request, src *driver.VideoSource, up string, passRange bool) (*http.Response, error) {
+// videoFetch 带着驱动要求的请求头取上游地址；passRange 时转发浏览器的 Range。g 是视频文件的全局路径。
+func (s *Server) videoFetch(r *http.Request, g string, src *driver.VideoSource, up string, passRange bool) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, up, nil)
 	if err != nil {
 		return nil, err
@@ -283,7 +300,7 @@ func (s *Server) videoFetch(r *http.Request, src *driver.VideoSource, up string,
 	if rg := r.Header.Get("Range"); passRange && rg != "" {
 		req.Header.Set("Range", rg)
 	}
-	resp, err := s.videoHTTP.Do(req)
+	resp, err := s.videoClient(g).Do(req)
 	if err != nil {
 		return nil, errors.New("连不上网盘的播放地址")
 	}

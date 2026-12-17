@@ -588,7 +588,7 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, g string, for
 	}
 	rr := l.Reader
 	if rr == nil {
-		rr = s.FS.HTTPRangeReader(l.URL, l.Header)
+		rr = s.FS.HTTPRangeReader(g, l.URL, l.Header)
 	}
 	size := l.Size
 	if size <= 0 {

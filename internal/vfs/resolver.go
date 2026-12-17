@@ -62,7 +62,7 @@ func (r *resolver) Open(ctx context.Context, p string, opt driver.OpenOptions) (
 	l := op.Link
 	if l.Reader == nil && l.URL != "" {
 		// 组合驱动在服务器端读数据：直链也转成按范围读取。
-		l.Reader = r.m.HTTPRangeReader(l.URL, l.Header)
+		l.Reader = r.m.HTTPRangeReader(p, l.URL, l.Header)
 	}
 	return l, nil
 }
@@ -196,11 +196,12 @@ func (m *Manager) RangeReaderFor(ctx context.Context, p string) (driver.RangeRea
 	if l.Reader != nil {
 		return l.Reader, l.Size, done, nil
 	}
-	return m.HTTPRangeReader(l.URL, l.Header), l.Size, done, nil
+	return m.HTTPRangeReader(p, l.URL, l.Header), l.Size, done, nil
 }
 
-// HTTPRangeReader 把直链适配成 RangeReader。
-func (m *Manager) HTTPRangeReader(u string, h http.Header) driver.RangeReader {
+// HTTPRangeReader 把直链适配成 RangeReader。p 是这个链接所属文件的全局路径：存储设了出口代理时经代理去取。
+func (m *Manager) HTTPRangeReader(p, u string, h http.Header) driver.RangeReader {
+	client := m.clientFor(p)
 	return driver.RangeReaderFunc(func(ctx context.Context, off, length int64) (io.ReadCloser, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 		if err != nil {
@@ -218,7 +219,7 @@ func (m *Manager) HTTPRangeReader(u string, h http.Header) driver.RangeReader {
 				req.Header.Set("Range", fmt.Sprintf("bytes=%d-", off))
 			}
 		}
-		resp, err := m.http.Do(req)
+		resp, err := client.Do(req)
 		if err != nil {
 			return nil, err
 		}

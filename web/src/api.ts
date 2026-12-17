@@ -31,7 +31,7 @@ export interface Field {
 export interface DriverInfo { slug: string; name: string; category: string; fields: Field[] }
 export interface Storage {
   id: number; mount_path: string; driver: string; config: Record<string, unknown>; secrets_set: string[];
-  remark: string; icon: string; order: number; cache_ttl: number; disabled: boolean; groups: number[]; quota?: Quota; status: string; error?: string;
+  remark: string; icon: string; order: number; cache_ttl: number; disabled: boolean; groups: number[]; quota?: Quota; proxy?: string; status: string; error?: string;
 }
 export type StorageInput = Omit<Storage, "id" | "secrets_set" | "status" | "error" | "quota"> & { quota?: Quota };
 /** 存储的额度设置。0 表示不设。 */

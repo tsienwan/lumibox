@@ -22,6 +22,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/meta"
 	"github.com/tsienwan/lumibox/internal/settings"
 	"github.com/tsienwan/lumibox/internal/share"
+	"github.com/tsienwan/lumibox/internal/vfs"
 )
 
 // fakeVideo 是只有一个视频文件、带两档转码的测试驱动。转码地址要带 X-Need 头才能取到。
@@ -301,5 +302,105 @@ func TestVideoQualityProxy(t *testing.T) {
 	code, out = admin.do("GET", "/api/v1/fs/video?path="+url.QueryEscape("/甲/本地.mp4"), nil)
 	if s, _ := out["streams"].([]any); code != 200 || len(s) != 0 {
 		t.Fatalf("不支持转码的存储应该返回空列表：%d %v", code, out)
+	}
+}
+
+// 存储设了出口代理：下载和转码视频都经代理去取；地址要合法，只换图标时不会把代理清掉。
+func TestStorageProxy(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/orig.mp4":
+			io.WriteString(w, "DATA")
+		case "/hd/master.m3u8":
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			io.WriteString(w, "#EXTM3U\n#EXTINF:4,\nseg0.ts\n#EXT-X-ENDLIST\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer up.Close()
+	var mu sync.Mutex
+	var seen []string
+	px := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !r.URL.IsAbs() {
+			http.Error(w, "not a proxy request", http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		seen = append(seen, r.URL.Path)
+		mu.Unlock()
+		out := r.Clone(r.Context())
+		out.RequestURI = ""
+		resp, err := http.DefaultTransport.RoundTrip(out)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		for k, v := range resp.Header {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(resp.StatusCode)
+		io.Copy(w, resp.Body)
+	}))
+	defer px.Close()
+	saw := func(p string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, s := range seen {
+			if s == p {
+				return true
+			}
+		}
+		return false
+	}
+
+	e := newEnv(t)
+	cfg := map[string]any{"upstream": up.URL}
+	for _, bad := range []string{"ftp://192.0.2.10:21", "socks5://u:p@192.0.2.10:1080", "http://192.0.2.10", "http://192.0.2.10:8080/path"} {
+		b := bad
+		if _, err := e.fs.CreateStorage(e.ctx, vfs.StorageInput{MountPath: "/坏", Driver: "test-video", Config: cfg, Proxy: &b}); err == nil {
+			t.Fatalf("不合法的出口代理应该被拒绝：%s", bad)
+		}
+	}
+	p := px.URL + "/"
+	v, err := e.fs.CreateStorage(e.ctx, vfs.StorageInput{MountPath: "/影", Driver: "test-video", Config: cfg, Proxy: &p})
+	if err != nil || v.Status != vfs.StatusOK || v.Proxy != px.URL {
+		t.Fatalf("设出口代理：%v %+v", err, v)
+	}
+	if got := e.read("/影/电影.mp4"); got != "DATA" || !saw("/orig.mp4") {
+		t.Fatalf("服务器代取下载应该经过代理：%q %v", got, seen)
+	}
+
+	// 转码视频的播放列表也经代理去取（开发模式不拦本机地址）。
+	db, _ := OpenDB(e.dir + "/data")
+	defer db.Close()
+	st, _ := settings.New(db)
+	metas, _ := meta.New(db)
+	signer, _ := linksign.New(e.sec)
+	srv := gateway.New(gateway.Config{Version: "test", DataDir: e.dir + "/data", Dev: true}, gateway.Deps{DB: db, Auth: e.auth, Access: e.acc, FS: e.fs, Settings: st,
+		Meta: metas, Signer: signer, Shares: share.New(db), Tasks: e.tasks, Transfer: e.xfer, Search: e.idx, Secrets: e.sec,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	admin := newClient(t, ts.URL)
+	admin.do("POST", "/api/v1/auth/login", map[string]string{"name": "admin", "password": "password1"})
+	resp, err := admin.c.Get(ts.URL + "/api/v1/fs/video/play?" + url.Values{"path": {"/影/电影.mp4"}, "key": {"hd"}}.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !saw("/hd/master.m3u8") {
+		t.Fatalf("转码播放列表应该经过代理：%d %v", resp.StatusCode, seen)
+	}
+
+	// 只换图标（不带 proxy）不清掉代理；传空串才清掉。
+	v, err = e.fs.UpdateStorage(e.ctx, v.ID, vfs.StorageInput{MountPath: "/影", Config: cfg, Icon: ""})
+	if err != nil || v.Proxy != px.URL {
+		t.Fatalf("不带 proxy 的修改不应该清掉代理：%v %q", err, v.Proxy)
+	}
+	empty := ""
+	if v, err = e.fs.UpdateStorage(e.ctx, v.ID, vfs.StorageInput{MountPath: "/影", Config: cfg, Proxy: &empty}); err != nil || v.Proxy != "" {
+		t.Fatalf("传空串应该清掉代理：%v %q", err, v.Proxy)
 	}
 }

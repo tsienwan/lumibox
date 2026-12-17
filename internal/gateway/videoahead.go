@@ -259,7 +259,8 @@ func mediaSegments(raw []byte, base string) []string {
 }
 
 // videoSegFetcher 返回带着驱动请求头去取上游地址的函数，给预取用。
-func (s *Server) videoSegFetcher(src *driver.VideoSource) func(ctx context.Context, u string) (*http.Response, error) {
+func (s *Server) videoSegFetcher(g string, src *driver.VideoSource) func(ctx context.Context, u string) (*http.Response, error) {
+	client := s.videoClient(g)
 	return func(ctx context.Context, u string) (*http.Response, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 		if err != nil {
@@ -270,6 +271,6 @@ func (s *Server) videoSegFetcher(src *driver.VideoSource) func(ctx context.Conte
 				req.Header.Add(k, v)
 			}
 		}
-		return s.videoHTTP.Do(req)
+		return client.Do(req)
 	}
 }

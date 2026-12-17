@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -38,6 +39,10 @@ type Mount struct {
 	Status   string
 	Error    string
 	CacheTTL time.Duration
+	// Proxy 不为空时，这个存储的出站请求（驱动的接口调用、服务器代取的下载和视频）都经这个代理发出；
+	// HTTP 是走这个代理的客户端。
+	Proxy *url.URL
+	HTTP  *http.Client
 }
 
 // StorageView 是存储在管理页上的样子：凭据字段不回显，只报告设置了没有。
@@ -54,6 +59,7 @@ type StorageView struct {
 	Disabled   bool           `json:"disabled"`
 	Groups     []int64        `json:"groups"` // 只有这些组能访问；空表示不按组限定
 	Quota      Quota          `json:"quota"`
+	Proxy      string         `json:"proxy"` // 出口代理，空表示直接连
 	Status     string         `json:"status"`
 	Error      string         `json:"error,omitempty"`
 }
@@ -70,6 +76,7 @@ type StorageInput struct {
 	Disabled  bool           `json:"disabled"`
 	Groups    []int64        `json:"groups"`
 	Quota     *Quota         `json:"quota,omitempty"` // 为空表示不修改（例如只换图标时）
+	Proxy     *string        `json:"proxy,omitempty"` // 为空表示不修改；空串表示不用代理
 }
 
 type storageRow struct {
@@ -83,6 +90,7 @@ type storageRow struct {
 	cacheTTL  int
 	disabled  bool
 	quota     string
+	proxy     string
 }
 
 func secretName(id int64, field string) string { return fmt.Sprintf("storage/%d/%s", id, field) }
@@ -102,7 +110,7 @@ func (m *Manager) ListStorages() ([]StorageView, error) {
 
 func (m *Manager) view(r storageRow) StorageView {
 	v := StorageView{ID: r.id, MountPath: r.mountPath, Driver: r.driver, Remark: r.remark, Icon: r.icon, Order: r.order,
-		CacheTTL: r.cacheTTL, Disabled: r.disabled, Config: map[string]any{}, SecretsSet: []string{}, Groups: m.storageGroups(r.id), Quota: parseQuota(r.quota)}
+		CacheTTL: r.cacheTTL, Disabled: r.disabled, Config: map[string]any{}, SecretsSet: []string{}, Groups: m.storageGroups(r.id), Quota: parseQuota(r.quota), Proxy: r.proxy}
 	var cfg map[string]any
 	json.Unmarshal([]byte(r.config), &cfg)
 	info, ok := driver.Lookup(r.driver)
@@ -135,7 +143,7 @@ func (m *Manager) view(r storageRow) StorageView {
 }
 
 func (m *Manager) loadRows() ([]storageRow, error) {
-	rs, err := m.db.Query(`SELECT id, mount_path, driver, config, remark, icon, sort_order, cache_ttl, disabled, quota FROM storages ORDER BY sort_order, mount_path`)
+	rs, err := m.db.Query(`SELECT id, mount_path, driver, config, remark, icon, sort_order, cache_ttl, disabled, quota, proxy FROM storages ORDER BY sort_order, mount_path`)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +152,7 @@ func (m *Manager) loadRows() ([]storageRow, error) {
 	for rs.Next() {
 		var r storageRow
 		var dis int
-		if err := rs.Scan(&r.id, &r.mountPath, &r.driver, &r.config, &r.remark, &r.icon, &r.order, &r.cacheTTL, &dis, &r.quota); err != nil {
+		if err := rs.Scan(&r.id, &r.mountPath, &r.driver, &r.config, &r.remark, &r.icon, &r.order, &r.cacheTTL, &dis, &r.quota, &r.proxy); err != nil {
 			return nil, err
 		}
 		r.disabled = dis != 0
@@ -156,8 +164,8 @@ func (m *Manager) loadRows() ([]storageRow, error) {
 func (m *Manager) loadRow(id int64) (storageRow, error) {
 	var r storageRow
 	var dis int
-	err := m.db.QueryRow(`SELECT id, mount_path, driver, config, remark, icon, sort_order, cache_ttl, disabled, quota FROM storages WHERE id = ?`, id).
-		Scan(&r.id, &r.mountPath, &r.driver, &r.config, &r.remark, &r.icon, &r.order, &r.cacheTTL, &dis, &r.quota)
+	err := m.db.QueryRow(`SELECT id, mount_path, driver, config, remark, icon, sort_order, cache_ttl, disabled, quota, proxy FROM storages WHERE id = ?`, id).
+		Scan(&r.id, &r.mountPath, &r.driver, &r.config, &r.remark, &r.icon, &r.order, &r.cacheTTL, &dis, &r.quota, &r.proxy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, errors.New("存储不存在")
 	}
@@ -299,8 +307,14 @@ func (m *Manager) CreateStorage(ctx context.Context, in StorageInput) (StorageVi
 	if in.Quota != nil {
 		quota = quotaJSON(*in.Quota)
 	}
-	res, err := m.db.Exec(`INSERT INTO storages(mount_path, driver, config, remark, icon, sort_order, cache_ttl, disabled, quota, created_at, updated_at)
-		VALUES (?, ?, '{}', ?, ?, ?, ?, ?, ?, ?, ?)`, mp, in.Driver, in.Remark, icon, in.Order, in.CacheTTL, b2i(in.Disabled), quota, now, now)
+	proxy := ""
+	if in.Proxy != nil {
+		if proxy, err = validProxy(*in.Proxy); err != nil {
+			return StorageView{}, err
+		}
+	}
+	res, err := m.db.Exec(`INSERT INTO storages(mount_path, driver, config, remark, icon, sort_order, cache_ttl, disabled, quota, proxy, created_at, updated_at)
+		VALUES (?, ?, '{}', ?, ?, ?, ?, ?, ?, ?, ?, ?)`, mp, in.Driver, in.Remark, icon, in.Order, in.CacheTTL, b2i(in.Disabled), quota, proxy, now, now)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return StorageView{}, errors.New("这个挂载路径已经有存储了")
@@ -364,8 +378,14 @@ func (m *Manager) UpdateStorage(ctx context.Context, id int64, in StorageInput) 
 	if in.Quota != nil {
 		quota = quotaJSON(*in.Quota)
 	}
-	_, err = m.db.Exec(`UPDATE storages SET mount_path = ?, config = ?, remark = ?, icon = ?, sort_order = ?, cache_ttl = ?, disabled = ?, quota = ?, updated_at = ? WHERE id = ?`,
-		mp, cfg, in.Remark, icon, in.Order, in.CacheTTL, b2i(in.Disabled), quota, time.Now().Unix(), id)
+	proxy := old.proxy
+	if in.Proxy != nil {
+		if proxy, err = validProxy(*in.Proxy); err != nil {
+			return StorageView{}, err
+		}
+	}
+	_, err = m.db.Exec(`UPDATE storages SET mount_path = ?, config = ?, remark = ?, icon = ?, sort_order = ?, cache_ttl = ?, disabled = ?, quota = ?, proxy = ?, updated_at = ? WHERE id = ?`,
+		mp, cfg, in.Remark, icon, in.Order, in.CacheTTL, b2i(in.Disabled), quota, proxy, time.Now().Unix(), id)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return StorageView{}, errors.New("这个挂载路径已经有存储了")
@@ -414,6 +434,7 @@ type env struct {
 	info   driver.Info
 	config string
 	log    *slog.Logger
+	http   *http.Client // 存储设了出口代理时用它
 }
 
 func (e *env) Config(dst any) error {
@@ -467,14 +488,52 @@ func (e *env) SaveSecret(field, value string) error {
 	return e.m.secrets.Put(secretName(e.id, field), []byte(value))
 }
 
-func (e *env) HTTP() *http.Client    { return e.m.http }
+func (e *env) HTTP() *http.Client {
+	if e.http != nil {
+		return e.http
+	}
+	return e.m.http
+}
 func (e *env) Logger() *slog.Logger  { return e.log }
 func (e *env) Limits() driver.Limits { return driver.Limits{UploadConcurrency: 3} }
 
+// validProxy 检查出口代理地址：只认 http、https、socks5、socks5h，要有主机和端口，不能带账号密码
+// （配置不是凭据库，放不了密码；代理请放在内网或只对本机开放）。返回规范化后的地址，空串表示不用代理。
+func validProxy(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", nil
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return "", errors.New("出口代理的地址格式不对")
+	}
+	switch u.Scheme {
+	case "http", "https", "socks5", "socks5h":
+	default:
+		return "", errors.New("出口代理只支持 http、https、socks5 和 socks5h")
+	}
+	if u.User != nil {
+		return "", errors.New("出口代理不能带账号密码，请用只在内网开放的代理")
+	}
+	if u.Hostname() == "" || u.Port() == "" {
+		return "", errors.New("出口代理要写明主机和端口，例如 socks5://192.0.2.10:1080")
+	}
+	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return "", errors.New("出口代理的地址只要协议、主机和端口")
+	}
+	return u.Scheme + "://" + u.Host, nil
+}
+
 // newHTTPClient 是驱动共用的出站客户端：连接和响应头有超时，响应体不限时（大文件要传很久）。
-func newHTTPClient() *http.Client {
+// proxy 不为空时所有请求都经它发出（存储单独设的出口代理），否则按环境变量里的代理。
+func newHTTPClient(proxy ...*url.URL) *http.Client {
+	pf := http.ProxyFromEnvironment
+	if len(proxy) > 0 && proxy[0] != nil {
+		pf = http.ProxyURL(proxy[0])
+	}
 	tr := &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
+		Proxy:                 pf,
 		DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		TLSHandshakeTimeout:   15 * time.Second,
 		ResponseHeaderTimeout: 60 * time.Second,
