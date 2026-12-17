@@ -1,7 +1,7 @@
 // 上传队列：同时传 3 个文件；大文件分片，可以暂停、继续、取消；显示速度。
 // 拖进来的文件夹用 webkitGetAsEntry 递归展开，先按层级建好子目录再上传。
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { CircleAlert, CircleCheck, CirclePause, LoaderCircle, Pause, Play, RotateCw, Upload, X } from "lucide-react";
+import { ChevronDown, ChevronUp, CircleAlert, CircleCheck, CirclePause, LoaderCircle, Pause, Play, RotateCw, Upload, X } from "lucide-react";
 import { api, upload, type UploadHandle } from "../../api";
 import { useT } from "../../i18n";
 import { join } from "../../paths";
@@ -265,18 +265,38 @@ export function UploadPanel({ ups, pause, resume, cancel, resolve, onClose }: {
   const speed = ups.reduce((s, u) => s + (u.state === "run" ? u.speed : 0), 0);
   const failed = ups.filter((u) => u.state === "err").length;
   const conflicts = ups.filter((u) => u.state === "err" && u.conflict).length;
+  const done = ups.filter((u) => u.state === "ok").length;
+  const allOK = !active.length && !failed && ups.every((u) => u.state === "ok" || u.state === "canceled");
+  const state = active.length ? "run" : failed ? "err" : "ok";
+  const pct = total ? Math.min(100, (loaded / total) * 100) : allOK ? 100 : 0;
+  // 全部传完、没有失败时，几秒后自动收起面板；鼠标停在上面或者展开看过列表就不自动关。
+  const touched = useRef(false);
+  const hover = useRef(false);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    if (!allOK) return;
+    const id = window.setTimeout(() => { if (!touched.current && !hover.current) close.current(); }, 5000);
+    return () => window.clearTimeout(id);
+  }, [allOK]);
   return (
-    <aside className="uploads glass" aria-label={t("上传")}>
+    <aside className={"uploads " + state + (min ? " min" : "")} aria-label={t("上传")}
+      onPointerEnter={() => { hover.current = true; }} onPointerLeave={() => { hover.current = false; }}>
       <div className="uploads-head">
-        {active.length ? <LoaderCircle className="spin" style={{ width: 16, height: 16 }} /> : failed ? <CircleAlert style={{ width: 16, height: 16, color: "var(--crit)" }} /> : <CircleCheck style={{ width: 16, height: 16, color: "var(--ok)" }} />}
-        <span className="grow">
-          {active.length ? t("正在上传 {n} 个文件", { n: active.length }) : failed ? t("{n} 个文件上传失败", { n: failed }) : t("上传完成")}
-          {active.length > 0 && <span className="muted num" style={{ fontWeight: 500, fontSize: 12, marginLeft: 8 }}>{fmtSize(loaded)} / {fmtSize(total)} · {fmtSpeed(speed)}</span>}
+        <span className="uploads-ic" aria-hidden="true">
+          {state === "run" ? <LoaderCircle className="spin" /> : state === "err" ? <CircleAlert /> : <CircleCheck />}
         </span>
-        <button className="icon-btn sm bare" onClick={() => setMin(!min)} aria-expanded={!min} aria-label={min ? t("展开") : t("收起")} title={min ? t("展开") : t("收起")}>
-          <span aria-hidden="true" style={{ fontSize: 15, lineHeight: 1 }}>{min ? "▴" : "▾"}</span>
+        <span className="uploads-title">
+          <b>{state === "run" ? t("正在上传 {n} 个文件", { n: active.length }) : state === "err" ? t("{n} 个文件上传失败", { n: failed }) : t("上传完成")}</b>
+          <span className="muted num">
+            {state === "run" ? `${fmtSize(loaded)} / ${fmtSize(total)} · ${fmtSpeed(speed)}` : t("{n} 个文件 · {size}", { n: done, size: fmtSize(total) })}
+          </span>
+        </span>
+        <button className="icon-btn sm bare" onClick={() => { touched.current = true; setMin(!min); }} aria-expanded={!min} aria-label={min ? t("展开") : t("收起")} title={min ? t("展开") : t("收起")}>
+          {min ? <ChevronUp /> : <ChevronDown />}
         </button>
-        {!active.length && <button className="icon-btn sm bare" onClick={onClose} aria-label={t("关闭")}><X /></button>}
+        {!active.length && <button className="icon-btn sm bare" onClick={onClose} aria-label={t("关闭")} title={t("关闭")}><X /></button>}
+        {state === "run" && <span className="uploads-total" role="progressbar" aria-label={t("总进度")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(pct)}><i style={{ width: pct + "%" }} /></span>}
       </div>
       {!min && conflicts > 1 && (
         <div className="uploads-conflicts">
@@ -313,7 +333,7 @@ export function UploadPanel({ ups, pause, resume, cancel, resolve, onClose }: {
                     <button className="btn sm" onClick={() => resolve("skip", [u.id])}>{t("跳过")}</button>
                   </div>
                 ) : u.state === "err" ? <span style={{ color: "var(--crit)", fontSize: 12 }}>{u.error}</span>
-                  : u.state !== "canceled" && <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(pct)} aria-label={u.name}><i style={{ width: pct + "%" }} /></div>}
+                  : u.state !== "canceled" && u.state !== "ok" && <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(pct)} aria-label={u.name}><i style={{ width: pct + "%" }} /></div>}
               </li>
             );
           })}

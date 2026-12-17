@@ -350,8 +350,20 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 .lb-drop { position: absolute; inset: 8px; z-index: 5; border-radius: 14px; border: 2px dashed color-mix(in srgb, var(--accent) 60%, transparent); background: color-mix(in srgb, var(--accent) 8%, transparent); display: grid; place-items: center; align-content: center; gap: 8px; color: var(--accent); font-weight: 600; pointer-events: none; animation: fade 0.15s both; }
 .lb-drop svg { width: 36px; height: 36px; }
 
-.uploads { position: fixed; right: 24px; bottom: 24px; z-index: 40; width: min(380px, calc(100vw - 32px)); max-height: 50vh; display: flex; flex-direction: column; overflow: hidden; background: var(--glass-strong); box-shadow: var(--shadow); animation: pop 0.25s var(--ease) both; }
-.uploads-head { display: flex; align-items: center; gap: 8px; padding: 12px 10px 12px 16px; border-bottom: 1px solid var(--border); font-weight: 650; }
+/* 上传面板：浮在页面上的独立卡片（不透明背景、明显的阴影），和文件列表的边框分开。 */
+.uploads { position: fixed; right: 24px; bottom: 24px; z-index: 40; width: min(380px, calc(100vw - 32px)); max-height: 50vh; display: flex; flex-direction: column; overflow: hidden;
+  border-radius: 18px; border: 1px solid var(--glass-edge); background: var(--popover); box-shadow: 0 12px 40px rgb(0 0 0 / 0.35), 0 2px 6px rgb(0 0 0 / 0.2); animation: pop 0.25s var(--ease) both; }
+.uploads-head { position: relative; display: flex; align-items: center; gap: 10px; padding: 10px 8px 10px 12px; }
+.uploads:not(.min) .uploads-head { border-bottom: 1px solid var(--border); }
+.uploads-ic { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; flex: none; background: var(--accent-soft); color: var(--accent); }
+.uploads-ic svg { width: 17px; height: 17px; }
+.uploads.ok .uploads-ic { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+.uploads.err .uploads-ic { background: color-mix(in srgb, var(--crit) 16%, transparent); color: var(--crit); }
+.uploads-title { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.uploads-title b { font-size: 14px; font-weight: 650; }
+.uploads-title .muted { font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.uploads-total { position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: transparent; }
+.uploads-total > i { display: block; height: 100%; background: var(--grad); transition: width 0.2s; }
 .uploads-list { overflow: auto; padding: 6px 0; }
 .up-item { padding: 8px 16px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .up-item .row { gap: 8px; }
@@ -489,7 +501,11 @@ h1, h2, h3 { letter-spacing: -0.02em; }
   .lb-filehead, .lb-file-row { grid-template-columns: 40px minmax(0, 1fr) 84px 40px; }
   .lb-filehead .c-time, .lb-file-row .c-time { display: none; }
   .form-grid { grid-template-columns: 1fr; }
-  .uploads { right: 16px; bottom: 76px; }
+  /* 手机上贴在底部导航栏上面、占满整个宽度（像音乐 App 的迷你播放条），盖住文件列表的底边，不和它的边框错开叠在一起。 */
+  .uploads { left: 0; right: 0; width: auto; bottom: calc(62px + env(safe-area-inset-bottom)); max-height: 45vh; border-radius: 18px 18px 0 0;
+    border-width: 1px 0 0; box-shadow: 0 -8px 28px rgb(0 0 0 / 0.3); animation: sheet-up 0.25s var(--ease) both; }
+  .uploads-head { padding: 10px 10px 10px 16px; }
+  .up-item { padding-left: 18px; padding-right: 18px; }
 }
 
 /* ====================================================================
@@ -1047,3 +1063,5 @@ img.site-logo { display: block; flex: none; object-fit: contain; }
 .keys-table tr:last-child td { border-bottom: 0; }
 .keys-table td:first-child { width: 42%; white-space: nowrap; }
 .keys-table kbd { display: inline-block; padding: 2px 7px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 6px; background: var(--hover); font: 600 12px/1.5 var(--mono); color: var(--text); }
+
+@keyframes sheet-up { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }

@@ -304,6 +304,7 @@ export default {
   "这里没有挂载存储，不能写入": "No storage is mounted here, so it can't be written to",
   "连不上服务器": "Can't reach the server",
   "退出登录": "Sign out",
+  "总进度": "Overall progress",
   "A 类操作（本月）": "Class A ops (this month)",
   "B 类操作（本月）": "Class B ops (this month)",
   "{n} 个对象": "{n} objects",
