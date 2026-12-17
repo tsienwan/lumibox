@@ -471,8 +471,10 @@ func (s *Server) trusted(a netip.Addr) bool {
 	return false
 }
 
+// secure 报告 Cookie 要不要带 Secure：对外地址是 https，或者这个请求本身是 https（直接 TLS，或反向代理说明是 https）。
+// 以前只看 TLS 和对外地址，经 TLS 反向代理访问、又没配对外地址时，登录 Cookie 不带 Secure。
 func (s *Server) secure(r *http.Request) bool {
-	return r.TLS != nil || strings.HasPrefix(s.cfg.PublicURL, "https://")
+	return httpsec.HTTPS(r) || strings.HasPrefix(s.cfg.PublicURL, "https://")
 }
 
 // ---- 响应 ----
