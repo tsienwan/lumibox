@@ -6,7 +6,7 @@ import { Select } from "../components/Select";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Artplayer from "artplayer";
 import type HlsType from "hls.js";
-import { Captions, ExternalLink, Gauge, SkipBack, SkipForward } from "lucide-react";
+import { Captions, CircleAlert, ExternalLink, Gauge, SkipBack, SkipForward } from "lucide-react";
 import type { VideoQuality } from "../api";
 import { currentLang, useT } from "../i18n";
 import { Menu, toast } from "../components/ui";
@@ -25,6 +25,19 @@ function loadPref(): number | null {
 function savePref(h: number) { try { localStorage.setItem(qualityKey, String(h)); } catch { /* 忽略 */ } }
 
 interface Level { index: number; height: number; bitrate: number }
+
+/** 播放出错时再请求一次同一个地址（只要 1 个字节），拿到服务器给的原因（例如网盘的播放地址返回了 403）；拿不到时返回空串。 */
+async function failReason(u: string, t: (s: string) => string): Promise<string> {
+  try {
+    const r = await fetch(u, { headers: { Range: "bytes=0-0" }, credentials: "same-origin" });
+    if (r.ok) { r.body?.cancel(); return ""; }
+    const j = await r.json().catch(() => null);
+    return j?.error?.message ? t(j.error.message) : "HTTP " + r.status;
+  } catch { return ""; }
+}
+
+/** 加载超过这么久还没缓冲到任何画面，就提示可能是线路慢。 */
+const slowAfter = 25_000;
 // 不在控制台打印 artplayer 的版本横幅。
 Artplayer.LOG_VERSION = false;
 
@@ -39,6 +52,15 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
   // 当前 HLS 来源里的多个码率；level 为 -1 表示自动。
   const [levels, setLevels] = useState<Level[]>([]);
   const [level, setLevel] = useState(-1);
+  // 播放失败的原因；slow 表示等了很久还没开始。都显示在播放器上，不让人对着转圈干等。
+  const [fail, setFail] = useState("");
+  const [slow, setSlow] = useState(false);
+  const slowTimer = useRef(0);
+  const watchSlow = (a: Artplayer) => {
+    window.clearTimeout(slowTimer.current);
+    setSlow(false);
+    slowTimer.current = window.setTimeout(() => { if (art.current === a && !(a.video.buffered.length > 0)) setSlow(true); }, slowAfter);
+  };
   const qualitiesRef = useRef(qualities);
   qualitiesRef.current = qualities;
   const subs = useMemo(() => findSubtitles(item.name, siblings), [item.name, siblings]);
@@ -56,7 +78,7 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
     if (!el) return;
     const isHls = extOf(item.name) === "m3u8";
     const theme = getComputedStyle(document.documentElement).getPropertyValue("--primary").trim() || "#4a7cf0";
-    setSource(""); setLevels([]); setLevel(-1); setQuals([]);
+    setSource(""); setLevels([]); setLevel(-1); setQuals([]); setFail("");
     const a = new Artplayer({
       container: el,
       url,
@@ -91,6 +113,15 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
                 if (hlsRef.current !== h) return;
                 setLevels(d.levels.map((l, index) => ({ index, height: l.height, bitrate: l.bitrate })).filter((l) => l.height > 0 || l.bitrate > 0));
               });
+              h.on(Hls.Events.ERROR, (_e, d) => {
+                // 分片取不到时 hls.js 会一直重试、不算致命错误，画面就一直转圈；有 HTTP 错误码时也把原因显示出来。
+                const code = (d.response as { code?: number } | undefined)?.code ?? 0;
+                if (hlsRef.current !== h || (!d.fatal && code < 400)) return;
+                const u = d.url || d.frag?.url || d.context?.url || src;
+                failReason(u, t).then((m) => {
+                  if (hlsRef.current === h) setFail(m || t("播放失败：{err}", { err: d.details }));
+                });
+              });
               h.loadSource(src);
               h.attachMedia(video);
               hlsRef.current = h;
@@ -104,6 +135,15 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
       },
     });
     art.current = a;
+    watchSlow(a);
+    a.on("video:canplay", () => { window.clearTimeout(slowTimer.current); setSlow(false); });
+    a.on("video:error", () => {
+      if (hlsRef.current || art.current !== a) return; // HLS 的错误由上面的 hls.js 报
+      const src = a.url;
+      failReason(src, t).then((m) => {
+        if (art.current === a && a.url === src) setFail(m || t("浏览器没法播放这个视频，可能是编码不受支持（例如 HEVC/H.265），可以换个清晰度或用外部播放器"));
+      });
+    });
     // 右键菜单里的“版本”项是带当前页面地址的外链，去掉，免得把路径带到第三方网站。
     try { a.contextmenu.remove("version"); } catch { /* 没有这一项 */ }
     // 设置面板关上时退回第一层，下次打开不会停在上次的子菜单（如“播放速度”）里。
@@ -155,6 +195,7 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
     return () => {
       alive = false;
       clearInterval(timer);
+      window.clearTimeout(slowTimer.current);
       save();
       hlsRef.current?.destroy();
       hlsRef.current = null;
@@ -171,6 +212,8 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
     hlsRef.current = null;
     setLevels([]); setLevel(-1);
     setSource(q ? q.key : "");
+    setFail("");
+    watchSlow(a);
     // artplayer 按 option.type 选解码方式；原画按扩展名判断。
     a.option.type = hls ? "m3u8" : "";
     a.switchQuality(q ? q.url : url).then(() => {
@@ -220,7 +263,18 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
 
   return (
     <div className="pv-video">
-      <div className="pv-video-box" ref={box} />
+      <div className="pv-video-stage">
+        <div className="pv-video-box" ref={box} />
+        {(fail || slow) && (
+          <div className={"pv-video-msg" + (fail ? " err" : "")} role={fail ? "alert" : "status"}>
+            <CircleAlert aria-hidden="true" />
+            <span>{fail || (quals.length
+              ? t("视频加载很慢：数据要从网盘经过服务器中转，原画码率高时会很慢。可以在右下角换个低一点的清晰度，或者用外部播放器。")
+              : t("视频加载很慢：数据要从网盘经过服务器中转，码率高时会很慢。可以试试用外部播放器。"))}</span>
+            {!fail && <button className="btn sm ghost" onClick={() => setSlow(false)}>{t("知道了")}</button>}
+          </div>
+        )}
+      </div>
       <div className="pv-bar">
         <button className="btn sm ghost" disabled={!prev} onClick={() => prev && open(prev.name)} title={prev?.name}><SkipBack />{t("上一集")}</button>
         <button className="btn sm ghost" disabled={!next} onClick={() => next && open(next.name)} title={next?.name}><SkipForward />{t("下一集")}</button>

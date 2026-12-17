@@ -151,7 +151,13 @@ button.pv-zoom:hover { background: var(--hover); color: var(--text); }
 
 /* ---------- 视频 ---------- */
 .pv-video { display: flex; flex-direction: column; min-height: 0; }
+.pv-video-stage { position: relative; flex: 1; min-height: 0; display: flex; }
 .pv-video-box { flex: 1; min-height: 0; background: #000; }
+/* 播放失败或加载太慢时浮在画面上方的说明（远端返回的原因按纯文本显示） */
+.pv-video-msg { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); z-index: 30; display: flex; align-items: center; gap: 10px; max-width: min(640px, calc(100% - 32px)); padding: 10px 14px; border-radius: 12px; background: var(--popover); border: 1px solid var(--glass-edge); color: var(--text); font-size: 13px; line-height: 1.5; box-shadow: var(--shadow-lg, 0 8px 24px rgba(0,0,0,.35)); }
+.pv-video-msg > svg { width: 18px; height: 18px; flex: none; color: var(--warn); }
+.pv-video-msg.err > svg { color: var(--crit); }
+.pv-video-msg .btn { flex: none; }
 .pv-video > .pv-bar { border-bottom: 0; border-top: 1px solid var(--glass-edge); background: var(--glass-strong); }
 .pv-video .menu { bottom: calc(100% + 8px); }
 
