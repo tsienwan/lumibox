@@ -102,7 +102,7 @@ export function PreviewDialog({ onClose, ...props }: PreviewProps & { onClose: (
             {choices.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
           </Select>
         )}
-        <a className="btn sm" href={downloadURL} download={item.name}><Download />{t("下载")}</a>
+        <a className="btn sm pv-dl" href={downloadURL} download={item.name} aria-label={t("下载")} title={t("下载")}><Download /><span className="pv-dl-label">{t("下载")}</span></a>
         <button ref={closeBtn} className="icon-btn" onClick={close} aria-label={t("关闭")} title={t("关闭")}><X /></button>
       </header>
       <main className="pv-body">

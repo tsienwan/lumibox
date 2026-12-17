@@ -221,9 +221,13 @@ button.pv-zoom:hover { background: var(--hover); color: var(--text); }
 
 /* ---------- 窄屏 ---------- */
 @media (max-width: 860px) {
-  .pv-top { flex-wrap: wrap; gap: 8px; padding: 8px 10px; }
-  .pv-title { flex-basis: calc(100% - 92px); }
-  .pv-picker { min-width: 0; flex: 1; }
+  /* 标题、上一个/下一个、下载、关闭都在一行：标题占剩下的宽度，下载只留图标；打开方式放到第二行 */
+  .pv-top { flex-wrap: wrap; gap: 6px; padding: 8px 8px 8px 12px; min-height: 56px; }
+  .pv-title { flex: 1 1 0; }
+  .pv-title b { font-size: 14px; }
+  .pv-picker { order: 10; min-width: 0; flex: 1 1 100%; max-width: none; }
+  .pv-top .pv-dl { width: 36px; height: 36px; padding: 0; justify-content: center; border-radius: 999px; }
+  .pv-dl .pv-dl-label { display: none; }
   .pv-text, .pv-sheet { margin: 8px; }
   .pv-md { margin: 8px; padding: 20px 18px; font-size: 14.5px; }
   .pv-audio { padding: 12px; }
