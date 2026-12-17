@@ -56,6 +56,7 @@ var (
 	errHTTPOnly         = errors.New("内置下载只支持 http(s) 地址")
 	errTooLarge         = errors.New("文件超过了大小上限")
 	errCancelled        = errors.New("下载已取消")
+	errStalled          = errors.New("对方长时间没有发来数据，下载已中止")
 )
 
 const maxRedirects = 5
@@ -202,7 +203,19 @@ func (h *HTTP) run(ctx context.Context, t *httpTask, u *url.URL, dir string) {
 	}
 }
 
-func (h *HTTP) download(ctx context.Context, t *httpTask, u *url.URL, dir string) error {
+// stallTimeout 是下载中允许多久收不到数据。对方发完响应头就不再发数据时，不能让任务一直挂在“下载中”。
+var stallTimeout = 2 * time.Minute
+
+func (h *HTTP) download(ctx context.Context, t *httpTask, u *url.URL, dir string) (err error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	watchdog := time.AfterFunc(stallTimeout, func() { cancel(errStalled) })
+	defer watchdog.Stop()
+	defer func() {
+		if err != nil && errors.Is(context.Cause(ctx), errStalled) {
+			err = errStalled
+		}
+	}()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return err
@@ -240,7 +253,7 @@ func (h *HTTP) download(ctx context.Context, t *httpTask, u *url.URL, dir string
 	if h.cfg.MaxSize > 0 {
 		body = io.LimitReader(resp.Body, h.cfg.MaxSize+1)
 	}
-	n, err := io.Copy(f, &progressReader{r: body, t: t})
+	n, err := io.Copy(f, &progressReader{r: body, t: t, kick: func() { watchdog.Reset(stallTimeout) }})
 	if err != nil {
 		return err
 	}
@@ -261,13 +274,17 @@ func (h *HTTP) download(ctx context.Context, t *httpTask, u *url.URL, dir string
 }
 
 type progressReader struct {
-	r io.Reader
-	t *httpTask
+	r    io.Reader
+	t    *httpTask
+	kick func() // 收到数据时调用，推迟“长时间没有数据”的判定
 }
 
 func (p *progressReader) Read(b []byte) (int, error) {
 	n, err := p.r.Read(b)
 	if n > 0 {
+		if p.kick != nil {
+			p.kick()
+		}
 		t := p.t
 		t.mu.Lock()
 		t.st.Done += int64(n)

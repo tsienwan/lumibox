@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSanitizeName(t *testing.T) {
@@ -227,5 +228,38 @@ func TestHTTPBlocksPrivate(t *testing.T) {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
 	if _, err := pub.client.Do(req); !errors.Is(err, errBlockedAddr) {
 		t.Fatalf("应该是 errBlockedAddr，得到 %v", err)
+	}
+}
+
+// 对方发完响应头、发了一点数据就不动了：超过 stallTimeout 没有新数据时任务失败，不会一直挂在“下载中”。
+func TestHTTPStall(t *testing.T) {
+	old := stallTimeout
+	stallTimeout = 300 * time.Millisecond
+	defer func() { stallTimeout = old }()
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "1000000")
+		_, _ = io.WriteString(w, "partial")
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	dir := t.TempDir()
+	h := newTestHTTP(HTTPConfig{})
+	id, err := h.Add(context.Background(), Source{URL: srv.URL + "/stall.bin"}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := waitStatus(t, h, id, func(s Status) bool { return s.State == Failed })
+	if st.Error != errStalled.Error() {
+		t.Fatalf("卡住的下载应该报“长时间没有数据”：%+v", st)
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 0 {
+		t.Fatalf("失败后不该留下半截文件：%v", ents)
 	}
 }

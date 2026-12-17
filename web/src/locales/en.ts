@@ -99,6 +99,7 @@ export default {
   "下载工具的响应太大": "The download tool's response is too large",
   "下载工具里找不到这个任务": "The task wasn't found in the download tool",
   "下载已取消": "Download cancelled",
+  "对方长时间没有发来数据，下载已中止": "The server stopped sending data for too long, so the download was stopped",
   "下载目录里同名文件太多": "Too many files with the same name in the download folder",
   "不允许连接本机、内网或保留地址": "Connecting to local, private or reserved addresses isn't allowed",
   "任务已经在 aria2 里被删除": "The task was removed in aria2",
