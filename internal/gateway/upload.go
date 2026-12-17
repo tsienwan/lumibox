@@ -168,6 +168,16 @@ type chunkReader struct {
 	cur *os.File
 }
 
+// Close 关掉正在读的分片文件。上传到一半失败时也要关，不然 Windows 上删不掉临时目录，文件句柄也会泄漏。
+func (c *chunkReader) Close() error {
+	if c.cur != nil {
+		err := c.cur.Close()
+		c.cur = nil
+		return err
+	}
+	return nil
+}
+
 func (c *chunkReader) Read(p []byte) (int, error) {
 	for {
 		if c.cur == nil {
@@ -216,11 +226,14 @@ func (s *Server) handleUploadComplete(w http.ResponseWriter, r *http.Request, u 
 			}
 		}
 	}
-	up := driver.Upload{Name: ses.name, Size: ses.size, Overwrite: ses.over, Reader: &chunkReader{dir: s.uploadDir(ses.id), n: ses.chunks}}
+	chunks := &chunkReader{dir: s.uploadDir(ses.id), n: ses.chunks}
+	defer chunks.Close()
+	up := driver.Upload{Name: ses.name, Size: ses.size, Overwrite: ses.over, Reader: chunks}
 	if ses.mtime > 0 {
 		up.ModTime = time.UnixMilli(ses.mtime)
 	}
 	it, err := s.FS.Put(r.Context(), ses.dir, up)
+	chunks.Close()
 	if err != nil {
 		if errors.Is(err, driver.ErrExists) {
 			return err
