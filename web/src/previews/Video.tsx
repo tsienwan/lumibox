@@ -117,6 +117,14 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
                 // 分片取不到时 hls.js 会一直重试、不算致命错误，画面就一直转圈；有 HTTP 错误码时也把原因显示出来。
                 const code = (d.response as { code?: number } | undefined)?.code ?? 0;
                 if (hlsRef.current !== h || (!d.fatal && code < 400)) return;
+                // 服务器发现这一档其实是整段视频（不是播放列表）时会转到视频地址，hls.js 解析不了，交给浏览器直接播。
+                if (d.details === Hls.ErrorDetails.MANIFEST_PARSING_ERROR) {
+                  h.destroy();
+                  hlsRef.current = null;
+                  video.src = src;
+                  video.play().catch(() => { /* 浏览器不让自动播放时等用户点 */ });
+                  return;
+                }
                 const u = d.url || d.frag?.url || d.context?.url || src;
                 failReason(u, t).then((m) => {
                   if (hlsRef.current === h) setFail(m || t("播放失败：{err}", { err: d.details }));

@@ -159,7 +159,14 @@ func (s *Server) handleVideoPlay(w http.ResponseWriter, r *http.Request, u *auth
 			return err
 		}
 		defer resp.Body.Close()
-		if raw, err = readPlaylist(resp.Body); err != nil {
+		// 网盘标成 HLS 的来源有时其实是整段视频（例如夸克低清晰度给的是 fMP4 文件）：
+		// 先看开头，不是播放列表就按视频文件代取，别把几百 MB 当播放列表去读。
+		br := bufio.NewReader(resp.Body)
+		if !isPlaylistResp(resp) && !looksLikePlaylist(br) {
+			http.Redirect(w, r, seg(src.URL), http.StatusFound)
+			return nil
+		}
+		if raw, err = readPlaylist(br); err != nil {
 			return err
 		}
 		base = resp.Request.URL.String()
@@ -287,6 +294,13 @@ func safeMediaType(ct string) string {
 		return mt
 	}
 	return "application/octet-stream"
+}
+
+// looksLikePlaylist 看开头是不是 #EXTM3U（允许 BOM 和空白），不消耗数据。
+func looksLikePlaylist(br *bufio.Reader) bool {
+	head, _ := br.Peek(64)
+	head = bytes.TrimPrefix(head, []byte("\xef\xbb\xbf"))
+	return bytes.HasPrefix(bytes.TrimLeft(head, " \t\r\n"), []byte("#EXTM3U"))
 }
 
 func readPlaylist(r io.Reader) ([]byte, error) {

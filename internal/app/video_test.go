@@ -61,6 +61,9 @@ func (f *fakeVideo) VideoSource(_ context.Context, _ driver.Ref, key string) (*d
 		}
 		pl.WriteString("#EXT-X-ENDLIST\n")
 		return &driver.VideoSource{URL: f.cfg.Upstream + "/", Playlist: []byte(pl.String()), Header: h, HLS: true}, nil
+	case "whole":
+		// 标成 HLS，其实是整段视频文件。
+		return &driver.VideoSource{URL: f.cfg.Upstream + "/whole.mp4", Header: h, HLS: true}, nil
 	case "sd":
 		// 驱动直接给出播放列表文本时，相对地址按 URL 解析。
 		return &driver.VideoSource{URL: f.cfg.Upstream + "/sd/", Playlist: []byte("#EXTM3U\n#EXTINF:4,\nseg0.ts\n#EXT-X-ENDLIST\n"), Header: h, HLS: true}, nil
@@ -80,6 +83,11 @@ func TestVideoSegAhead(t *testing.T) {
 		mu.Lock()
 		hits[r.URL.Path]++
 		mu.Unlock()
+		if r.URL.Path == "/whole.mp4" {
+			w.Header().Set("Content-Type", "video/mp4")
+			http.ServeContent(w, r, "whole.mp4", time.Time{}, strings.NewReader("\x00\x00\x00\x18ftypmp42"+strings.Repeat("v", 4<<20)))
+			return
+		}
 		w.Header().Set("Content-Type", "video/mp2t")
 		io.WriteString(w, "TS:"+r.URL.Path)
 	}))
@@ -149,6 +157,32 @@ func TestVideoSegAhead(t *testing.T) {
 	if hits["/long/seg8.ts"] != 1 || hits["/long/seg9.ts"] != 0 {
 		t.Fatalf("应该一直往后预取 4 个：%v", hits)
 	}
+	mu.Unlock()
+
+	// 标成 HLS 的来源其实是视频文件：不当播放列表读，转到视频代取地址，支持 Range。
+	noRedirect := *admin.c
+	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := noRedirect.Get(ts.URL + "/api/v1/fs/video/play?" + url.Values{"path": {"/影/电影.mp4"}, "key": {"whole"}}.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	loc := resp.Header.Get("Location")
+	if resp.StatusCode != http.StatusFound || !strings.HasPrefix(loc, "/api/v1/fs/video/seg?") {
+		t.Fatalf("视频文件应该转到代取地址：%d %q", resp.StatusCode, loc)
+	}
+	req, _ := http.NewRequest("GET", ts.URL+loc, nil)
+	req.Header.Set("Range", "bytes=4-11")
+	resp, err = admin.c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusPartialContent || string(b) != "ftypmp42" || resp.Header.Get("Content-Type") != "video/mp4" {
+		t.Fatalf("视频文件代取不对：%d %q %q", resp.StatusCode, b, resp.Header.Get("Content-Type"))
+	}
+	mu.Lock()
 }
 
 func TestVideoQualityProxy(t *testing.T) {
