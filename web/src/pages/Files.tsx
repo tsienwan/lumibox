@@ -10,7 +10,7 @@ import { api, archiveURL, saveContent, signedURL, type ApiError, type Item, type
 import { useT } from "../i18n";
 import { FileIcon } from "../fileicon";
 import { isArchive, join, parentOf, pathFromURL, urlFromPath } from "../paths";
-import { ContextMenu, Empty, Md, copyText, fmtSize, fmtTime, toast, toastErr, type CtxItem, Menu } from "../components/ui";
+import { ContextMenu, Empty, Md, Modal, copyText, fmtSize, fmtTime, toast, toastErr, type CtxItem, Menu } from "../components/ui";
 import { GridView, ListView, parseSort, sortItems, type DragHandlers, type SortState } from "../components/FileList";
 import { ShareDialog } from "../components/ShareDialog";
 import { BatchRenameDialog, CopyMoveDialog, DecompressDialog, DeleteDialog, NameDialog, OfflineDialog, TransferConfirm, UnlockForm } from "./files/dialogs";
@@ -35,7 +35,7 @@ function save(k: string, v: unknown) { try { localStorage.setItem(k, JSON.string
 type Dialog =
   | { kind: "mkdir" } | { kind: "rename"; item: Item } | { kind: "delete"; names: string[] }
   | { kind: "copy" | "move" | "batch" | "share"; names: string[] } | { kind: "offline" }
-  | { kind: "decompress"; name: string } | { kind: "archive"; item: Item } | { kind: "details"; item: Item } | { kind: "storage"; path: string; mode: "edit" | "icon" }
+  | { kind: "decompress"; name: string } | { kind: "archive"; item: Item } | { kind: "details"; item: Item } | { kind: "keys" } | { kind: "storage"; path: string; mode: "edit" | "icon" }
   | { kind: "xfer"; mode: "copy" | "move"; from: string; names: string[]; to: string; fromClip?: boolean };
 
 interface ArchivePreview { archive: string; item: Item; inner: string; siblings: Item[]; innerDir: string }
@@ -60,6 +60,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
   const [userView, setUserView] = useState<View | null>(() => load("lumibox.view"));
   const [sel, setSel] = useState<Set<string>>(new Set());
   const anchor = useRef<number>(-1);
+  const cursor = useRef<number>(-1); // Shift + 方向键连选时，当前移到了哪一项
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [arcPreview, setArcPreview] = useState<ArchivePreview | null>(null);
@@ -329,9 +330,58 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
   };
 
   // ---- 键盘 ----
+  const searchInput = useRef<HTMLInputElement>(null);
+  // moveCursor 用方向键在列表里移动：选中移到的那一项并把焦点放上去；按住 Shift 时从起点连选。
+  const moveCursor = (delta: number, extend: boolean) => {
+    if (!sorted.length) return;
+    const cur = anchor.current >= 0 && anchor.current < sorted.length ? anchor.current : -1;
+    const last = [...sel].map((n) => sorted.findIndex((x) => x.name === n)).filter((i) => i >= 0);
+    const from = extend && cursor.current >= 0 ? cursor.current : last.length ? (delta > 0 ? Math.max(...last) : Math.min(...last)) : cur;
+    const to = from < 0 ? (delta > 0 ? 0 : sorted.length - 1) : Math.min(sorted.length - 1, Math.max(0, from + delta));
+    cursor.current = to;
+    if (extend && cur >= 0) {
+      const [a, b] = [Math.min(cur, to), Math.max(cur, to)];
+      setSel(new Set(sorted.slice(a, b + 1).map((x) => x.name)));
+    } else {
+      anchor.current = to;
+      setSel(new Set([sorted[to].name]));
+    }
+    const name = sorted[to].name;
+    setFocusName(name);
+    requestAnimationFrame(() => {
+      const el = box.current?.querySelector<HTMLElement>(`[data-name="${CSS.escape(name)}"]`);
+      el?.scrollIntoView({ block: "nearest" });
+      el?.querySelector<HTMLElement>("button.link")?.focus({ preventScroll: true });
+    });
+  };
+  // 网格视图一行有几格：数第一行的格子。
+  const gridCols = () => {
+    const tiles = box.current?.querySelectorAll<HTMLElement>(".lb-tile");
+    if (!tiles || !tiles.length) return 1;
+    const top = tiles[0].offsetTop;
+    let n = 0;
+    for (const x of tiles) { if (x.offsetTop !== top) break; n++; }
+    return Math.max(1, n);
+  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (dialog || preview || ctx || arcPreview || (e.target as HTMLElement).closest("input:not([type=checkbox]), textarea, select, [role=dialog]")) return;
+      const bare = !e.ctrlKey && !e.metaKey && !e.altKey;
+      if (e.key === "/" && bare) { e.preventDefault(); searchInput.current?.focus(); return; }
+      if (e.key === "?" && !e.ctrlKey && !e.metaKey) { e.preventDefault(); setDialog({ kind: "keys" }); return; }
+      if ((e.key === "ArrowDown" || e.key === "ArrowUp" || (view === "grid" && (e.key === "ArrowLeft" || e.key === "ArrowRight"))) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        const step = view === "grid" && (e.key === "ArrowDown" || e.key === "ArrowUp") ? gridCols() : 1;
+        moveCursor(e.key === "ArrowDown" || e.key === "ArrowRight" ? step : -step, e.shiftKey);
+        return;
+      }
+      if ((e.key === "Backspace" && bare || e.key === "ArrowUp" && e.altKey) && path !== "/") { e.preventDefault(); nav(urlFromPath(parentOf(path))); return; }
+      // 焦点在按钮上时回车由按钮自己处理（名字按钮就是打开）。
+      if (e.key === "Enter" && bare && sel.size === 1 && !(e.target as HTMLElement).closest("button, a")) {
+        const it = sorted.find((x) => sel.has(x.name));
+        if (it) { e.preventDefault(); open(it); }
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") { e.preventDefault(); setSel(new Set(sorted.map((x) => x.name))); }
       else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "x" || e.key.toLowerCase() === "c") && sel.size) {
         // 页面上选中了文字时让浏览器照常复制文字。
@@ -355,7 +405,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [dialog, preview, ctx, arcPreview, sorted, sel, can, canPaste, clip, path]);
+  }, [dialog, preview, ctx, arcPreview, sorted, sel, can, canPaste, clip, path, view]);
 
   const single = selItems.length === 1 ? selItems[0] : null;
   const selFixed = selItems.some(fixed);
@@ -384,8 +434,9 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
         <div className="toolbar">
           <form className="searchbox" role="search" onSubmit={(e) => { e.preventDefault(); runSearch(query); }}>
             <Search aria-hidden="true" />
-            <input className="input" type="search" value={query} onChange={(e) => { setQuery(e.target.value); if (!e.target.value) setSearch(null); }}
-              placeholder={t("搜索当前目录")} aria-label={t("搜索当前目录及子目录")} />
+            <input ref={searchInput} className="input" type="search" value={query} onChange={(e) => { setQuery(e.target.value); if (!e.target.value) setSearch(null); }}
+              onKeyDown={(e) => { if (e.key === "Escape") { (e.target as HTMLInputElement).blur(); } }}
+              placeholder={t("搜索当前目录")} aria-label={t("搜索当前目录及子目录")} title={t("在当前目录及子目录里搜索，按回车开始；在列表里按 / 跳到这里")} />
           </form>
           <div className="seg" role="radiogroup" aria-label={t("视图")}>
             <button className={view === "list" ? "on" : ""} role="radio" aria-checked={view === "list"} onClick={() => setView("list")} aria-label={t("列表")} title={t("列表")}><ListIcon /></button>
@@ -525,6 +576,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
         onClose={() => setDialog(null)} />}
       {dialog?.kind === "batch" && <BatchRenameDialog dir={path} names={sorted.filter((x) => dialog.names.includes(x.name)).map((x) => x.name)}
         existing={sorted.map((x) => x.name)} goTasks={goTasks} onClose={() => { setDialog(null); watchTasks(); }} />}
+      {dialog?.kind === "keys" && <KeysDialog onClose={() => setDialog(null)} />}
       {dialog?.kind === "share" && <ShareDialog paths={dialog.names.map((n) => join(path, n))} onClose={() => setDialog(null)} />}
       {dialog?.kind === "offline" && <OfflineDialog dir={path} goTasks={goTasks} onClose={() => { setDialog(null); watchTasks(); }} />}
       {dialog?.kind === "decompress" && <DecompressDialog path={join(path, dialog.name)} dir={path} goTasks={goTasks} onClose={() => { setDialog(null); watchTasks(); }} />}
@@ -584,5 +636,23 @@ function SearchResults({ search, scope, onClose, onOpen, onReveal }: {
               </ul>
             )}
     </div>
+  );
+}
+
+/** 键盘快捷键一览（在文件页按 ? 打开）。 */
+function KeysDialog({ onClose }: { onClose: () => void }) {
+  const t = useT();
+  const rows: [string, string][] = [
+    ["↑ ↓", t("上下移动选中")], ["← →", t("网格视图里左右移动")], ["Shift + ↑ ↓", t("连选")],
+    ["Enter", t("打开选中的一项")], ["Backspace / Alt + ↑", t("返回上一级目录")],
+    ["Ctrl + A", t("全选")], ["Ctrl + C / X / V", t("复制、剪切、粘贴")], ["Delete", t("删除")], ["F2", t("重命名")],
+    ["Alt + Enter", t("详细信息")], ["Shift + F10", t("打开右键菜单")], ["/", t("跳到搜索框")], ["Esc", t("取消选中")], ["?", t("显示这个列表")],
+  ];
+  return (
+    <Modal title={t("键盘快捷键")} onClose={onClose} foot={<button className="btn primary" onClick={onClose}>{t("知道了")}</button>}>
+      <table className="keys-table">
+        <tbody>{rows.map(([k, v]) => <tr key={k}><td><kbd>{k}</kbd></td><td>{v}</td></tr>)}</tbody>
+      </table>
+    </Modal>
   );
 }
