@@ -4,6 +4,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.24
+
+- **Video loading speed**: the player's bottom bar shows how loading is going, and it also appears under the spinner while waiting. Transcoded videos show bytes received per second and how many seconds are buffered ahead; videos the browser plays directly show the buffered seconds and, when the buffer is low, how many seconds of video load per second (above 1× playback won't stall).
+
 ## v0.1.23
 
 - **Storage settings redesigned**: the form is split into Basics, Connection, Advanced, and Access and usage; the directory cache fits on one line; "Enable this storage" now sits next to Save at the bottom and explains that disabling unmounts it but keeps its settings.
