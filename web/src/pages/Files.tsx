@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import {
   ArrowLeft, ChevronRight, CircleAlert, ClipboardCopy, ClipboardPaste, Copy, CloudDownload, Download, Ellipsis, ExternalLink, Eye, FileArchive, FolderInput, FolderOpen,
   FolderPlus, FolderUp, House, LayoutGrid, Link as LinkIcon, List as ListIcon, LoaderCircle, LogIn, Pencil, PencilLine, RefreshCw, Search, Share2,
-  ImagePlus, Info, Scissors, Settings2, Trash2, Upload, UploadCloud,
+  ImagePlus, Info, ListChecks, Scissors, Settings2, Trash2, Upload, UploadCloud,
 } from "lucide-react";
 import { DetailsDialog } from "./files/DetailsDialog";
 import { api, archiveURL, saveContent, signedURL, type ApiError, type Item, type ListReply, type SearchHit } from "../api";
@@ -34,7 +34,7 @@ function save(k: string, v: unknown) { try { localStorage.setItem(k, JSON.string
 
 type Dialog =
   | { kind: "mkdir" } | { kind: "rename"; item: Item } | { kind: "delete"; names: string[] }
-  | { kind: "copy" | "move" | "batch" | "share"; names: string[] } | { kind: "offline" }
+  | { kind: "copy" | "move" | "batch"; names: string[] } | { kind: "share"; names: string[]; self?: boolean } | { kind: "offline" }
   | { kind: "decompress"; name: string } | { kind: "archive"; item: Item } | { kind: "details"; item: Item } | { kind: "keys" } | { kind: "storage"; path: string; mode: "edit" | "icon" }
   | { kind: "xfer"; mode: "copy" | "move"; from: string; names: string[]; to: string; fromClip?: boolean };
 
@@ -257,9 +257,46 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
 
   // ---- 右键菜单 ----
   const onMenu = useCallback((it: Item, x: number, y: number) => {
-    // 行上的菜单（“⋯”、右键）只作用于这一项，不改动选择；多选的操作在底部的操作条里。
-    setCtx({ x, y, names: [it.name] });
-  }, []);
+    // 在已经选中的几项之一上右键：菜单作用于全部选中的项（和桌面的文件管理器一样）；
+    // 在没选中的项上右键或点“⋯”：只作用于这一项，不改动选择。
+    setCtx({ x, y, names: sel.size > 1 && sel.has(it.name) ? [...sel] : [it.name] });
+  }, [sel]);
+
+  // 在列表空白处右键：当前目录的菜单（新建、上传、粘贴、全选、视图……）。
+  const onBlankMenu = (e: React.MouseEvent) => {
+    // 行和格子自己的右键菜单已经处理过（preventDefault）；输入框里保留浏览器的菜单。
+    if (e.defaultPrevented || search || (e.target as HTMLElement).closest("input, textarea, .selbar, [data-name]")) return;
+    e.preventDefault();
+    setCtx({ x: e.clientX, y: e.clientY, names: [] });
+  };
+  const dirMenuItems = (): CtxItem[] => {
+    const out: CtxItem[] = [];
+    const sep = () => out.push({ label: "", sep: true });
+    if (writable) {
+      out.push({ label: t("新建文件夹"), icon: <FolderPlus />, onClick: () => setDialog({ kind: "mkdir" }) });
+      out.push({ label: t("上传文件"), icon: <Upload />, onClick: () => fileInput.current?.click() });
+      out.push({ label: t("上传文件夹"), icon: <FolderUp />, onClick: () => dirInput.current?.click() });
+    }
+    if (can("offline")) out.push({ label: t("离线下载"), icon: <CloudDownload />, onClick: () => setDialog({ kind: "offline" }) });
+    sep();
+    if (canPaste && clip) out.push({ label: t("粘贴 {n} 项", { n: clip.names.length }), icon: <ClipboardPaste />, hint: "Ctrl+V", onClick: paste });
+    sep();
+    if (sorted.length) out.push({ label: t("全选"), icon: <ListChecks />, hint: "Ctrl+A", onClick: () => setSel(new Set(sorted.map((x) => x.name))) });
+    out.push(view === "list"
+      ? { label: t("网格视图"), icon: <LayoutGrid />, onClick: () => setView("grid") }
+      : { label: t("列表视图"), icon: <ListIcon />, onClick: () => setView("list") });
+    out.push({ label: t("刷新"), icon: <RefreshCw />, onClick: () => refresh(true) });
+    sep();
+    out.push({ label: t("复制这个目录的链接"), icon: <LinkIcon />, onClick: () => copyText(location.origin + urlFromPath(path), t("已复制链接")) });
+    if (!guest && path !== "/" && can("share")) out.push({ label: t("分享这个目录"), icon: <Share2 />, onClick: () => setDialog({ kind: "share", names: [], self: true }) });
+    const items: CtxItem[] = [];
+    for (const x of out) {
+      if (x.sep && (items.length === 0 || items[items.length - 1].sep)) continue;
+      items.push(x);
+    }
+    while (items.length > 0 && items[items.length - 1].sep) items.pop();
+    return items;
+  };
 
   const menuItems = (names: string[]): CtxItem[] => {
     const its = names.map((n) => byName.get(n)).filter((x): x is Item => !!x);
@@ -275,6 +312,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
         out.push({ label: t("复制链接"), icon: <LinkIcon />, onClick: () => copyText(location.origin + fileURL(one), t("已复制链接")) });
       }
     }
+    if (its.length > 1 && its.every((x) => !x.is_dir)) out.push({ label: t("下载 {n} 个文件", { n: its.length }), icon: <Download />, onClick: () => downloadAll(its) });
     sep();
     if (one && can("rename") && !anyFixed) out.push({ label: t("重命名"), icon: <Pencil />, onClick: () => setDialog({ kind: "rename", item: one }) });
     if (its.length > 1 && can("rename") && !anyFixed) out.push({ label: t("批量重命名"), icon: <PencilLine />, onClick: () => setDialog({ kind: "batch", names }) });
@@ -301,6 +339,15 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
     }
     while (items.length > 0 && items[items.length - 1].sep) items.pop();
     return items;
+  };
+
+  // 一次下载多个文件：逐个触发浏览器下载，间隔一点免得被当成弹窗拦掉。
+  const downloadAll = (its: Item[]) => {
+    its.forEach((it, i) => setTimeout(() => {
+      const a = document.createElement("a");
+      a.href = fileURL(it, true); a.download = it.name; a.rel = "noopener";
+      document.body.appendChild(a); a.click(); a.remove();
+    }, i * 400));
   };
 
   const rowMenu = (it: Item) => (
@@ -390,8 +437,8 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
       else if (e.key === "Delete" && sel.size && can("delete")) setDialog({ kind: "delete", names: [...sel] });
       else if (e.key === "Enter" && e.altKey && sel.size === 1) { const it = sorted.find((x) => sel.has(x.name)); if (it) { e.preventDefault(); setDialog({ kind: "details", item: it }); } }
       else if (e.key === "F2" && sel.size === 1 && can("rename")) { const it = sorted.find((x) => sel.has(x.name)); if (it && !fixed(it)) setDialog({ kind: "rename", item: it }); }
-      else if ((e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) && sel.size) {
-        // 焦点不在某一行上时，菜单出现在列表中间。
+      else if ((e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) && !search) {
+        // 焦点不在某一行上时，菜单出现在列表中间；什么都没选时是当前目录的菜单。
         e.preventDefault();
         const r = box.current?.getBoundingClientRect();
         setCtx({ x: r ? r.left + r.width / 2 - 90 : 200, y: r ? r.top + 80 : 200, names: [...sel] });
@@ -399,7 +446,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [dialog, preview, ctx, arcPreview, sorted, sel, can, canPaste, clip, path, view]);
+  }, [dialog, preview, ctx, arcPreview, sorted, sel, can, canPaste, clip, path, view, search]);
 
   const single = selItems.length === 1 ? selItems[0] : null;
   const selFixed = selItems.some(fixed);
@@ -460,6 +507,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
       <div className={"lb-content files-content" + (extras ? " has-extras" : "")}>
         {meta?.header && !search && <section className="glass md-card" aria-label={t("目录说明")}><Md text={meta.header} /></section>}
         <section ref={box} className={"glass lb-filebox" + (sel.size > 0 && !search ? " has-selbar" : "")} aria-busy={loading}
+          onContextMenu={onBlankMenu}
           onDragEnter={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDragging(true); } }}
           onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
           onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); }}
@@ -514,7 +562,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
       </div>
 
 
-      {ctx && <ContextMenu x={ctx.x} y={ctx.y} items={menuItems(ctx.names)} onClose={() => setCtx(null)} label={t("文件操作")} />}
+      {ctx && <ContextMenu x={ctx.x} y={ctx.y} items={ctx.names.length ? menuItems(ctx.names) : dirMenuItems()} onClose={() => setCtx(null)} label={ctx.names.length ? t("文件操作") : t("当前目录")} />}
 
       {pvItem && (
         <Suspense fallback={null}>
@@ -569,7 +617,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
       {dialog?.kind === "batch" && <BatchRenameDialog dir={path} names={sorted.filter((x) => dialog.names.includes(x.name)).map((x) => x.name)}
         existing={sorted.map((x) => x.name)} goTasks={goTasks} onClose={() => { setDialog(null); watchTasks(); }} />}
       {dialog?.kind === "keys" && <KeysDialog onClose={() => setDialog(null)} />}
-      {dialog?.kind === "share" && <ShareDialog paths={dialog.names.map((n) => join(path, n))} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "share" && <ShareDialog paths={dialog.self ? [path] : dialog.names.map((n) => join(path, n))} onClose={() => setDialog(null)} />}
       {dialog?.kind === "offline" && <OfflineDialog dir={path} goTasks={goTasks} onClose={() => { setDialog(null); watchTasks(); }} />}
       {dialog?.kind === "decompress" && <DecompressDialog path={join(path, dialog.name)} dir={path} goTasks={goTasks} onClose={() => { setDialog(null); watchTasks(); }} />}
       {dialog?.kind === "archive" && (
