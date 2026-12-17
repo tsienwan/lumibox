@@ -57,9 +57,12 @@ func (s *Service) runDecompress(ctx context.Context, h *task.Handle) error {
 		return err
 	}
 	dst := p.Dst
+	if err := s.Access.Decide(u, dst, access.Write); err != nil {
+		return err
+	}
 	if p.NewDir {
 		name := archiveBase(path.Base(p.Archive))
-		if _, err := s.FS.Mkdir(ctx, dst, name); err != nil && !errors.Is(err, driver.ErrExists) {
+		if err := s.mkdirChecked(ctx, u, dst, name); err != nil {
 			return err
 		}
 		dst = path.Join(dst, name)
@@ -84,7 +87,7 @@ func (s *Service) runDecompress(ctx context.Context, h *task.Handle) error {
 			}
 			next := path.Join(cur, seg)
 			if !made[next] {
-				if _, err := s.FS.Mkdir(ctx, cur, seg); err != nil && !errors.Is(err, driver.ErrExists) {
+				if err := s.mkdirChecked(ctx, u, cur, seg); err != nil {
 					return err
 				}
 				made[next] = true
@@ -125,6 +128,10 @@ func (s *Service) runDecompress(ctx context.Context, h *task.Handle) error {
 					h.AddDone(1, e.Size)
 					return nil
 				}
+			}
+			if err := s.checkTarget(u, path.Join(path.Dir(target), name), overwrite); err != nil {
+				h.Fail(e.Path, err)
+				return nil
 			}
 			rc, err := open()
 			if err != nil {

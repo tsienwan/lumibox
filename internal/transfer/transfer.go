@@ -150,17 +150,17 @@ func (s *Service) runCopy(ctx context.Context, h *task.Handle, move bool) error 
 				return nil
 			}
 			dstDir, name := dstOf(root, cur, p.Dst)
-			if err := s.Access.Decide(u, cur, access.Read); err != nil {
+			if err := s.checkSource(u, cur, srcAct); err != nil {
 				h.Fail(cur, err)
 				return vfs.ErrSkipDir
 			}
 			if it.IsDir {
-				if _, err := s.FS.Mkdir(ctx, dstDir, name); err != nil && !errors.Is(err, driver.ErrExists) {
+				if err := s.mkdirChecked(ctx, u, dstDir, name); err != nil {
 					h.Fail(cur, err)
 					return vfs.ErrSkipDir
 				}
 				h.AddDone(1, 0)
-			} else if _, err := s.copyFile(ctx, h, cur, dstDir, name, p.Conflict); err != nil {
+			} else if _, err := s.copyFile(ctx, h, u, cur, dstDir, name, p.Conflict); err != nil {
 				h.Fail(cur, err)
 			} else {
 				h.AddDone(1, 0)
@@ -188,31 +188,36 @@ func dstOf(root, cur, dst string) (string, string) {
 // 这样中途失败或取消时，已经搬过去的不会重复，没搬的还在原处。
 // 因为同名而跳过的文件保留在源里，源目录也就不删，并在任务里说明。
 func (s *Service) moveOne(ctx context.Context, h *task.Handle, u *auth.User, src, dst, conflict string) {
-	if _, err := s.FS.MoveWithin(ctx, src, dst); err == nil {
-		h.AddDone(1, 0)
-		return
-	} else if !errors.Is(err, driver.ErrNotSupported) {
-		h.Fail(src, err)
-		return
+	// 交给驱动整个搬走的前提：源和目标的子树里都没有会改变判定的规则，并且目标那里可以写。
+	// 否则逐项搬，每一项都重新判定，免得把禁止读、禁止移动的子目录一起带走，或者写进禁止写入的地方。
+	target := path.Join(dst, path.Base(src))
+	if s.Access.Uniform(u, src) && s.Access.Uniform(u, target) && s.Access.Decide(u, target, access.Write) == nil {
+		if _, err := s.FS.MoveWithin(ctx, src, dst); err == nil {
+			h.AddDone(1, 0)
+			return
+		} else if !errors.Is(err, driver.ErrNotSupported) {
+			h.Fail(src, err)
+			return
+		}
 	}
 	failedBefore := h.Failures()
 	kept := 0
 	root := path.Dir(src)
 	err := s.FS.Walk(ctx, src, func(cur string, it vfs.Item) error {
 		dstDir, name := dstOf(root, cur, dst)
-		if err := s.Access.Decide(u, cur, access.Read); err != nil {
+		if err := s.checkSource(u, cur, access.Move); err != nil {
 			h.Fail(cur, err)
 			return vfs.ErrSkipDir
 		}
 		if it.IsDir {
-			if _, err := s.FS.Mkdir(ctx, dstDir, name); err != nil && !errors.Is(err, driver.ErrExists) {
+			if err := s.mkdirChecked(ctx, u, dstDir, name); err != nil {
 				h.Fail(cur, err)
 				return vfs.ErrSkipDir
 			}
 			h.AddDone(1, 0)
 			return nil
 		}
-		skipped, err := s.copyFile(ctx, h, cur, dstDir, name, conflict)
+		skipped, err := s.copyFile(ctx, h, u, cur, dstDir, name, conflict)
 		switch {
 		case err != nil:
 			h.Fail(cur, err)
@@ -249,8 +254,38 @@ func (s *Service) moveOne(ctx context.Context, h *task.Handle, u *auth.User, src
 	}
 }
 
+// checkSource 判定源里的一项能不能读、能不能复制或移动。
+func (s *Service) checkSource(u *auth.User, p string, act access.Action) error {
+	if err := s.Access.Decide(u, p, access.Read); err != nil {
+		return err
+	}
+	return s.Access.Decide(u, p, act)
+}
+
+// checkTarget 判定能不能写到 target；覆盖已有文件还要有删除权限（和上传覆盖一样）。
+func (s *Service) checkTarget(u *auth.User, target string, overwrite bool) error {
+	if err := s.Access.Decide(u, target, access.Write); err != nil {
+		return err
+	}
+	if overwrite {
+		return s.Access.Decide(u, target, access.Delete)
+	}
+	return nil
+}
+
+// mkdirChecked 在 dir 下建子目录 name（已经有了也算成功），先判定能不能写到那里。
+func (s *Service) mkdirChecked(ctx context.Context, u *auth.User, dir, name string) error {
+	if err := s.checkTarget(u, path.Join(dir, name), false); err != nil {
+		return err
+	}
+	if _, err := s.FS.Mkdir(ctx, dir, name); err != nil && !errors.Is(err, driver.ErrExists) {
+		return err
+	}
+	return nil
+}
+
 // copyFile 复制一个文件；skipped 表示目标已有同名文件、按“跳过”没有复制。
-func (s *Service) copyFile(ctx context.Context, h *task.Handle, src, dstDir, name, conflict string) (skipped bool, err error) {
+func (s *Service) copyFile(ctx context.Context, h *task.Handle, u *auth.User, src, dstDir, name, conflict string) (skipped bool, err error) {
 	overwrite := false
 	if _, err := s.FS.Stat(ctx, path.Join(dstDir, name)); err == nil {
 		switch conflict {
@@ -261,6 +296,9 @@ func (s *Service) copyFile(ctx context.Context, h *task.Handle, src, dstDir, nam
 		default:
 			return true, nil
 		}
+	}
+	if err := s.checkTarget(u, path.Join(dstDir, name), overwrite); err != nil {
+		return false, err
 	}
 	// 同一存储内先试驱动自己的复制（不经过服务器）。
 	if !overwrite && path.Base(src) == name {

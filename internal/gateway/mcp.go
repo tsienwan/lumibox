@@ -754,6 +754,9 @@ var mcpTools = map[string]mcpTool{
 				if err := s.Access.Decide(c.User, g, access.Read); err != nil {
 					return nil, err
 				}
+				if err := s.mcpCheckTree(c, g); err != nil {
+					return nil, err
+				}
 				in.Paths = append(in.Paths, g)
 			}
 			sh, err := s.Shares.Create(c.User.ID, in, auth.HashPassword)
@@ -947,10 +950,16 @@ func (s *Server) mcpTransfer(c *auth.MCPCredential, args json.RawMessage, move b
 	if err != nil {
 		return nil, err
 	}
+	if err := s.mcpCheckPassword(c, dst); err != nil {
+		return nil, err
+	}
 	var src []string
 	for _, p := range a.Paths {
 		g, err := s.mcpPath(c, p, act)
 		if err != nil {
+			return nil, err
+		}
+		if err := s.mcpCheckTree(c, g); err != nil {
 			return nil, err
 		}
 		src = append(src, g)
@@ -975,6 +984,23 @@ func (s *Server) mcpCheckPassword(c *auth.MCPCredential, dir string) error {
 	}
 	if s.Meta.Resolve(dir).PasswordHash != "" {
 		return errors.New("这个目录设了访问密码，MCP 不能访问")
+	}
+	return nil
+}
+
+// mcpCheckTree 是 checkTree 的 MCP 版：整棵子树里只要有设了密码的目录，非管理员就不能复制、移动或分享它。
+func (s *Server) mcpCheckTree(c *auth.MCPCredential, g string) error {
+	if c.User.IsAdmin() {
+		return nil
+	}
+	if err := s.mcpCheckPassword(c, path.Dir(g)); err != nil {
+		return err
+	}
+	if err := s.mcpCheckPassword(c, g); err != nil {
+		return err
+	}
+	if len(s.Meta.LockedUnder(g)) > 0 {
+		return errors.New("这个目录里有设了访问密码的子目录，MCP 不能整个复制、移动或分享它")
 	}
 	return nil
 }

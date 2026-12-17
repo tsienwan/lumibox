@@ -347,6 +347,39 @@ func (e *Engine) Decide(u *auth.User, p string, act Action) error {
 	return ErrDenied
 }
 
+// Uniform 报告 p 下面（不含 p 本身）有没有会让判定结果和 p 不一样的东西：适用于这个用户的规则、按组限定的存储、
+// 或者令牌限定在更深的目录。没有时，对 p 的判定就代表了整棵子树，可以把整个目录交给驱动一次搬走；
+// 有时调用方要逐项判定。
+func (e *Engine) Uniform(u *auth.User, p string) bool {
+	if u == nil {
+		return false
+	}
+	p = path.Clean("/" + p)
+	under := func(x string) bool { x = path.Clean("/" + x); return x != p && covers(p, x) }
+	if l := u.Limit; l != nil && under(l.Path) {
+		return false
+	}
+	if under(u.Root) {
+		return false
+	}
+	if u.IsAdmin() {
+		return true
+	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	for _, m := range e.mounts {
+		if len(m.groups) > 0 && under(m.path) {
+			return false
+		}
+	}
+	for _, r := range e.rules {
+		if under(r.Path) && e.applies(r, u) {
+			return false
+		}
+	}
+	return true
+}
+
 // CanSee 报告用户能不能在列表里看到路径 p：能 list 它，或者它下面有能 list 的路径（用来走到深处被授权的目录）。
 func (e *Engine) CanSee(u *auth.User, p string) bool {
 	if e.Decide(u, p, List) == nil {

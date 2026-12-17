@@ -198,6 +198,26 @@ func (s *Server) checkPassword(r *http.Request, u *auth.User, dir string) error 
 	return errPasswordRequired
 }
 
+// checkTree 检查一个文件或目录整棵子树上的目录密码：它自己所在的目录、它自己（目录时），以及下面每个设了密码的目录。
+// 复制、移动、解压、分享会把整个目录带走，只查顶层的话，下面加了密码的目录就被绕过去了。
+func (s *Server) checkTree(r *http.Request, u *auth.User, g string) error {
+	if u.IsAdmin() {
+		return nil
+	}
+	if err := s.checkPassword(r, u, path.Dir(g)); err != nil {
+		return err
+	}
+	if err := s.checkPassword(r, u, g); err != nil {
+		return err
+	}
+	for _, d := range s.Meta.LockedUnder(g) {
+		if err := s.checkPassword(r, u, d); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Server) handleUnlock(w http.ResponseWriter, r *http.Request, u *auth.User) error {
 	var in struct {
 		Path     string `json:"path"`
@@ -753,10 +773,16 @@ func (s *Server) submitCopy(w http.ResponseWriter, r *http.Request, u *auth.User
 	if err != nil {
 		return err
 	}
+	if err := s.checkPassword(r, u, dst); err != nil {
+		return err
+	}
 	var src []string
 	for _, p := range in.Src {
 		g, err := s.userPath(u, p, act)
 		if err != nil {
+			return err
+		}
+		if err := s.checkTree(r, u, g); err != nil {
 			return err
 		}
 		src = append(src, g)
@@ -839,8 +865,14 @@ func (s *Server) handleDecompress(w http.ResponseWriter, r *http.Request, u *aut
 	if !archive.Supported(src) {
 		return archive.ErrUnsupported
 	}
+	if err := s.checkPassword(r, u, path.Dir(src)); err != nil {
+		return err
+	}
 	dst, err := s.userPath(u, in.Dst, access.Write)
 	if err != nil {
+		return err
+	}
+	if err := s.checkPassword(r, u, dst); err != nil {
 		return err
 	}
 	id, err := s.Tasks.Submit(transfer.KindDecompress, u.ID, "解压 "+path.Base(src)+" → "+access.Strip(u, dst),

@@ -195,6 +195,21 @@ func (s *Store) Delete(p string) error {
 	return s.reload()
 }
 
+// LockedUnder 返回 p 下面（不含 p 本身）设了目录密码的路径。复制、移动、分享整个目录时要逐个核对这些密码。
+func (s *Store) LockedUnder(p string) []string {
+	p = path.Clean("/" + p)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []string
+	for k, m := range s.m {
+		if m.Password != nil && k != p && (p == "/" || strings.HasPrefix(k, p+"/")) {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // Resolve 计算全局路径 p 上实际生效的元信息（逐字段继承）。
 func (s *Store) Resolve(p string) *Effective {
 	p = path.Clean("/" + p)

@@ -1156,6 +1156,7 @@ export default {
   "有效期要晚于现在": "The expiry must be in the future",
   "没有这个设置分区": "No such settings section",
   "这个目录设了访问密码，MCP 不能访问": "This folder is password-protected and can't be accessed over MCP",
+  "这个目录里有设了访问密码的子目录，MCP 不能整个复制、移动或分享它": "This folder contains password-protected subfolders, so it can't be copied, moved or shared as a whole over MCP",
   "这是一个目录，请用 list_directory": "This is a directory; use list_directory",
   "不能播放目录": "Can't play a folder",
   "剪切": "Cut",
