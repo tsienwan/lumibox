@@ -4,6 +4,33 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.9
+
+**Security** (please update soon)
+
+- **Copy, move, extract and share now check subfolder passwords**: previously only the top folder was checked, so a password-protected subfolder could be copied, moved, extracted or shared as part of its parent. Now every password-protected folder in the tree must be unlocked first (admins are exempt).
+- **Shares follow the creator's permissions at every level**: subfolders and files the creator can't see (denied by rules or hidden) are not visible or downloadable through the share either.
+- **WebDAV respects folder passwords and hide rules**: WebDAV has no way to enter a folder password, so non-admins no longer see password-protected folders there, and hidden files are no longer listed. Overwriting an existing file with PUT requires delete permission.
+- **Folders with separately restricted subfolders can't be renamed, moved or deleted as a whole**: when a subfolder is denied by a rule or a mount is limited to some groups, renaming or deleting the parent would also change content others can't see, so it's now refused with an explanation. Copy and move are checked item by item.
+- **Share access counts cover every public endpoint** (open, list, preview, download), counted once per IP per 30 minutes, so the access limit can no longer be bypassed.
+- **A successful login no longer resets the failure count**: someone with an account can no longer use their own logins to keep guessing other people's passwords.
+- Session cookies are marked Secure behind an HTTPS reverse proxy too, and the backup-restore passphrase is now sent in a request header instead of the URL, so it no longer shows up in addresses and logs.
+
+**Stability**
+
+- The built-in HTTP offline download aborts with an error after 2 minutes without data instead of hanging and holding a download slot.
+- Search-index updates after writes go through a bounded queue, so bulk operations no longer start thousands of background jobs at once.
+- A failed chunked upload now closes the chunk file it was reading.
+
+**Usability**
+
+- **Sign out**: click your avatar or name at the bottom of the sidebar to open the menu; Settings → Account also has "Sign out".
+- **Uploads** keep running when you leave the Files page (to view tasks, shares or settings), and the progress panel stays. When a file with the same name exists you can choose Replace / Keep both / Skip; Keep both saves it as "name (1).ext".
+- **On phones and tablets a single tap opens** folders and files; in the image viewer you can pinch to zoom and swipe left or right for the previous or next image.
+- **Keyboard**: arrow keys move the selection (Shift extends it), Enter opens, Backspace goes up a level, / jumps to the search box, ? lists all shortcuts; Tab no longer escapes from dialogs to the page behind them.
+- The file list refreshes by itself when copy, move, extract and other background tasks finish, and switching folders quickly no longer shows the previous folder's contents.
+- The grid view only renders what's visible, so folders with thousands of files stay smooth.
+
 ## v0.1.8
 
 - **Security update**: built with Go 1.26.12, with golang.org/x/net and go-jose (used to verify single sign-on) upgraded to fix their newly disclosed vulnerabilities (GO-2026-7049, GO-2026-7051, GO-2026-7052, GO-2026-6810, GO-2026-6812, GO-2026-6813). Please update soon.
