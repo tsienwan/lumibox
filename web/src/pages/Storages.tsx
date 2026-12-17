@@ -274,9 +274,18 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
 
   return (
     <Modal wide title={storage ? t("编辑存储") : t("添加{name}", { name: t(driver.name) })} onClose={onClose} onBack={onBack} backLabel={t("重新选择存储类型")} foot={<>
+      {/* 停用的存储不挂载、文件不显示，但设置和凭据都留着，随时能再打开。 */}
+      <label className="foot-switch" title={t("停用后这个存储不挂载、文件不显示，设置和凭据都保留，随时可以再启用")}>
+        <input type="checkbox" className="switch" checked={!disabled} onChange={(e) => setDisabled(!e.target.checked)} />
+        <span className="col" style={{ gap: 0 }}>
+          <span style={{ fontWeight: 560 }}>{t("启用这个存储")}</span>
+          <span className="muted" style={{ fontSize: 12 }}>{disabled ? t("停用中：不挂载，文件不显示") : t("关掉后不挂载，设置会保留")}</span>
+        </span>
+      </label>
       <button className="btn primary" disabled={busy || !mount.startsWith("/") || (limited && !limit.length)} onClick={save}>{t("保存")}</button>
     </>}>
       <div className="form-grid">
+        <h3 className="form-sec first">{t("基本信息")}</h3>
         <div className="field">
           <label htmlFor="mp">{t("挂载路径")}<span className="req">*</span></label>
           <input id="mp" className="input mono" value={mount} onChange={(e) => setMount(e.target.value)} spellCheck={false} />
@@ -295,19 +304,20 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
           </button>
           {iconOpen && <IconPicker value={icon} slug={driver.slug} typeNames={typeNames} onChange={setIcon} />}
         </div>
+        {driver.fields.length > 0 && <h3 className="form-sec">{t("连接设置")}</h3>}
         {driver.fields.map(input)}
         {!storage && genFields.length > 0 && (
           <div className="note warn full"><TriangleAlert /><span>{t("{names}保存后不再显示，服务器也找不回来。请先复制下来，存进密码管理器之类安全的地方：丢了就再也解不开这些数据。", { names: genFields.map((f) => t(f.label)).join(t("、")) })}</span></div>
         )}
-        <div className="field">
-          <label htmlFor="ttl">{t("目录缓存（秒）")}</label>
-          <input id="ttl" className="input" type="number" min={0} value={ttl} onChange={(e) => setTtl(e.target.value)} />
-          <span className="hint">{t("0 表示不缓存")}</span>
+        <h3 className="form-sec">{t("高级")}</h3>
+        <div className="field full">
+          <label htmlFor="ttl">{t("目录缓存")}</label>
+          <div className="inline-num">
+            <input id="ttl" className="input" type="number" min={0} value={ttl} onChange={(e) => setTtl(e.target.value)} />
+            <span>{t("秒")}</span>
+            <span className="hint">{t("0 表示不缓存")}</span>
+          </div>
         </div>
-        <label className="row" style={{ gap: 12, cursor: "pointer", alignSelf: "end", paddingBottom: 8 }}>
-          <input type="checkbox" className="switch" checked={!disabled} onChange={(e) => setDisabled(!e.target.checked)} />
-          <span style={{ fontWeight: 560 }}>{t("启用")}</span>
-        </label>
         {/* 只有走 HTTP 的对象存储和网盘会用它；SFTP、FTP、SMB 这类直接连接的协议用不上 */}
         {(driver.category === "cloud" || driver.category === "object" || !!storage?.proxy) && (
           <div className="field full">
@@ -316,6 +326,7 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
             <span className="hint">{t("这个存储的所有出站请求（接口调用、服务器代取的下载和视频）都经这个代理发出，例如让它从线路更好的另一台服务器出去。支持 http、https、socks5、socks5h；不能带账号密码，请用只在内网开放的代理。留空表示直接连。")}</span>
           </div>
         )}
+        <h3 className="form-sec">{t("访问和用量")}</h3>
         <QuotaFields driver={driver} quota={quota} onChange={setQuota} />
         <fieldset className="field full fieldset">
           <legend className="label">{t("谁能访问")}</legend>
