@@ -1257,3 +1257,9 @@ body:has(.m-selbar) .lb-tabbar { visibility: hidden; }
 .m-act:disabled, .m-act[aria-disabled] { opacity: 0.38; cursor: default; pointer-events: none; }
 .m-act.danger { color: var(--crit); }
 .m-act:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* ---- iPhone 上点到字号小于 16px 的输入框时 Safari 会自动放大页面：手机和触屏上一律用 16px ----
+   不靠禁止缩放的 viewport 设置，用户仍能双指缩放。:not() 叠起来的选择器比单个类名优先，覆盖各处单独写的小字号（包括后加载的预览样式）。 */
+@media (max-width: 860px), (hover: none) and (pointer: coarse) {
+  input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]), select, textarea { font-size: 16px; }
+}
