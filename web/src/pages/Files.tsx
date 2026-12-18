@@ -17,7 +17,7 @@ import { BatchRenameDialog, CopyMoveDialog, DecompressDialog, DeleteDialog, Name
 import { useVaultIdle } from "./files/vault";
 import { DRAG_TYPE, setClip, useClip } from "./files/clipboard";
 import { ArchiveView } from "./files/ArchiveView";
-import { collectDrop, fromDirInput, useUploadsContext, type PendingFile } from "./files/uploads";
+import { canPickFolder, collectDrop, fromDirInput, useUploadsContext, type PendingFile } from "./files/uploads";
 
 export { pathFromURL, urlFromPath };
 
@@ -295,7 +295,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
     if (writable) {
       out.push({ label: t("新建文件夹"), icon: <FolderPlus />, onClick: () => setDialog({ kind: "mkdir" }) });
       out.push({ label: t("上传文件"), icon: <Upload />, onClick: () => fileInput.current?.click() });
-      out.push({ label: t("上传文件夹"), icon: <FolderUp />, onClick: () => dirInput.current?.click() });
+      if (canPickFolder) out.push({ label: t("上传文件夹"), icon: <FolderUp />, onClick: () => dirInput.current?.click() });
     }
     if (can("offline")) out.push({ label: t("离线下载"), icon: <CloudDownload />, onClick: () => setDialog({ kind: "offline" }) });
     sep();
@@ -571,7 +571,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
             <Menu align="right down" button={(_, tg) => <button className="icon-btn primary" onClick={tg} aria-haspopup="menu" aria-label={t("上传")} title={t("上传")}><Upload /></button>}>
               {(close) => <>
                 <button className="menu-item" role="menuitem" onClick={() => { close(); fileInput.current?.click(); }}><Upload />{t("上传文件")}</button>
-                <button className="menu-item" role="menuitem" onClick={() => { close(); dirInput.current?.click(); }}><FolderUp />{t("上传文件夹")}</button>
+                {canPickFolder && <button className="menu-item" role="menuitem" onClick={() => { close(); dirInput.current?.click(); }}><FolderUp />{t("上传文件夹")}</button>}
               </>}
             </Menu>
           )}
@@ -671,7 +671,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
           <SheetItems onClose={() => setSheet(null)} items={[
             ...(writable ? [
               { label: t("上传文件"), icon: <Upload />, onClick: () => fileInput.current?.click() },
-              { label: t("上传文件夹"), icon: <FolderUp />, onClick: () => dirInput.current?.click() },
+              ...(canPickFolder ? [{ label: t("上传文件夹"), icon: <FolderUp />, onClick: () => dirInput.current?.click() }] : []),
               { label: t("新建文件夹"), icon: <FolderPlus />, onClick: () => setDialog({ kind: "mkdir" }) },
             ] : []),
             ...(can("offline") ? [{ label: t("离线下载"), icon: <CloudDownload />, onClick: () => setDialog({ kind: "offline" }) }] : []),

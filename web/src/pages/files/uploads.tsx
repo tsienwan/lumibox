@@ -64,6 +64,14 @@ export async function collectDrop(dt: DataTransfer): Promise<PendingFile[]> {
   return out;
 }
 
+/**
+ * 能不能用 <input webkitdirectory> 选文件夹。iPhone、iPad 上的浏览器都是 WebKit，属性在但选不了文件夹，
+ * 只能选照片和文件，所以在 iOS 上不提供“上传文件夹”。iPadOS 默认自称 Mac，用触控点数区分。
+ */
+export const canPickFolder = typeof navigator === "undefined" || !(
+  /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+);
+
 /** 从 <input webkitdirectory> 选出来的文件：相对路径在 webkitRelativePath 里。 */
 export function fromDirInput(files: File[]): PendingFile[] {
   return files.map((file) => {
