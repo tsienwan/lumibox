@@ -4,6 +4,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.30
+
+- **Outbound proxies can have a username and password**: a storage's "Outbound proxy" now has "Proxy username" and "Proxy password" fields. http, https, socks5 and socks5h proxies can authenticate, and the proxy may be on a private network or the public internet. You can also put the credentials in the address (`socks5h://user:password@host:port`, with special characters URL-encoded). API calls, downloads and video playback all go through the authenticated proxy.
+- The proxy password is encrypted in the credential store and not shown again after saving; leave it empty when editing to keep it, and clear the username to turn authentication off. Existing settings with only an address keep working.
+
 ## v0.1.29
 
 - **Fully downloaded videos no longer look stalled**: once the whole video is buffered, the stats panel and bottom bar say "Fully downloaded" instead of showing "No data for", "loading 0.0×" or waiting for the drive.
