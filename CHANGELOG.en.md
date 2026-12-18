@@ -4,6 +4,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.28
+
+- **Only one stats panel in the right-click menu**: the player's built-in "Video info" item is gone; it only showed the version and URL, and overlapped "Stats for nerds" when both were open.
+
 ## v0.1.27
 
 - **Large files are fetched from the drive over several connections**: for original-quality playback, downloads and copies, the server splits the file into 2 MB pieces and fetches up to 4 at once, which is much faster on lossy links; if the drive doesn't allow parallel connections it falls back to one.
