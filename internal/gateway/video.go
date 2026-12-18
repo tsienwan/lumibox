@@ -19,6 +19,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/access"
 	"github.com/tsienwan/lumibox/internal/auth"
 	"github.com/tsienwan/lumibox/internal/driver"
+	"github.com/tsienwan/lumibox/internal/multiget"
 	"github.com/tsienwan/lumibox/internal/offline"
 )
 
@@ -300,7 +301,14 @@ func (s *Server) videoFetch(r *http.Request, g string, src *driver.VideoSource, 
 	if rg := r.Header.Get("Range"); passRange && rg != "" {
 		req.Header.Set("Range", rg)
 	}
-	resp, err := s.videoClient(g).Do(req)
+	client := s.videoClient(g)
+	var resp *http.Response
+	if passRange {
+		// 代取视频内容（整段视频文件或分片）时，范围大就用几个连接同时取：服务器到网盘的单个连接常常很慢。
+		resp, err = multiget.Do(client, req)
+	} else {
+		resp, err = client.Do(req)
+	}
 	if err != nil {
 		return nil, errors.New("连不上网盘的播放地址")
 	}

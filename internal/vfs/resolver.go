@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tsienwan/lumibox/internal/driver"
+	"github.com/tsienwan/lumibox/internal/multiget"
 )
 
 // ErrLoop 表示组合驱动指向了自己。
@@ -219,7 +220,8 @@ func (m *Manager) HTTPRangeReader(p, u string, h http.Header) driver.RangeReader
 				req.Header.Set("Range", fmt.Sprintf("bytes=%d-", off))
 			}
 		}
-		resp, err := client.Do(req)
+		// 范围大时用几个连接同时取：服务器到网盘的单个连接常常很慢。
+		resp, err := multiget.Do(client, req)
 		if err != nil {
 			return nil, err
 		}
