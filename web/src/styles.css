@@ -218,16 +218,17 @@ h1, h2, h3 { letter-spacing: -0.02em; }
   transition: background 0.18s, color 0.18s, border-color 0.18s, transform 0.12s var(--ease);
 }
 .icon-btn svg { width: 17px; height: 17px; }
-.icon-btn:hover:not(:disabled) { color: var(--text); border-color: var(--border-strong); background: var(--glass-strong); }
+/* 悬停样式只给有鼠标的设备：触屏上点完按钮，浏览器会一直当它“悬停着”，留下一圈底色 */
+@media (hover: hover) { .icon-btn:hover:not(:disabled) { color: var(--text); border-color: var(--border-strong); background: var(--glass-strong); } }
 .icon-btn:active:not(:disabled) { transform: scale(0.94); }
 .icon-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .icon-btn.on { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); background: var(--accent-soft); }
 .icon-btn.primary { background: var(--primary); color: var(--on-primary); border-color: transparent; }
-.icon-btn.primary:hover:not(:disabled) { background: var(--primary-hover); color: var(--on-primary); }
+@media (hover: hover) { .icon-btn.primary:hover:not(:disabled) { background: var(--primary-hover); color: var(--on-primary); } }
 .icon-btn.sm { width: 30px; height: 30px; }
 .icon-btn.sm svg { width: 15px; height: 15px; }
 .icon-btn.bare { background: transparent; border-color: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
-.icon-btn.bare:hover:not(:disabled) { background: var(--hover); }
+@media (hover: hover) { .icon-btn.bare:hover:not(:disabled) { background: var(--hover); } }
 .seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 999px; background: var(--glass); border: 1px solid var(--glass-edge);
   -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
 .seg button { display: grid; place-items: center; width: 32px; height: 28px; border: 0; border-radius: 999px; background: transparent; color: var(--text-3); cursor: pointer; transition: background 0.18s, color 0.18s; }
