@@ -4,6 +4,13 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.27
+
+- **Large files are fetched from the drive over several connections**: for original-quality playback, downloads and copies, the server splits the file into 2 MB pieces and fetches up to 4 at once, which is much faster on lossy links; if the drive doesn't allow parallel connections it falls back to one.
+- **Downloads no longer stall halfway**: a drive connection that sends nothing for 10 seconds is dropped and the transfer resumes from where it stopped.
+- **"Stats for nerds" for videos**: open it from the player's right-click menu or settings to see video and viewport size, dropped frames, bitrate, codecs, download-speed and buffer graphs, buffered ranges and playback state, with a copy button.
+- **Download speed for original quality too**: when the browser plays the file directly, speed is estimated from how fast the buffer grows and the average bitrate, marked with ≈.
+
 ## v0.1.26
 
 - **Preview top bar fits on one line on phones**: title, previous, next, download and close share one row, with download shown as an icon, instead of pushing Download and × to a second row.
