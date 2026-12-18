@@ -193,6 +193,18 @@ button.pv-zoom:hover { background: var(--hover); color: var(--text); }
   .pv-vx { display: flex; justify-content: flex-end; min-width: 0; }
   .pv-vx > .btn { width: 100%; justify-content: center; }
 }
+/* 双击手势：手机上双击不放大页面、不选中文字。提示画在播放器里（全屏时也在），位置固定，不占排版。 */
+.pv-video .art-video-player { touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+.pv-tap-hint { position: absolute; top: 50%; z-index: 55; transform: translate(-50%, -50%); display: flex; align-items: center; justify-content: center; gap: 6px;
+  height: 44px; min-width: 104px; padding: 0 16px; border-radius: 999px; background: rgba(0, 0, 0, 0.55); color: #fff;
+  font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; animation: pv-tap 0.7s ease both; }
+.pv-tap-hint svg { width: 20px; height: 20px; flex: none; fill: currentColor; }
+.pv-tap-hint.back { left: 17%; }
+.pv-tap-hint.fwd { left: 83%; }
+.pv-tap-hint.play, .pv-tap-hint.pause { left: 50%; width: 64px; min-width: 0; height: 64px; padding: 0; }
+.pv-tap-hint.play svg, .pv-tap-hint.pause svg { width: 28px; height: 28px; }
+@keyframes pv-tap { 0% { opacity: 0; } 12% { opacity: 1; } 70% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pv-tap-hint { animation: none; } }
 /* 手机竖屏：画面固定 16:9，放在最上面，工具栏紧贴在下面；高度不随浏览器地址栏和控件栏的显隐变化。 */
 @media (max-width: 560px) and (orientation: portrait) {
   .pv-video-stage { flex: none; width: 100%; aspect-ratio: 16 / 9; }

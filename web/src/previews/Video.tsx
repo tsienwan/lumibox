@@ -4,9 +4,10 @@
 // 远端内容（文件名、字幕）不进 artplayer 的 HTML 片段：字幕转成纯文本并开启转义，选择列表和菜单都在 React 里渲染。
 import { Select } from "../components/Select";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import Artplayer from "artplayer";
 import type HlsType from "hls.js";
-import { Captions, CircleAlert, ExternalLink, Gauge, SkipBack, SkipForward } from "lucide-react";
+import { Captions, CircleAlert, ExternalLink, FastForward, Gauge, Pause, Play, Rewind, SkipBack, SkipForward } from "lucide-react";
 import type { VideoQuality } from "../api";
 import { currentLang, useT } from "../i18n";
 import { Menu, fmtSize, toast } from "../components/ui";
@@ -14,6 +15,7 @@ import { videoExts } from "./index";
 import VideoStats from "./VideoStats";
 import { findSubtitles, convertSubtitle } from "./subtitles";
 import type { PreviewProps } from "./types";
+import { Taps, zoneOf } from "./taps";
 import { absURL, extOf, fetchBytes, decodeText, fmtDur, hasExt, sameKind } from "./util";
 
 const saveEvery = 10_000;
@@ -94,6 +96,16 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
   const [waiting, setWaiting] = useState(true);
   // 是否显示“详细统计信息”面板（右键菜单或设置里打开）。
   const [stats, setStats] = useState(false);
+  // 双击手势的提示：画在播放器自己的元素里，全屏时也看得到；n 每次加一，让提示的动画重新开始。
+  const [playerEl, setPlayerEl] = useState<HTMLElement | null>(null);
+  const [hint, setHint] = useState<{ kind: "back" | "fwd" | "play" | "pause"; secs: number; n: number } | null>(null);
+  const hintTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const showHint = (h: { kind: "back" | "fwd" | "play" | "pause"; secs: number }) => {
+    clearTimeout(hintTimer.current);
+    setHint((o) => ({ ...h, n: (o?.n ?? 0) + 1 }));
+    hintTimer.current = setTimeout(() => setHint(null), 700);
+  };
+  useEffect(() => () => clearTimeout(hintTimer.current), []);
   const bytes = useRef({ done: 0, loading: new Set<FragStats>() });
   // 最近一次收到新数据（字节或缓冲增加）的时间；换来源时重新计时。
   const progressAt = useRef(0);
@@ -191,6 +203,38 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
     art.current = a;
     watchSlow(a);
     setWaiting(true); setNet(null);
+
+    // 画面上的点击自己处理（见 taps.ts）。artplayer 自带的是单击暂停、双击全屏，而且双击时先触发一次单击；
+    // 在捕获阶段截下点在画面上的 click，不让它到达 artplayer 的处理函数，再按原来的意思补发它要的事件。
+    // 拖动调进度、长按倍速走的是 touch 事件，不受影响。iPhone 的原生全屏是系统播放器，网页收不到点击。
+    const { $player, $video } = a.template;
+    setPlayerEl($player);
+    const taps = new Taps<MouseEvent>((act, e) => {
+      if (art.current !== a) return;
+      if (act.kind === "single") {
+        a.emit("click", e); // 控件栏：手机上显示或隐藏，桌面上显示
+        if (!Artplayer.utils.isMobile) a.toggle();
+        return;
+      }
+      if (act.kind === "toggle") {
+        a.toggle();
+        showHint({ kind: a.video.paused ? "pause" : "play", secs: 0 });
+        return;
+      }
+      const d = a.duration;
+      const to = Math.max(0, a.currentTime + act.delta);
+      a.seek = isFinite(d) && d > 0 ? Math.min(to, Math.max(0, d - 0.5)) : to;
+      showHint({ kind: act.zone, secs: act.total });
+    });
+    const onTap = (e: MouseEvent) => {
+      if (e.target !== $video) return;
+      e.stopPropagation();
+      a.emit("document:click", e); // artplayer 靠它知道播放器有焦点（快捷键要用）
+      if (a.isLock) { a.emit("click", e); return; }
+      const r = $video.getBoundingClientRect();
+      taps.tap(zoneOf(e.clientX - r.left, r.width), e);
+    };
+    $player.addEventListener("click", onTap, true);
     a.on("video:canplay", () => { window.clearTimeout(slowTimer.current); setSlow(false); });
     a.on("video:waiting", () => setWaiting(true));
     a.on("video:playing", () => setWaiting(false));
@@ -297,6 +341,9 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
       clearInterval(sampler);
       window.clearTimeout(slowTimer.current);
       save();
+      taps.dispose();
+      $player.removeEventListener("click", onTap, true);
+      setPlayerEl(null); setHint(null);
       hlsRef.current?.destroy();
       hlsRef.current = null;
       art.current = null;
@@ -381,6 +428,11 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
     <div className="pv-video">
       <div className="pv-video-stage">
         <div className="pv-video-box" ref={box} />
+        {playerEl && hint && createPortal(
+          <div key={hint.n} className={"pv-tap-hint " + hint.kind} aria-hidden="true">
+            {hint.kind === "back" ? <Rewind /> : hint.kind === "fwd" ? <FastForward /> : hint.kind === "play" ? <Play /> : <Pause />}
+            {hint.secs > 0 && <span>{t("{s} 秒", { s: String(hint.secs) })}</span>}
+          </div>, playerEl)}
         {stats && (
           <VideoStats video={art.current?.video ?? null} hls={hlsRef.current} name={item.name} size={source === "" ? item.size : 0}
             source={(source === "" ? t("原画") : quals.find((q) => q.key === source)?.label ?? source) + (levels.length > 1 ? " · " + (level < 0 ? t("自动") : levelName(levels.find((l) => l.index === level) ?? levels[0])) : "")}
