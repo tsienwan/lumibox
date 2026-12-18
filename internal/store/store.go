@@ -245,6 +245,9 @@ var migrations = []string{
 
 	// 8：存储的出口代理（例如 socks5://192.0.2.10:1080；空表示直接连）
 	`ALTER TABLE storages ADD COLUMN proxy TEXT NOT NULL DEFAULT '';`,
+
+	// 9：出口代理的用户名（密码在凭据库里，名称是 storage/<编号>/proxy/password；空表示代理不用认证）
+	`ALTER TABLE storages ADD COLUMN proxy_user TEXT NOT NULL DEFAULT '';`,
 }
 
 // Open 打开（必要时创建）数据库并执行未执行过的迁移。

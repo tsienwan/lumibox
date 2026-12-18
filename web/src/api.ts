@@ -31,9 +31,15 @@ export interface Field {
 export interface DriverInfo { slug: string; name: string; category: string; fields: Field[] }
 export interface Storage {
   id: number; mount_path: string; driver: string; config: Record<string, unknown>; secrets_set: string[];
-  remark: string; icon: string; order: number; cache_ttl: number; disabled: boolean; groups: number[]; quota?: Quota; proxy?: string; status: string; error?: string;
+  remark: string; icon: string; order: number; cache_ttl: number; disabled: boolean; groups: number[]; quota?: Quota;
+  /** 出口代理的地址、用户名；密码不回显，只报告设了没有。 */
+  proxy?: string; proxy_user?: string; proxy_password_set?: boolean; status: string; error?: string;
 }
-export type StorageInput = Omit<Storage, "id" | "secrets_set" | "status" | "error" | "quota"> & { quota?: Quota };
+export type StorageInput = Omit<Storage, "id" | "secrets_set" | "status" | "error" | "quota" | "proxy_password_set"> & {
+  quota?: Quota;
+  /** 出口代理的密码：留空表示不修改。 */
+  proxy_password?: string;
+};
 /** 存储的额度设置。0 表示不设。 */
 export interface Quota { show: boolean; capacity: number; class_a: number; class_b: number }
 /** 存储的用量；不知道的项为 -1。 */

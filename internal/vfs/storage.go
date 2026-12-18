@@ -40,7 +40,7 @@ type Mount struct {
 	Error    string
 	CacheTTL time.Duration
 	// Proxy 不为空时，这个存储的出站请求（驱动的接口调用、服务器代取的下载和视频）都经这个代理发出；
-	// HTTP 是走这个代理的客户端。
+	// HTTP 是走这个代理的客户端。Proxy 里带着代理的用户名和密码，只能交给 HTTP 客户端，不能显示、记日志或报错时带出来。
 	Proxy *url.URL
 	HTTP  *http.Client
 }
@@ -59,9 +59,12 @@ type StorageView struct {
 	Disabled   bool           `json:"disabled"`
 	Groups     []int64        `json:"groups"` // 只有这些组能访问；空表示不按组限定
 	Quota      Quota          `json:"quota"`
-	Proxy      string         `json:"proxy"` // 出口代理，空表示直接连
-	Status     string         `json:"status"`
-	Error      string         `json:"error,omitempty"`
+	Proxy      string         `json:"proxy"`      // 出口代理的地址（只有协议、主机和端口），空表示直接连
+	ProxyUser  string         `json:"proxy_user"` // 出口代理的用户名，空表示代理不用认证
+	// ProxyPasswordSet 报告出口代理的密码设了没有；密码在凭据库里，不回显。
+	ProxyPasswordSet bool   `json:"proxy_password_set"`
+	Status           string `json:"status"`
+	Error            string `json:"error,omitempty"`
 }
 
 // StorageInput 是管理页提交的存储配置。凭据字段留空表示不修改。
@@ -76,7 +79,13 @@ type StorageInput struct {
 	Disabled  bool           `json:"disabled"`
 	Groups    []int64        `json:"groups"`
 	Quota     *Quota         `json:"quota,omitempty"` // 为空表示不修改（例如只换图标时）
-	Proxy     *string        `json:"proxy,omitempty"` // 为空表示不修改；空串表示不用代理
+	// Proxy 是出口代理的地址：为空表示不修改；空串表示不用代理（用户名和密码一起清掉）。
+	// 地址里也可以直接带账号密码（socks5h://用户名:密码@主机:端口，特殊字符按 URL 编码），保存时拆出来分开存。
+	Proxy *string `json:"proxy,omitempty"`
+	// ProxyUser 是出口代理的用户名：为空表示不修改；空串表示代理不用认证（密码一起清掉）。
+	ProxyUser *string `json:"proxy_user,omitempty"`
+	// ProxyPassword 是出口代理的密码，存进凭据库：为空或空串表示不修改。
+	ProxyPassword *string `json:"proxy_password,omitempty"`
 }
 
 type storageRow struct {
@@ -91,9 +100,13 @@ type storageRow struct {
 	disabled  bool
 	quota     string
 	proxy     string
+	proxyUser string
 }
 
 func secretName(id int64, field string) string { return fmt.Sprintf("storage/%d/%s", id, field) }
+
+// proxySecretName 是出口代理密码在凭据库里的名称。驱动字段名里没有斜杠，不会和驱动的凭据重名。
+func proxySecretName(id int64) string { return fmt.Sprintf("storage/%d/proxy/password", id) }
 
 // ListStorages 返回全部存储（管理页用）。
 func (m *Manager) ListStorages() ([]StorageView, error) {
@@ -111,6 +124,10 @@ func (m *Manager) ListStorages() ([]StorageView, error) {
 func (m *Manager) view(r storageRow) StorageView {
 	v := StorageView{ID: r.id, MountPath: r.mountPath, Driver: r.driver, Remark: r.remark, Icon: r.icon, Order: r.order,
 		CacheTTL: r.cacheTTL, Disabled: r.disabled, Config: map[string]any{}, SecretsSet: []string{}, Groups: m.storageGroups(r.id), Quota: parseQuota(r.quota), Proxy: r.proxy}
+	if r.proxy != "" {
+		v.ProxyUser = r.proxyUser
+		v.ProxyPasswordSet = r.proxyUser != "" && m.secrets.Has(proxySecretName(r.id))
+	}
 	var cfg map[string]any
 	json.Unmarshal([]byte(r.config), &cfg)
 	info, ok := driver.Lookup(r.driver)
@@ -143,7 +160,7 @@ func (m *Manager) view(r storageRow) StorageView {
 }
 
 func (m *Manager) loadRows() ([]storageRow, error) {
-	rs, err := m.db.Query(`SELECT id, mount_path, driver, config, remark, icon, sort_order, cache_ttl, disabled, quota, proxy FROM storages ORDER BY sort_order, mount_path`)
+	rs, err := m.db.Query(`SELECT id, mount_path, driver, config, remark, icon, sort_order, cache_ttl, disabled, quota, proxy, proxy_user FROM storages ORDER BY sort_order, mount_path`)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +169,7 @@ func (m *Manager) loadRows() ([]storageRow, error) {
 	for rs.Next() {
 		var r storageRow
 		var dis int
-		if err := rs.Scan(&r.id, &r.mountPath, &r.driver, &r.config, &r.remark, &r.icon, &r.order, &r.cacheTTL, &dis, &r.quota, &r.proxy); err != nil {
+		if err := rs.Scan(&r.id, &r.mountPath, &r.driver, &r.config, &r.remark, &r.icon, &r.order, &r.cacheTTL, &dis, &r.quota, &r.proxy, &r.proxyUser); err != nil {
 			return nil, err
 		}
 		r.disabled = dis != 0
@@ -164,8 +181,8 @@ func (m *Manager) loadRows() ([]storageRow, error) {
 func (m *Manager) loadRow(id int64) (storageRow, error) {
 	var r storageRow
 	var dis int
-	err := m.db.QueryRow(`SELECT id, mount_path, driver, config, remark, icon, sort_order, cache_ttl, disabled, quota, proxy FROM storages WHERE id = ?`, id).
-		Scan(&r.id, &r.mountPath, &r.driver, &r.config, &r.remark, &r.icon, &r.order, &r.cacheTTL, &dis, &r.quota, &r.proxy)
+	err := m.db.QueryRow(`SELECT id, mount_path, driver, config, remark, icon, sort_order, cache_ttl, disabled, quota, proxy, proxy_user FROM storages WHERE id = ?`, id).
+		Scan(&r.id, &r.mountPath, &r.driver, &r.config, &r.remark, &r.icon, &r.order, &r.cacheTTL, &dis, &r.quota, &r.proxy, &r.proxyUser)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, errors.New("存储不存在")
 	}
@@ -307,14 +324,12 @@ func (m *Manager) CreateStorage(ctx context.Context, in StorageInput) (StorageVi
 	if in.Quota != nil {
 		quota = quotaJSON(*in.Quota)
 	}
-	proxy := ""
-	if in.Proxy != nil {
-		if proxy, err = validProxy(*in.Proxy); err != nil {
-			return StorageView{}, err
-		}
+	px, err := resolveProxy(in, "", "")
+	if err != nil {
+		return StorageView{}, err
 	}
-	res, err := m.db.Exec(`INSERT INTO storages(mount_path, driver, config, remark, icon, sort_order, cache_ttl, disabled, quota, proxy, created_at, updated_at)
-		VALUES (?, ?, '{}', ?, ?, ?, ?, ?, ?, ?, ?, ?)`, mp, in.Driver, in.Remark, icon, in.Order, in.CacheTTL, b2i(in.Disabled), quota, proxy, now, now)
+	res, err := m.db.Exec(`INSERT INTO storages(mount_path, driver, config, remark, icon, sort_order, cache_ttl, disabled, quota, proxy, proxy_user, created_at, updated_at)
+		VALUES (?, ?, '{}', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, mp, in.Driver, in.Remark, icon, in.Order, in.CacheTTL, b2i(in.Disabled), quota, px.addr, px.user, now, now)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return StorageView{}, errors.New("这个挂载路径已经有存储了")
@@ -323,6 +338,9 @@ func (m *Manager) CreateStorage(ctx context.Context, in StorageInput) (StorageVi
 	}
 	id, _ := res.LastInsertId()
 	cfg, err := m.prepareConfig(id, info, in.Config, nil)
+	if err == nil {
+		err = m.saveProxyPassword(id, px)
+	}
 	if err != nil {
 		m.db.Exec(`DELETE FROM storages WHERE id = ?`, id)
 		m.secrets.DeletePrefix(fmt.Sprintf("storage/%d/", id))
@@ -365,10 +383,17 @@ func (m *Manager) UpdateStorage(ctx context.Context, id int64, in StorageInput) 
 	if err != nil {
 		return StorageView{}, err
 	}
+	px, err := resolveProxy(in, old.proxy, old.proxyUser)
+	if err != nil {
+		return StorageView{}, err
+	}
 	var oldCfg map[string]any
 	json.Unmarshal([]byte(old.config), &oldCfg)
 	cfg, err := m.prepareConfig(id, info, in.Config, oldCfg)
 	if err != nil {
+		return StorageView{}, err
+	}
+	if err := m.saveProxyPassword(id, px); err != nil {
 		return StorageView{}, err
 	}
 	if in.CacheTTL < 0 {
@@ -378,14 +403,8 @@ func (m *Manager) UpdateStorage(ctx context.Context, id int64, in StorageInput) 
 	if in.Quota != nil {
 		quota = quotaJSON(*in.Quota)
 	}
-	proxy := old.proxy
-	if in.Proxy != nil {
-		if proxy, err = validProxy(*in.Proxy); err != nil {
-			return StorageView{}, err
-		}
-	}
-	_, err = m.db.Exec(`UPDATE storages SET mount_path = ?, config = ?, remark = ?, icon = ?, sort_order = ?, cache_ttl = ?, disabled = ?, quota = ?, proxy = ?, updated_at = ? WHERE id = ?`,
-		mp, cfg, in.Remark, icon, in.Order, in.CacheTTL, b2i(in.Disabled), quota, proxy, time.Now().Unix(), id)
+	_, err = m.db.Exec(`UPDATE storages SET mount_path = ?, config = ?, remark = ?, icon = ?, sort_order = ?, cache_ttl = ?, disabled = ?, quota = ?, proxy = ?, proxy_user = ?, updated_at = ? WHERE id = ?`,
+		mp, cfg, in.Remark, icon, in.Order, in.CacheTTL, b2i(in.Disabled), quota, px.addr, px.user, time.Now().Unix(), id)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return StorageView{}, errors.New("这个挂载路径已经有存储了")
@@ -497,32 +516,112 @@ func (e *env) HTTP() *http.Client {
 func (e *env) Logger() *slog.Logger  { return e.log }
 func (e *env) Limits() driver.Limits { return driver.Limits{UploadConcurrency: 3} }
 
-// validProxy 检查出口代理地址：只认 http、https、socks5、socks5h，要有主机和端口，不能带账号密码
-// （配置不是凭据库，放不了密码；代理请放在内网或只对本机开放）。返回规范化后的地址，空串表示不用代理。
-func validProxy(s string) (string, error) {
+// proxySetting 是一次保存要写下的出口代理设置。password 非空时写进凭据库，为空时保留原来的密码。
+type proxySetting struct {
+	addr, user, password string
+}
+
+// resolveProxy 按提交的内容和原来的设置算出要保存的出口代理。地址里带的账号密码优先于单独填的用户名和密码。
+// 错误信息里不带提交的地址（里面可能有密码）。
+func resolveProxy(in StorageInput, oldAddr, oldUser string) (proxySetting, error) {
+	px := proxySetting{addr: oldAddr, user: oldUser}
+	inAddr := false
+	if in.Proxy != nil {
+		addr, ui, err := validProxy(*in.Proxy)
+		if err != nil {
+			return px, err
+		}
+		px.addr = addr
+		if ui != nil {
+			inAddr = true
+			px.user = ui.Username()
+			px.password, _ = ui.Password()
+		}
+	}
+	if !inAddr {
+		if in.ProxyUser != nil {
+			px.user = strings.TrimSpace(*in.ProxyUser)
+		}
+		if in.ProxyPassword != nil {
+			px.password = *in.ProxyPassword
+		}
+	}
+	if px.addr == "" {
+		return proxySetting{}, nil
+	}
+	if px.user == "" && px.password != "" {
+		return px, errors.New("填了出口代理的密码就要填用户名")
+	}
+	// SOCKS5 的用户名和密码各最多 255 字节；控制字符放进请求头或认证包都会出问题。
+	if len(px.user) > 255 || len(px.password) > 255 {
+		return px, errors.New("出口代理的用户名和密码都不能超过 255 字节")
+	}
+	if strings.ContainsFunc(px.user+px.password, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return px, errors.New("出口代理的用户名和密码里不能有控制字符")
+	}
+	return px, nil
+}
+
+// saveProxyPassword 按 px 更新凭据库里的出口代理密码：不用认证时删掉，填了新密码时换掉，否则保留。
+func (m *Manager) saveProxyPassword(id int64, px proxySetting) error {
+	name := proxySecretName(id)
+	switch {
+	case px.user == "":
+		return m.secrets.Delete(name)
+	case px.password != "":
+		return m.secrets.Put(name, []byte(px.password))
+	}
+	return nil
+}
+
+// proxyURL 拼出交给 HTTP 客户端的出口代理地址（带上用户名和密码）。读不到密码时报错，不带出任何凭据。
+func (m *Manager) proxyURL(r storageRow) (*url.URL, error) {
+	u, err := url.Parse(r.proxy)
+	if err != nil {
+		return nil, errors.New("出口代理的地址格式不对")
+	}
+	if r.proxyUser != "" {
+		name := proxySecretName(r.id)
+		if !m.secrets.Has(name) {
+			u.User = url.User(r.proxyUser)
+			return u, nil
+		}
+		pw, err := m.secrets.Get(name)
+		if err != nil {
+			return nil, errors.New("读不到出口代理的密码")
+		}
+		u.User = url.UserPassword(r.proxyUser, string(pw))
+	}
+	return u, nil
+}
+
+// validProxy 检查出口代理地址：只认 http、https、socks5、socks5h，要有主机和端口。
+// 地址里可以带账号密码（特殊字符按 URL 编码），单独返回；返回的地址只有协议、主机和端口，空串表示不用代理。
+// 解析出错时不能把 url.Parse 的错误原样返回：它会带上整个地址，包括密码。
+func validProxy(s string) (string, *url.Userinfo, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
-		return "", nil
+		return "", nil, nil
 	}
 	u, err := url.Parse(s)
 	if err != nil {
-		return "", errors.New("出口代理的地址格式不对")
+		if strings.Contains(s, "@") {
+			return "", nil, errors.New("出口代理地址里的用户名或密码有不能直接写的字符：请按 URL 编码，或者填到下面的用户名和密码里")
+		}
+		return "", nil, errors.New("出口代理的地址格式不对")
 	}
 	switch u.Scheme {
 	case "http", "https", "socks5", "socks5h":
 	default:
-		return "", errors.New("出口代理只支持 http、https、socks5 和 socks5h")
-	}
-	if u.User != nil {
-		return "", errors.New("出口代理不能带账号密码，请用只在内网开放的代理")
+		return "", nil, errors.New("出口代理只支持 http、https、socks5 和 socks5h")
 	}
 	if u.Hostname() == "" || u.Port() == "" {
-		return "", errors.New("出口代理要写明主机和端口，例如 socks5://192.0.2.10:1080")
+		return "", nil, errors.New("出口代理要写明主机和端口，例如 socks5h://192.0.2.10:1080")
 	}
 	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
-		return "", errors.New("出口代理的地址只要协议、主机和端口")
+		return "", nil, errors.New("出口代理的地址只要协议、主机和端口")
 	}
-	return u.Scheme + "://" + u.Host, nil
+	return u.Scheme + "://" + u.Host, u.User, nil
 }
 
 // newHTTPClient 是驱动共用的出站客户端：连接和响应头有超时，响应体不限时（大文件要传很久）。

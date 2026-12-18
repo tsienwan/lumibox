@@ -112,9 +112,9 @@ func (m *Manager) initMount(ctx context.Context, mt *Mount, r storageRow) {
 	d := info.New()
 	e := &env{m: m, id: r.id, info: info, config: r.config, log: m.log.With("storage", r.id, "driver", r.driver)}
 	if r.proxy != "" {
-		u, err := url.Parse(r.proxy)
+		u, err := m.proxyURL(r)
 		if err != nil {
-			mt.Status, mt.Error = StatusError, "出口代理的地址格式不对"
+			mt.Status, mt.Error = StatusError, err.Error()
 			return
 		}
 		mt.Proxy, mt.HTTP = u, newHTTPClient(u)

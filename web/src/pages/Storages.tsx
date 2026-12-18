@@ -194,6 +194,8 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
   const [remark, setRemark] = useState(storage?.remark ?? "");
   const [ttl, setTtl] = useState(String(storage?.cache_ttl ?? 60));
   const [proxy, setProxy] = useState(storage?.proxy ?? "");
+  const [proxyUser, setProxyUser] = useState(storage?.proxy_user ?? "");
+  const [proxyPass, setProxyPass] = useState("");
   const [disabled, setDisabled] = useState(storage?.disabled ?? false);
   const [limit, setLimit] = useState<number[]>(storage?.groups ?? []);
   const [limited, setLimited] = useState((storage?.groups ?? []).length > 0);
@@ -224,7 +226,8 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
       if (f.type === "number") config[f.name] = v === "" ? undefined : Number(v);
       else config[f.name] = v;
     }
-    const input: StorageInput = { mount_path: mount, driver: driver.slug, config, remark, icon, order: storage?.order ?? 0, cache_ttl: Number(ttl) || 0, disabled, groups: limited ? limit : [], quota, proxy: proxy.trim() };
+    const input: StorageInput = { mount_path: mount, driver: driver.slug, config, remark, icon, order: storage?.order ?? 0, cache_ttl: Number(ttl) || 0, disabled, groups: limited ? limit : [], quota,
+      proxy: proxy.trim(), proxy_user: proxyUser.trim(), proxy_password: proxyPass };
     try {
       const s = storage ? await api.updateStorage(storage.id, input) : await api.createStorage(input);
       if (s.status === "error") toast(t("已保存，但存储没有加载成功：{err}", { err: t(s.error ?? "") }), "err");
@@ -320,11 +323,28 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
         </div>
         {/* 只有走 HTTP 的对象存储和网盘会用它；SFTP、FTP、SMB 这类直接连接的协议用不上 */}
         {(driver.category === "cloud" || driver.category === "object" || !!storage?.proxy) && (
-          <div className="field full">
-            <label htmlFor="proxy">{t("出口代理")}</label>
-            <input id="proxy" className="input mono" value={proxy} onChange={(e) => setProxy(e.target.value)} placeholder="socks5://192.0.2.10:1080" autoComplete="off" spellCheck={false} />
-            <span className="hint">{t("这个存储的所有出站请求（接口调用、服务器代取的下载和视频）都经这个代理发出，例如让它从线路更好的另一台服务器出去。支持 http、https、socks5、socks5h；不能带账号密码，请用只在内网开放的代理。留空表示直接连。")}</span>
-          </div>
+          <>
+            <div className="field full">
+              <label htmlFor="proxy">{t("出口代理")}</label>
+              <input id="proxy" className="input mono" value={proxy} onChange={(e) => setProxy(e.target.value)} placeholder="socks5h://192.0.2.10:1080" autoComplete="off" spellCheck={false} />
+              <span className="hint">{t("这个存储的所有出站请求（接口调用、服务器代取的下载和视频）都经这个代理发出，例如让它从线路更好的另一台服务器出去。支持 http、https、socks5、socks5h，内网和公网上的代理都可以。留空表示直接连。")}</span>
+            </div>
+            {proxy.trim() !== "" && (
+              <>
+                <div className="field">
+                  <label htmlFor="proxy-user">{t("代理用户名")}</label>
+                  <input id="proxy-user" className="input" value={proxyUser} onChange={(e) => setProxyUser(e.target.value)} autoComplete="off" spellCheck={false} />
+                </div>
+                <div className="field">
+                  <label htmlFor="proxy-pass">{t("代理密码")}</label>
+                  <input id="proxy-pass" className="input mono" type="password" value={proxyPass} onChange={(e) => setProxyPass(e.target.value)} autoComplete="new-password" spellCheck={false}
+                    placeholder={storage?.proxy_password_set ? t("已保存，留空表示不修改") : ""} />
+                  {storage?.proxy_password_set && <span className="secret-set">✓ {t("已保存（加密存储，不再显示）")}</span>}
+                </div>
+                <div className="field full"><span className="hint">{t("代理要求认证时填写，不要求就留空；清空用户名表示不用认证。密码加密存进凭据库，保存后不再显示。也可以直接把账号密码写进地址，例如 socks5h://用户名:密码@192.0.2.10:1080，特殊字符要按 URL 编码。")}</span></div>
+              </>
+            )}
+          </>
         )}
         <h3 className="form-sec">{t("访问和用量")}</h3>
         <QuotaFields driver={driver} quota={quota} onChange={setQuota} />

@@ -10,7 +10,8 @@ import (
 
 // SafeProxyClient 和 SafeClient 一样拦截本机、内网和保留地址，但所有请求都经 proxy 发出（存储设的出口代理）。
 // 经代理时连接建立在代理上，看不到真正的目标地址，所以改为发请求前先在本机解析目标主机，
-// 解析出任何一个不该连的地址就拒绝。代理自己通常在内网，这是允许的。
+// 解析出任何一个不该连的地址就拒绝。代理自己在内网还是公网都可以（检查的是目标，不是代理）；
+// proxy 里可以带用户名和密码，HTTP 代理放进 Proxy-Authorization，SOCKS5 用用户名密码认证。
 // allowPrivate 为真（开发模式）时不拦。
 func SafeProxyClient(proxy *url.URL, allowPrivate bool) *http.Client {
 	tr := &http.Transport{

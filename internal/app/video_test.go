@@ -1,16 +1,21 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -305,8 +310,10 @@ func TestVideoQualityProxy(t *testing.T) {
 	}
 }
 
-// 存储设了出口代理：下载和转码视频都经代理去取；地址要合法，只换图标时不会把代理清掉。
+// 存储设了出口代理：下载和转码视频都经代理去取，带上代理的账号密码；地址要合法，
+// 密码不回显，只换图标时不会把代理和密码清掉。
 func TestStorageProxy(t *testing.T) {
+	const proxyUser, proxyPass = "alice", "p@ss:wörd/1"
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/orig.mp4":
@@ -324,6 +331,11 @@ func TestStorageProxy(t *testing.T) {
 	px := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !r.URL.IsAbs() {
 			http.Error(w, "not a proxy request", http.StatusBadRequest)
+			return
+		}
+		if r.Header.Get("Proxy-Authorization") != "Basic "+base64.StdEncoding.EncodeToString([]byte(proxyUser+":"+proxyPass)) {
+			w.Header().Set("Proxy-Authenticate", `Basic realm="proxy"`)
+			http.Error(w, "proxy auth required", http.StatusProxyAuthRequired)
 			return
 		}
 		mu.Lock()
@@ -357,16 +369,27 @@ func TestStorageProxy(t *testing.T) {
 
 	e := newEnv(t)
 	cfg := map[string]any{"upstream": up.URL}
-	for _, bad := range []string{"ftp://192.0.2.10:21", "socks5://u:p@192.0.2.10:1080", "http://192.0.2.10", "http://192.0.2.10:8080/path"} {
+	for _, bad := range []string{"ftp://192.0.2.10:21", "http://192.0.2.10", "http://192.0.2.10:8080/path",
+		"socks5h://:secret-1@192.0.2.10:1080", "socks5h://u:密码secret-1@192.0.2.10:1080", "socks5h://u:a b secret-1@192.0.2.10:1080"} {
 		b := bad
-		if _, err := e.fs.CreateStorage(e.ctx, vfs.StorageInput{MountPath: "/坏", Driver: "test-video", Config: cfg, Proxy: &b}); err == nil {
+		_, err := e.fs.CreateStorage(e.ctx, vfs.StorageInput{MountPath: "/坏", Driver: "test-video", Config: cfg, Proxy: &b})
+		if err == nil {
 			t.Fatalf("不合法的出口代理应该被拒绝：%s", bad)
 		}
+		if strings.Contains(err.Error(), "secret-1") {
+			t.Fatalf("错误信息不能带出密码：%v", err)
+		}
 	}
-	p := px.URL + "/"
+	// 地址里直接带账号密码（按 URL 编码），保存时拆开：地址和用户名回显，密码只报告设置了。
+	pu, _ := url.Parse(px.URL + "/")
+	pu.User = url.UserPassword(proxyUser, proxyPass)
+	p := pu.String()
 	v, err := e.fs.CreateStorage(e.ctx, vfs.StorageInput{MountPath: "/影", Driver: "test-video", Config: cfg, Proxy: &p})
-	if err != nil || v.Status != vfs.StatusOK || v.Proxy != px.URL {
+	if err != nil || v.Status != vfs.StatusOK || v.Proxy != px.URL || v.ProxyUser != proxyUser || !v.ProxyPasswordSet {
 		t.Fatalf("设出口代理：%v %+v", err, v)
+	}
+	if b, _ := e.sec.Get(fmt.Sprintf("storage/%d/proxy/password", v.ID)); string(b) != proxyPass {
+		t.Fatalf("代理密码应该存进凭据库：%q", b)
 	}
 	if got := e.read("/影/电影.mp4"); got != "DATA" || !saw("/orig.mp4") {
 		t.Fatalf("服务器代取下载应该经过代理：%q %v", got, seen)
@@ -393,14 +416,155 @@ func TestStorageProxy(t *testing.T) {
 	if resp.StatusCode != 200 || !saw("/hd/master.m3u8") {
 		t.Fatalf("转码播放列表应该经过代理：%d %v", resp.StatusCode, seen)
 	}
+	// 管理接口只报告密码设了没有，响应里没有明文。
+	code, out := admin.do("GET", "/api/v1/admin/storages", nil)
+	raw, _ := out["_raw"].(string) // 列表是数组，原样放在 _raw 里
+	if code != 200 || strings.Contains(raw, "wörd") || strings.Contains(raw, "p@ss") || !strings.Contains(raw, `"proxy_password_set":true`) {
+		t.Fatalf("存储列表不能回显代理密码：%d %s", code, raw)
+	}
 
-	// 只换图标（不带 proxy）不清掉代理；传空串才清掉。
+	// 只换图标（不带 proxy）不清掉代理和密码；编辑时密码留空表示不改。
 	v, err = e.fs.UpdateStorage(e.ctx, v.ID, vfs.StorageInput{MountPath: "/影", Config: cfg, Icon: ""})
-	if err != nil || v.Proxy != px.URL {
-		t.Fatalf("不带 proxy 的修改不应该清掉代理：%v %q", err, v.Proxy)
+	if err != nil || v.Proxy != px.URL || v.ProxyUser != proxyUser || !v.ProxyPasswordSet {
+		t.Fatalf("不带 proxy 的修改不应该清掉代理：%v %+v", err, v)
+	}
+	addr, user, none := px.URL, proxyUser, ""
+	v, err = e.fs.UpdateStorage(e.ctx, v.ID, vfs.StorageInput{MountPath: "/影", Config: cfg, Proxy: &addr, ProxyUser: &user, ProxyPassword: &none})
+	if err != nil || v.Status != vfs.StatusOK || !v.ProxyPasswordSet {
+		t.Fatalf("密码留空应该保留原来的密码：%v %+v", err, v)
+	}
+	if got := e.read("/影/电影.mp4"); got != "DATA" {
+		t.Fatalf("保留的密码应该还能用：%q", got)
+	}
+	// 不填用户名就是不用认证，原来的密码一起删掉；只填密码不填用户名不行。
+	pw := "x"
+	if _, err = e.fs.UpdateStorage(e.ctx, v.ID, vfs.StorageInput{MountPath: "/影", Config: cfg, ProxyUser: &none, ProxyPassword: &pw}); err == nil {
+		t.Fatal("只填密码不填用户名应该被拒绝")
+	}
+	if v, err = e.fs.UpdateStorage(e.ctx, v.ID, vfs.StorageInput{MountPath: "/影", Config: cfg, ProxyUser: &none}); err != nil || v.ProxyUser != "" || v.ProxyPasswordSet || e.sec.Has(fmt.Sprintf("storage/%d/proxy/password", v.ID)) {
+		t.Fatalf("清掉用户名应该连密码一起删掉：%v %+v", err, v)
+	}
+	if _, _, _, err := e.fs.OpenReader(e.ctx, "/影/电影.mp4"); err == nil {
+		t.Fatal("没有账号密码时代理应该拒绝")
 	}
 	empty := ""
 	if v, err = e.fs.UpdateStorage(e.ctx, v.ID, vfs.StorageInput{MountPath: "/影", Config: cfg, Proxy: &empty}); err != nil || v.Proxy != "" {
 		t.Fatalf("传空串应该清掉代理：%v %q", err, v.Proxy)
 	}
+}
+
+// 出口代理是要用户名密码认证的 SOCKS5（socks5h，由代理解析域名）：下载经代理去取，认证信息对得上；
+// 密码错了时错误信息里也不带密码。
+func TestStorageSocksProxyAuth(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/orig.mp4" {
+			io.WriteString(w, "DATA")
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer up.Close()
+	const user, pass = "bob", "s3cr:et@/中文"
+	sx, hits := socks5Server(t, user, pass)
+
+	e := newEnv(t)
+	cfg := map[string]any{"upstream": up.URL}
+	addr, u, p := "socks5h://"+sx, user, pass
+	v, err := e.fs.CreateStorage(e.ctx, vfs.StorageInput{MountPath: "/影", Driver: "test-video", Config: cfg, Proxy: &addr, ProxyUser: &u, ProxyPassword: &p})
+	if err != nil || v.Status != vfs.StatusOK || v.ProxyUser != user || !v.ProxyPasswordSet {
+		t.Fatalf("设 SOCKS5 出口代理：%v %+v", err, v)
+	}
+	if got := e.read("/影/电影.mp4"); got != "DATA" || hits.Load() == 0 {
+		t.Fatalf("下载应该经 SOCKS5 代理：%q %d", got, hits.Load())
+	}
+	wrong := "wrong-secret-2"
+	if _, err = e.fs.UpdateStorage(e.ctx, v.ID, vfs.StorageInput{MountPath: "/影", Config: cfg, ProxyPassword: &wrong}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, err = e.fs.OpenReader(e.ctx, "/影/电影.mp4")
+	if err == nil {
+		t.Fatal("密码错了代理应该拒绝")
+	}
+	if strings.Contains(err.Error(), "wrong-secret-2") {
+		t.Fatalf("错误信息不能带出密码：%v", err)
+	}
+}
+
+// socks5Server 是测试用的 SOCKS5 代理：只接受用户名密码认证和 CONNECT，认证成功的连接数记在 hits 里。
+func socks5Server(t *testing.T, user, pass string) (string, *atomic.Int32) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	var hits atomic.Int32
+	readStr := func(c net.Conn) string {
+		var n [1]byte
+		io.ReadFull(c, n[:])
+		b := make([]byte, n[0])
+		io.ReadFull(c, b)
+		return string(b)
+	}
+	serve := func(c net.Conn) {
+		defer c.Close()
+		var h [2]byte
+		if _, err := io.ReadFull(c, h[:]); err != nil || h[0] != 5 {
+			return
+		}
+		methods := make([]byte, h[1])
+		io.ReadFull(c, methods)
+		if !bytes.Contains(methods, []byte{2}) {
+			c.Write([]byte{5, 0xff})
+			return
+		}
+		c.Write([]byte{5, 2})
+		var ver [1]byte
+		io.ReadFull(c, ver[:])
+		if readStr(c) != user || readStr(c) != pass {
+			c.Write([]byte{1, 1})
+			return
+		}
+		c.Write([]byte{1, 0})
+		var req [4]byte
+		if _, err := io.ReadFull(c, req[:]); err != nil || req[1] != 1 {
+			return
+		}
+		var host string
+		switch req[3] {
+		case 1:
+			b := make([]byte, 4)
+			io.ReadFull(c, b)
+			host = net.IP(b).String()
+		case 3:
+			host = readStr(c)
+		case 4:
+			b := make([]byte, 16)
+			io.ReadFull(c, b)
+			host = net.IP(b).String()
+		default:
+			return
+		}
+		var port [2]byte
+		io.ReadFull(c, port[:])
+		dst, err := net.Dial("tcp", net.JoinHostPort(host, strconv.Itoa(int(port[0])<<8|int(port[1]))))
+		if err != nil {
+			c.Write([]byte{5, 5, 0, 1, 0, 0, 0, 0, 0, 0})
+			return
+		}
+		defer dst.Close()
+		hits.Add(1)
+		c.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0})
+		go io.Copy(dst, c)
+		io.Copy(c, dst)
+	}
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go serve(c)
+		}
+	}()
+	return ln.Addr().String(), &hits
 }
