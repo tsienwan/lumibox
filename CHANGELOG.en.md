@@ -4,6 +4,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.29
+
+- **Fully downloaded videos no longer look stalled**: once the whole video is buffered, the stats panel and bottom bar say "Fully downloaded" instead of showing "No data for", "loading 0.0×" or waiting for the drive.
+- Fixed CI for v0.1.28: a data race in the multi-connection fetch tests; the feature itself was not affected.
+
 ## v0.1.28
 
 - **Only one stats panel in the right-click menu**: the player's built-in "Video info" item is gone; it only showed the version and URL, and overlapped "Stats for nerds" when both were open.
