@@ -179,12 +179,14 @@ button.pv-zoom:hover { background: var(--hover); color: var(--text); }
 .pv-vbar-ctl { display: flex; align-items: center; gap: 8px; flex: none; }
 .pv-vbar .pv-bar-item .pv-mini { width: 104px; min-width: 0; max-width: none; }
 .pv-vbar .pv-bar-item .pv-wide { width: 200px; }
-/* 窄屏：排成固定的三行——上一集、下一集和状态；清晰度和码率；字幕和外部播放器。
+/* 窄屏：排成固定的行——上一集、下一集和状态；清晰度和码率（有的话）；字幕和外部播放器。
    每个控件有自己的格子，后加载出来的码率只填进空着的格子，别的控件不动。 */
 @media (max-width: 760px) {
   .pv-vbar { flex-direction: column; align-items: stretch; gap: 8px; }
   .pv-vbar-nav { flex: none; height: 30px; }
-  .pv-vbar-ctl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: 30px 30px; grid-template-areas: "q l" "s x"; gap: 8px; }
+  .pv-vbar-ctl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: 30px; grid-template-areas: "s x"; gap: 8px; }
+  /* 有转码档或多个码率时才占第一行（打开视频时就会知道）；没有的存储不留空行 */
+  .pv-vbar-ctl.has-q { grid-template-rows: 30px 30px; grid-template-areas: "q l" "s x"; }
   .pv-vq { grid-area: q; } .pv-vl { grid-area: l; } .pv-vs { grid-area: s; } .pv-vx { grid-area: x; }
   .pv-vbar .pv-bar-item { min-width: 0; }
   .pv-vbar .pv-bar-item .pv-mini, .pv-vbar .pv-bar-item .pv-wide { width: auto; flex: 1 1 0; }

@@ -407,7 +407,7 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
           <button className="btn sm ghost" disabled={!next} onClick={() => next && open(next.name)} title={next?.name}><SkipForward />{t("下一集")}</button>
           <span className="pv-net muted" title={netParts.length ? netTip : undefined}>{net ? netParts.join(" · ") : ""}</span>
         </div>
-        <div className="pv-vbar-ctl">
+        <div className={"pv-vbar-ctl" + (quals.length > 0 || levels.length > 1 ? " has-q" : "")}>
           {quals.length > 0 && (
             <label className="row pv-bar-item pv-vq">
               <Gauge className="muted pv-ic" aria-hidden="true" />
