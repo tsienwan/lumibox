@@ -145,6 +145,8 @@ type seg struct {
 
 // body 按顺序交出第一段（边取边交）和后面并行取好的各段。
 type body struct {
+	idle   time.Duration // 创建时读下来的设置：后台连接只读这两份，不碰全局变量
+	tries  int
 	c      *http.Client
 	req    *http.Request
 	ctx    context.Context
@@ -165,7 +167,7 @@ type body struct {
 func newBody(c *http.Client, req *http.Request, first io.ReadCloser, start, ce, last int64) *body {
 	ctx, cancel := context.WithCancel(req.Context())
 	wctx, stop := context.WithCancel(ctx)
-	b := &body{c: c, req: req, ctx: ctx, cancel: cancel, stop: stop, last: last,
+	b := &body{idle: idleTimeout, tries: tries, c: c, req: req, ctx: ctx, cancel: cancel, stop: stop, last: last,
 		want: ce - start + 1, slots: make(chan struct{}, conns)}
 	st := &stream{b: b, off: start, end: ce}
 	st.attach(first)
@@ -192,7 +194,7 @@ func newBody(c *http.Client, req *http.Request, first io.ReadCloser, start, ce, 
 // fetch 取一段放进内存，失败时重试几次。
 func (b *body) fetch(ctx context.Context, sg *seg) {
 	defer close(sg.done)
-	for i := 0; i < tries; i++ {
+	for i := 0; i < b.tries; i++ {
 		sg.data, sg.err = b.get(ctx, sg.off, sg.end)
 		if sg.err == nil || ctx.Err() != nil {
 			return
@@ -203,7 +205,7 @@ func (b *body) fetch(ctx context.Context, sg *seg) {
 func (b *body) get(ctx context.Context, off, end int64) ([]byte, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	watch := time.AfterFunc(idleTimeout, cancel)
+	watch := time.AfterFunc(b.idle, cancel)
 	defer watch.Stop()
 	req := b.req.Clone(ctx)
 	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", off, end))
@@ -219,7 +221,7 @@ func (b *body) get(ctx context.Context, off, end int64) ([]byte, error) {
 		return nil, errors.New("上游返回的范围不对")
 	}
 	buf := make([]byte, end-off+1)
-	r := &watched{r: resp.Body, t: watch}
+	r := &watched{r: resp.Body, t: watch, d: b.idle}
 	if _, err := io.ReadFull(r, buf); err != nil {
 		return nil, err
 	}
@@ -230,12 +232,13 @@ func (b *body) get(ctx context.Context, off, end int64) ([]byte, error) {
 type watched struct {
 	r io.Reader
 	t *time.Timer
+	d time.Duration
 }
 
 func (w *watched) Read(p []byte) (int, error) {
 	n, err := w.r.Read(p)
 	if n > 0 {
-		w.t.Reset(idleTimeout)
+		w.t.Reset(w.d)
 	}
 	return n, err
 }
@@ -317,7 +320,7 @@ type stream struct {
 // attach 开始读一个已经拿到的响应体，并在它一直没有新数据时关掉它。
 func (s *stream) attach(rc io.ReadCloser) {
 	s.rc = rc
-	s.watch = time.AfterFunc(idleTimeout, func() { rc.Close() })
+	s.watch = time.AfterFunc(s.b.idle, func() { rc.Close() })
 }
 
 func (s *stream) open() error {
@@ -354,7 +357,7 @@ func (s *stream) Read(p []byte) (int, error) {
 		}
 		if s.rc == nil {
 			if err := s.open(); err != nil {
-				if s.fails++; s.fails >= tries || s.b.ctx.Err() != nil {
+				if s.fails++; s.fails >= s.b.tries || s.b.ctx.Err() != nil {
 					return 0, err
 				}
 				continue
@@ -367,12 +370,12 @@ func (s *stream) Read(p []byte) (int, error) {
 		if n > 0 {
 			s.off += int64(n)
 			s.fails = 0
-			s.watch.Reset(idleTimeout)
+			s.watch.Reset(s.b.idle)
 		}
 		if err != nil && s.off <= s.end {
 			// 断了或者卡住被关掉：下次从断开的位置重新请求。
 			s.drop()
-			if s.fails++; s.fails >= tries || s.b.ctx.Err() != nil {
+			if s.fails++; s.fails >= s.b.tries || s.b.ctx.Err() != nil {
 				if err == io.EOF {
 					err = io.ErrUnexpectedEOF
 				}
