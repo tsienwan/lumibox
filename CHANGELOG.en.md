@@ -4,6 +4,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.35
+
+- On iPhone, tapping a text field (the PDF page number, search boxes, forms) no longer makes Safari zoom in: text fields on phones now use 16px text, and pinch zoom still works.
+
 ## v0.1.34
 
 - On iPhone the page now fills the whole screen and keeps clear of the rounded corners, the status bar and the home indicator: bottom sheets no longer lose their lower corners, and the tab bar, the selection bar and the preview toolbar no longer sit on the home indicator.
