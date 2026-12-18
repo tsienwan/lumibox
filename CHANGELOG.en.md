@@ -4,8 +4,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
-## v0.1.30
+## v0.1.31
 
+- **Double-tap the video to skip**: double-tap the left side to go back 10 seconds, the right side to skip ahead 10 seconds, and the middle to pause or play; keep tapping the same side to add 10 seconds each time (+20, +30). A short hint shows on the video, also in fullscreen. A single tap still shows or hides the controls, a double tap no longer triggers a single tap first, and double-tapping no longer zooms the page on phones. iPhone native fullscreen uses the system player and its own gestures. Double-clicking no longer enters fullscreen; use the fullscreen button.
+- **Video controls no longer jump around**: when the speed and buffer text changes length, the previous-episode, quality, subtitle and external-player controls stay put; the status uses tabular figures and is truncated when too long. On phones in portrait the video keeps a 16:9 frame.
 - **Outbound proxies can have a username and password**: a storage's "Outbound proxy" now has "Proxy username" and "Proxy password" fields. http, https, socks5 and socks5h proxies can authenticate, and the proxy may be on a private network or the public internet. You can also put the credentials in the address (`socks5h://user:password@host:port`, with special characters URL-encoded). API calls, downloads and video playback all go through the authenticated proxy.
 - The proxy password is encrypted in the credential store and not shown again after saving; leave it empty when editing to keep it, and clear the username to turn authentication off. Existing settings with only an address keep working.
 
