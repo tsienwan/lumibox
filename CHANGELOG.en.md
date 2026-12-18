@@ -4,6 +4,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.33
+
+- In the PDF preview toolbar, the zoom level and the page number now line up with the icons and the page count; they used to sit too high.
+- On phones, an icon button you tapped no longer keeps a highlight that made it look still selected.
+
 ## v0.1.32
 
 - **A new layout on phones**: below 860px wide there is a bottom tab bar with Files, Tasks, Shares and Me; each file row has two lines, the second showing size and modified time; New and Upload live in a floating button in the bottom-right corner; More, the row menu, view, sort, theme and language open as bottom sheets. Long-press a row to start selecting, and download, move and delete appear at the bottom. The desktop layout is unchanged.
