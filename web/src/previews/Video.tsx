@@ -233,6 +233,8 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
     });
     // 右键菜单里的“版本”项是带当前页面地址的外链，去掉，免得把路径带到第三方网站。
     try { a.contextmenu.remove("version"); } catch { /* 没有这一项 */ }
+    // 播放器自带的“统计信息”只有版本号和地址这几项，和下面的“详细统计信息”重复，去掉。
+    try { a.contextmenu.remove("info"); } catch { /* 没有这一项 */ }
     a.contextmenu.add({ name: "stats", html: t("详细统计信息"), click: (cm) => { setStats(true); cm.show = false; } });
     a.setting.add({ name: "stats", html: t("详细统计信息"), onClick: () => { setStats(true); a.setting.show = false; return t("详细统计信息"); } });
     // 设置面板关上时退回第一层，下次打开不会停在上次的子菜单（如“播放速度”）里。
