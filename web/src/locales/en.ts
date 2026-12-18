@@ -666,7 +666,7 @@ export default {
   "吊销应用密码": "Revoke app password",
   "名字模板": "Name template",
   "在文件页复制、移动、解压或离线下载时，这里会出现进度。": "Progress shows up here when you copy, move, extract or download offline from the Files page.",
-  "在文件页选中文件，用右键菜单或工具条里的“分享”创建链接。": "Select files on the Files page and use “Share” in the context menu or toolbar to create a link.",
+  "在文件页选中文件后点“分享”，或在文件的菜单里点“分享”，就能创建链接。": "Select files on the Files page and choose “Share”, or pick “Share” from a file’s menu, to create a link.",
   "在新标签打开": "Open in new tab",
   "备份": "Backup",
   "备份与还原": "Backup & restore",

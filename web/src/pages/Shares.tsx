@@ -29,7 +29,7 @@ export function Shares({ admin }: { admin: boolean }) {
 
   return (
     <>
-      <PageHead title={t("分享")} sub={t("在文件页选中文件，用右键菜单或工具条里的“分享”创建链接。")}>
+      <PageHead title={t("分享")} sub={t("在文件页选中文件后点“分享”，或在文件的菜单里点“分享”，就能创建链接。")}>
         {admin && <Pills label={t("范围")} value={all ? "all" : "mine"} onChange={(v) => setAll(v === "all")} options={[{ v: "mine", label: t("我的") }, { v: "all", label: t("全部") }]} />}
       </PageHead>
       <div className="lb-content">
@@ -37,7 +37,7 @@ export function Shares({ admin }: { admin: boolean }) {
           {err && <div className="note crit" role="alert"><CircleAlert /><span>{err}</span></div>}
           <section className="glass">
             {list === null ? <Empty /> : list.length === 0 ? (
-              <Empty icon={<Share2 />} title={t("还没有分享")}>{t("在文件页选中文件，用右键菜单或工具条里的“分享”创建链接。")}</Empty>
+              <Empty icon={<Share2 />} title={t("还没有分享")}>{t("在文件页选中文件后点“分享”，或在文件的菜单里点“分享”，就能创建链接。")}</Empty>
             ) : (
               <div className="table-wrap">
                 <table className="table data">
