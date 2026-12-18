@@ -4,6 +4,13 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.32
+
+- **A new layout on phones**: below 860px wide there is a bottom tab bar with Files, Tasks, Shares and Me; each file row has two lines, the second showing size and modified time; New and Upload live in a floating button in the bottom-right corner; More, the row menu, view, sort, theme and language open as bottom sheets. Long-press a row to start selecting, and download, move and delete appear at the bottom. The desktop layout is unchanged.
+- On phones, left and right margins are consistent, buttons and tabs are taller, segmented controls show the selected option with a background and equal-width segments, sheets no longer show the content behind them in light mode, and the users table fits without horizontal scrolling.
+- iPhone and iPad no longer show "Upload folder", which they can't do; the share page hint no longer mentions only the right-click menu and toolbar.
+- In English, "Same as system" and "Same as browser" are shortened to System and Auto.
+
 ## v0.1.31
 
 - **Double-tap the video to skip**: double-tap the left side to go back 10 seconds, the right side to skip ahead 10 seconds, and the middle to pause or play; keep tapping the same side to add 10 seconds each time (+20, +30). A short hint shows on the video, also in fullscreen. A single tap still shows or hides the controls, a double tap no longer triggers a single tap first, and double-tapping no longer zooms the page on phones. iPhone native fullscreen uses the system player and its own gestures. Double-clicking no longer enters fullscreen; use the fullscreen button.
