@@ -39,7 +39,7 @@ async function failReason(u: string, t: (s: string) => string): Promise<string> 
 
 /** 加载情况：rate 是浏览器每秒收到的字节（只有 HLS 能算出来，原生播放时为 null）；
  * ahead 是当前位置往后已经缓冲好的秒数；ratio 是每秒能缓冲多少秒的视频（大于 1 就不会卡）。 */
-interface Net { rate: number | null; ahead: number | null; ratio: number | null; idle: number; est?: boolean }
+interface Net { rate: number | null; ahead: number | null; ratio: number | null; idle: number; est?: boolean; full?: boolean }
 /** 速度按最近这么多个采样（每秒一个）算，不会跳得太厉害。 */
 const netWindow = 4;
 type FragStats = { stats: { loaded: number; aborted?: boolean } };
@@ -49,6 +49,13 @@ function bufferedAhead(v: HTMLVideoElement): number {
   const b = v.buffered, now = v.currentTime;
   for (let i = 0; i < b.length; i++) if (b.start(i) <= now + 0.5 && b.end(i) > now) return b.end(i) - now;
   return 0;
+}
+/** 从当前位置到结尾是不是都已经缓冲好了（整个视频下载完时浏览器不再取数据，不能当成卡住）。 */
+function bufferedToEnd(v: HTMLVideoElement): boolean {
+  const d = v.duration, b = v.buffered, now = v.currentTime;
+  if (!Number.isFinite(d) || d <= 0) return false;
+  for (let i = 0; i < b.length; i++) if (b.start(i) <= now + 0.5 && b.end(i) >= d - 0.5) return true;
+  return false;
 }
 /** 一共缓冲了多少秒（用来算缓冲增长得多快）。 */
 function bufferedTotal(v: HTMLVideoElement): number {
@@ -222,6 +229,7 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
         rate = ratio * fileSize.current / v.duration;
         est = true;
       }
+      if (bufferedToEnd(v)) { setNet({ rate: null, ahead: Math.max(0, v.duration - v.currentTime), ratio: null, idle: 0, full: true }); return; }
       setNet({ rate, ahead, ratio, idle, est });
     }, 1000);
     a.on("video:error", () => {
@@ -350,10 +358,11 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
   // 加载情况的文字：HLS 有下载速度；浏览器直接播的只能看出缓冲了多少、缓冲得多快。
   const netParts: string[] = [];
   // 一直没收到数据时不显示一串 0（像是假的），而是说清楚已经等了多久。
-  const starved = !!net && !fail && net.idle >= 3 && (net.ahead ?? 0) < 1;
+  const starved = !!net && !fail && !net.full && net.idle >= 3 && (net.ahead ?? 0) < 1;
   if (starved) netParts.push(t("{s} 秒没有收到数据", { s: String(Math.floor(net!.idle)) }));
   else if (net && !fail) {
-    if (net.rate !== null) netParts.push((net.est ? "↓ ≈" : "↓ ") + fmtSize(net.rate) + "/s");
+    if (net.full) netParts.push(t("已全部下载"));
+    else if (net.rate !== null) netParts.push((net.est ? "↓ ≈" : "↓ ") + fmtSize(net.rate) + "/s");
     if (net.ahead !== null) netParts.push(t("缓冲 {s} 秒", { s: String(Math.floor(net.ahead)) }));
     // 缓冲够多时浏览器会暂停下载，这时的加载倍数是 0，没有意义，只在缓冲不多时显示。
     if ((net.rate === null || net.est) && net.ratio !== null && net.ahead !== null && net.ahead < 10) netParts.push(t("加载 {x}×", { x: net.ratio.toFixed(1) }));

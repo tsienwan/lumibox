@@ -8,7 +8,7 @@ import { fmtSize, toast } from "../components/ui";
 import { fmtDur } from "./util";
 
 /** 播放器那边已经算好的加载情况（和 Video.tsx 里的 Net 一致）。 */
-export interface StatsNet { rate: number | null; ahead: number | null; ratio: number | null; idle: number; est?: boolean }
+export interface StatsNet { rate: number | null; ahead: number | null; ratio: number | null; idle: number; est?: boolean; full?: boolean }
 
 interface Props {
   video: HTMLVideoElement | null;
@@ -80,11 +80,11 @@ export default function VideoStats({ video, hls, name, size, source, net, onClos
   }
   const n = net;
   const rate = n?.rate;
-  rows.push([t("下载速度"), rate == null ? t("浏览器不报告") : (n?.est ? "≈" : "") + fmtSize(rate) + "/s" + (rate > 0 ? ` (${Math.round((rate * 8) / 1000)} kbps)` : ""),
+  rows.push([t("下载速度"), n?.full ? t("已全部下载") : rate == null ? t("没在下载，或者浏览器不报告") : (n?.est ? "≈" : "") + fmtSize(rate) + "/s" + (rate > 0 ? ` (${Math.round((rate * 8) / 1000)} kbps)` : ""),
     <Spark data={speeds.current} max={0} />]);
-  rows.push([t("缓冲"), n?.ahead == null ? "—" : n.ahead.toFixed(1) + " s" + (n.ratio != null && n.ahead < 10 ? " · " + t("加载 {x}×", { x: n.ratio.toFixed(1) }) : ""),
+  rows.push([t("缓冲"), n?.ahead == null ? "—" : n.ahead.toFixed(1) + " s" + (n.ratio != null && !n.full && n.ahead < 10 ? " · " + t("加载 {x}×", { x: n.ratio.toFixed(1) }) : ""),
     <Spark data={buffers.current} max={30} />]);
-  if (n && n.idle >= 1) rows.push([t("没收到数据"), t("{s} 秒", { s: String(Math.floor(n.idle)) })]);
+  if (n && !n.full && n.idle >= 1) rows.push([t("没收到数据"), t("{s} 秒", { s: String(Math.floor(n.idle)) })]);
   if (v) {
     const ranges: string[] = [];
     for (let i = 0; i < v.buffered.length; i++) ranges.push(fmtDur(v.buffered.start(i)) + "–" + fmtDur(v.buffered.end(i)));
