@@ -146,7 +146,8 @@ button.pv-zoom:hover { background: var(--hover); color: var(--text); }
 .pv-pdf-pages { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 16px 24px 80px; }
 .pv-pdf-page { flex: none; background: #fff; border-radius: 3px; box-shadow: 0 18px 40px -20px rgba(0, 0, 0, 0.7); overflow: hidden; }
 .pv-pdf-page canvas { display: block; }
-.pv-page { width: 46px; height: 28px; text-align: center; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--field); color: var(--text); outline: none; font-size: 13px; }
+/* 去掉系统外观和默认内边距、行高等于框内高度：iOS Safari 上数字才和旁边的“/ 总页数”在同一条中线上 */
+.pv-page { width: 46px; height: 28px; padding: 0; line-height: 26px; text-align: center; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--field); color: var(--text); outline: none; font-size: 13px; -webkit-appearance: none; appearance: none; }
 .pv-page:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 
 /* ---------- 视频 ---------- */
