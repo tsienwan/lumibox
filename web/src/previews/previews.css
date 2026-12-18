@@ -165,9 +165,36 @@ button.pv-zoom:hover { background: var(--hover); color: var(--text); }
   .pv-video-msg .btn { margin-left: auto; }
 }
 /* 加载速度：转圈时显示在圈的下方，平时在下面的工具栏里 */
-.pv-video-net { position: absolute; left: 50%; top: calc(50% + 34px); transform: translateX(-50%); z-index: 20; padding: 4px 12px; border-radius: 999px; background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
+.pv-video-net { position: absolute; left: 50%; top: calc(50% + 34px); transform: translateX(-50%); z-index: 20; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; padding: 4px 12px; border-radius: 999px; background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
 .pv-net { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .pv-video > .pv-bar { border-bottom: 0; border-top: 1px solid var(--glass-edge); background: var(--glass-strong); }
+
+/* 视频下面的工具栏：位置不随文字长短跳动。
+   状态文字占上一集、下一集右边剩下的宽度，靠右、等宽数字、太长截断，不会把别的控件挤走；
+   下拉框宽度固定，选中的名字太长时截断。 */
+.pv-vbar { flex-wrap: nowrap; gap: 12px; min-height: 47px; }
+.pv-vbar-nav { display: flex; align-items: center; gap: 8px; flex: 1 1 0; min-width: 0; }
+.pv-vbar-nav > .btn { flex: none; }
+.pv-vbar-nav > .pv-net { flex: 1 1 0; text-align: right; }
+.pv-vbar-ctl { display: flex; align-items: center; gap: 8px; flex: none; }
+.pv-vbar .pv-bar-item .pv-mini { width: 104px; min-width: 0; max-width: none; }
+.pv-vbar .pv-bar-item .pv-wide { width: 200px; }
+/* 窄屏：排成固定的三行——上一集、下一集和状态；清晰度和码率；字幕和外部播放器。
+   每个控件有自己的格子，后加载出来的码率只填进空着的格子，别的控件不动。 */
+@media (max-width: 760px) {
+  .pv-vbar { flex-direction: column; align-items: stretch; gap: 8px; }
+  .pv-vbar-nav { flex: none; height: 30px; }
+  .pv-vbar-ctl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: 30px 30px; grid-template-areas: "q l" "s x"; gap: 8px; }
+  .pv-vq { grid-area: q; } .pv-vl { grid-area: l; } .pv-vs { grid-area: s; } .pv-vx { grid-area: x; }
+  .pv-vbar .pv-bar-item { min-width: 0; }
+  .pv-vbar .pv-bar-item .pv-mini, .pv-vbar .pv-bar-item .pv-wide { width: auto; flex: 1 1 0; }
+  .pv-vx { display: flex; justify-content: flex-end; min-width: 0; }
+  .pv-vx > .btn { width: 100%; justify-content: center; }
+}
+/* 手机竖屏：画面固定 16:9，放在最上面，工具栏紧贴在下面；高度不随浏览器地址栏和控件栏的显隐变化。 */
+@media (max-width: 560px) and (orientation: portrait) {
+  .pv-video-stage { flex: none; width: 100%; aspect-ratio: 16 / 9; }
+}
 .pv-video .menu { bottom: calc(100% + 8px); }
 
 /* ---------- 音频 ---------- */

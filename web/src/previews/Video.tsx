@@ -399,45 +399,50 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
           </div>
         )}
       </div>
-      <div className="pv-bar">
-        <button className="btn sm ghost" disabled={!prev} onClick={() => prev && open(prev.name)} title={prev?.name}><SkipBack />{t("上一集")}</button>
-        <button className="btn sm ghost" disabled={!next} onClick={() => next && open(next.name)} title={next?.name}><SkipForward />{t("下一集")}</button>
-        <div className="grow" />
-        {net && netParts.length > 0 && <span className="pv-net muted" title={netTip}>{netParts.join(" · ")}</span>}
-        {quals.length > 0 && (
-          <label className="row pv-bar-item">
-            <Gauge className="muted pv-ic" aria-hidden="true" />
-            <span className="sr-only">{t("清晰度")}</span>
-            <Select className="select pv-mini" value={source} onChange={(e) => pickSource(e.target.value)} aria-label={t("清晰度")} title={t("清晰度")}>
-              <option value="">{t("原画")}</option>
-              {quals.map((q) => <option key={q.key} value={q.key}>{q.label}</option>)}
+      {/* 控件的位置不随状态文字和清晰度列表变化：状态文字占剩下的宽度、靠右、太长就截断；
+          下拉框宽度固定；窄屏上排成固定的格子，后出现的控件只填进自己的格子。 */}
+      <div className="pv-bar pv-vbar">
+        <div className="pv-vbar-nav">
+          <button className="btn sm ghost" disabled={!prev} onClick={() => prev && open(prev.name)} title={prev?.name}><SkipBack />{t("上一集")}</button>
+          <button className="btn sm ghost" disabled={!next} onClick={() => next && open(next.name)} title={next?.name}><SkipForward />{t("下一集")}</button>
+          <span className="pv-net muted" title={netParts.length ? netTip : undefined}>{net ? netParts.join(" · ") : ""}</span>
+        </div>
+        <div className="pv-vbar-ctl">
+          {quals.length > 0 && (
+            <label className="row pv-bar-item pv-vq">
+              <Gauge className="muted pv-ic" aria-hidden="true" />
+              <span className="sr-only">{t("清晰度")}</span>
+              <Select className="select pv-mini" value={source} onChange={(e) => pickSource(e.target.value)} aria-label={t("清晰度")} title={t("清晰度")}>
+                <option value="">{t("原画")}</option>
+                {quals.map((q) => <option key={q.key} value={q.key}>{q.label}</option>)}
+              </Select>
+            </label>
+          )}
+          {levels.length > 1 && (
+            <label className="row pv-bar-item pv-vl">
+              {quals.length === 0 && <Gauge className="muted pv-ic" aria-hidden="true" />}
+              <span className="sr-only">{quals.length ? t("码率") : t("清晰度")}</span>
+              <Select className="select pv-mini" value={level} onChange={(e) => pickLevel(Number(e.target.value))} aria-label={quals.length ? t("码率") : t("清晰度")}>
+                <option value={-1}>{t("自动")}</option>
+                {[...levels].sort((x, y) => y.height - x.height || y.bitrate - x.bitrate).map((l) => <option key={l.index} value={l.index}>{levelName(l)}</option>)}
+              </Select>
+            </label>
+          )}
+          <label className="row pv-bar-item pv-vs">
+            <Captions className="muted pv-ic" aria-hidden="true" />
+            <span className="sr-only">{t("字幕")}</span>
+            <Select className="select pv-mini pv-wide" value={sub} onChange={(e) => setSub(e.target.value)} aria-label={t("字幕")}>
+              <option value="">{subs.length ? t("不显示字幕") : t("没有找到字幕")}</option>
+              {subs.map((s) => <option key={s.name} value={s.name}>{s.name}</option>)}
             </Select>
           </label>
-        )}
-        {levels.length > 1 && (
-          <label className="row pv-bar-item">
-            {quals.length === 0 && <Gauge className="muted pv-ic" aria-hidden="true" />}
-            <span className="sr-only">{quals.length ? t("码率") : t("清晰度")}</span>
-            <Select className="select pv-mini" value={level} onChange={(e) => pickLevel(Number(e.target.value))} aria-label={quals.length ? t("码率") : t("清晰度")}>
-              <option value={-1}>{t("自动")}</option>
-              {[...levels].sort((x, y) => y.height - x.height || y.bitrate - x.bitrate).map((l) => <option key={l.index} value={l.index}>{levelName(l)}</option>)}
-            </Select>
-          </label>
-        )}
-        <label className="row pv-bar-item">
-          <Captions className="muted pv-ic" aria-hidden="true" />
-          <span className="sr-only">{t("字幕")}</span>
-          <Select className="select pv-mini pv-wide" value={sub} onChange={(e) => setSub(e.target.value)} aria-label={t("字幕")}>
-            <option value="">{subs.length ? t("不显示字幕") : t("没有找到字幕")}</option>
-            {subs.map((s) => <option key={s.name} value={s.name}>{s.name}</option>)}
-          </Select>
-        </label>
-        <Menu align="right up" button={(_, toggle) => <button className="btn sm" onClick={toggle}><ExternalLink />{t("外部播放器")}</button>}>
-          {(close) => <>
-            <div className="menu-label">{t("用本机的播放器打开")}</div>
-            {players.map((p) => <a key={p.name} className="menu-item" href={p.href} onClick={close} rel="noreferrer">{p.name}</a>)}
-          </>}
-        </Menu>
+          <Menu className="pv-vx" align="right up" button={(_, toggle) => <button className="btn sm" onClick={toggle}><ExternalLink />{t("外部播放器")}</button>}>
+            {(close) => <>
+              <div className="menu-label">{t("用本机的播放器打开")}</div>
+              {players.map((p) => <a key={p.name} className="menu-item" href={p.href} onClick={close} rel="noreferrer">{p.name}</a>)}
+            </>}
+          </Menu>
+        </div>
       </div>
     </div>
   );
