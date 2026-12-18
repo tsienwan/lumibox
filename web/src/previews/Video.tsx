@@ -11,6 +11,7 @@ import type { VideoQuality } from "../api";
 import { currentLang, useT } from "../i18n";
 import { Menu, fmtSize, toast } from "../components/ui";
 import { videoExts } from "./index";
+import VideoStats from "./VideoStats";
 import { findSubtitles, convertSubtitle } from "./subtitles";
 import type { PreviewProps } from "./types";
 import { absURL, extOf, fetchBytes, decodeText, fmtDur, hasExt, sameKind } from "./util";
@@ -38,7 +39,7 @@ async function failReason(u: string, t: (s: string) => string): Promise<string> 
 
 /** 加载情况：rate 是浏览器每秒收到的字节（只有 HLS 能算出来，原生播放时为 null）；
  * ahead 是当前位置往后已经缓冲好的秒数；ratio 是每秒能缓冲多少秒的视频（大于 1 就不会卡）。 */
-interface Net { rate: number | null; ahead: number | null; ratio: number | null; idle: number }
+interface Net { rate: number | null; ahead: number | null; ratio: number | null; idle: number; est?: boolean }
 /** 速度按最近这么多个采样（每秒一个）算，不会跳得太厉害。 */
 const netWindow = 4;
 type FragStats = { stats: { loaded: number; aborted?: boolean } };
@@ -84,9 +85,14 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
   // 加载速度：hls.js 每个分片的已收字节（包括还在下载的）加起来，每秒采样一次。
   const [net, setNet] = useState<Net | null>(null);
   const [waiting, setWaiting] = useState(true);
+  // 是否显示“详细统计信息”面板（右键菜单或设置里打开）。
+  const [stats, setStats] = useState(false);
   const bytes = useRef({ done: 0, loading: new Set<FragStats>() });
   // 最近一次收到新数据（字节或缓冲增加）的时间；换来源时重新计时。
   const progressAt = useRef(0);
+  // 原画是浏览器直接播放的，看不到收到了多少字节：按文件大小和时长算出平均码率，用缓冲增长的速度估算网速。
+  const fileSize = useRef(0);
+  fileSize.current = source === "" ? item.size : 0;
   const qualitiesRef = useRef(qualities);
   qualitiesRef.current = qualities;
   const subs = useMemo(() => findSubtitles(item.name, siblings), [item.name, siblings]);
@@ -208,8 +214,15 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
       const ahead = bufferedAhead(v);
       const unknown = ahead === 0 && v.buffered.length === 0 && v.readyState >= 3;
       if (dt <= 0 || unknown) { setNet({ rate: got === null ? null : 0, ahead: unknown ? null : ahead, ratio: null, idle: unknown ? 0 : idle }); return; }
-      const rate = got !== null && first.bytes !== null ? Math.max(0, (last.bytes! - first.bytes) / dt) : null;
-      setNet({ rate, ahead, ratio: Math.max(0, (last.buf - first.buf) / dt), idle });
+      let rate = got !== null && first.bytes !== null ? Math.max(0, (last.bytes! - first.bytes) / dt) : null;
+      const ratio = Math.max(0, (last.buf - first.buf) / dt);
+      let est = false;
+      // 缓冲没在增长时（缓冲够了浏览器会暂停下载）不估算，免得显示 0。
+      if (rate === null && ratio > 0 && fileSize.current > 0 && Number.isFinite(v.duration) && v.duration > 0) {
+        rate = ratio * fileSize.current / v.duration;
+        est = true;
+      }
+      setNet({ rate, ahead, ratio, idle, est });
     }, 1000);
     a.on("video:error", () => {
       if (hlsRef.current || art.current !== a) return; // HLS 的错误由上面的 hls.js 报
@@ -220,6 +233,8 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
     });
     // 右键菜单里的“版本”项是带当前页面地址的外链，去掉，免得把路径带到第三方网站。
     try { a.contextmenu.remove("version"); } catch { /* 没有这一项 */ }
+    a.contextmenu.add({ name: "stats", html: t("详细统计信息"), click: (cm) => { setStats(true); cm.show = false; } });
+    a.setting.add({ name: "stats", html: t("详细统计信息"), onClick: () => { setStats(true); a.setting.show = false; return t("详细统计信息"); } });
     // 设置面板关上时退回第一层，下次打开不会停在上次的子菜单（如“播放速度”）里。
     a.on("setting", (shown: boolean) => {
       if (shown) return;
@@ -336,12 +351,12 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
   const starved = !!net && !fail && net.idle >= 3 && (net.ahead ?? 0) < 1;
   if (starved) netParts.push(t("{s} 秒没有收到数据", { s: String(Math.floor(net!.idle)) }));
   else if (net && !fail) {
-    if (net.rate !== null) netParts.push("↓ " + fmtSize(net.rate) + "/s");
+    if (net.rate !== null) netParts.push((net.est ? "↓ ≈" : "↓ ") + fmtSize(net.rate) + "/s");
     if (net.ahead !== null) netParts.push(t("缓冲 {s} 秒", { s: String(Math.floor(net.ahead)) }));
     // 缓冲够多时浏览器会暂停下载，这时的加载倍数是 0，没有意义，只在缓冲不多时显示。
-    if (net.rate === null && net.ratio !== null && net.ahead !== null && net.ahead < 10) netParts.push(t("加载 {x}×", { x: net.ratio.toFixed(1) }));
+    if ((net.rate === null || net.est) && net.ratio !== null && net.ahead !== null && net.ahead < 10) netParts.push(t("加载 {x}×", { x: net.ratio.toFixed(1) }));
   }
-  const netTip = t("下载速度是浏览器从服务器收到数据的速度；缓冲是已经下载好、还没播放的时长；加载 2× 表示每秒能缓冲 2 秒的视频，大于 1× 就不会卡。");
+  const netTip = t("下载速度是浏览器从服务器收到数据的速度；缓冲是已经下载好、还没播放的时长；加载 2× 表示每秒能缓冲 2 秒的视频，大于 1× 就不会卡。带 ≈ 的下载速度是按视频的平均码率估算的。");
 
   const abs = absURL(url);
   const players: { name: string; href: string }[] = [
@@ -355,6 +370,11 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
     <div className="pv-video">
       <div className="pv-video-stage">
         <div className="pv-video-box" ref={box} />
+        {stats && (
+          <VideoStats video={art.current?.video ?? null} hls={hlsRef.current} name={item.name} size={source === "" ? item.size : 0}
+            source={(source === "" ? t("原画") : quals.find((q) => q.key === source)?.label ?? source) + (levels.length > 1 ? " · " + (level < 0 ? t("自动") : levelName(levels.find((l) => l.index === level) ?? levels[0])) : "")}
+            net={net} onClose={() => setStats(false)} />
+        )}
         {waiting && !fail && netParts.length > 0 && (
           <div className="pv-video-net" role="status" title={netTip}>{starved ? t("正在等服务器从网盘取数据") : t("正在加载")} · {netParts.join(" · ")}</div>
         )}
