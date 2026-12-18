@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
-  ArrowLeft, ChevronRight, CircleAlert, ClipboardCopy, ClipboardPaste, Copy, CloudDownload, Download, Ellipsis, ExternalLink, Eye, FileArchive, FolderInput, FolderOpen, FolderDown,
+  ArrowDown, ArrowLeft, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, Folder, Plus, X, CircleAlert, ClipboardCopy, ClipboardPaste, Copy, CloudDownload, Download, Ellipsis, ExternalLink, Eye, FileArchive, FolderInput, FolderOpen, FolderDown,
   FolderPlus, FolderUp, House, LayoutGrid, Lock, Link as LinkIcon, List as ListIcon, LoaderCircle, LogIn, Pencil, PencilLine, RefreshCw, Search, Share2,
   ImagePlus, Info, ListChecks, Scissors, Settings2, Trash2, Upload, UploadCloud,
 } from "lucide-react";
@@ -10,7 +10,7 @@ import { api, archiveURL, hasThumb, saveContent, signedURL, thumbURL, type ApiEr
 import { useT } from "../i18n";
 import { FileIcon } from "../fileicon";
 import { isArchive, join, parentOf, pathFromURL, urlFromPath } from "../paths";
-import { ContextMenu, Empty, Md, Modal, copyText, fmtSize, fmtTime, toast, toastErr, type CtxItem, Menu } from "../components/ui";
+import { ContextMenu, Empty, Md, Modal, Sheet, SheetItems, copyText, fmtSize, fmtTime, toast, toastErr, type CtxItem, Menu, useNarrow } from "../components/ui";
 import { GridView, ListView, parseSort, sortItems, type DragHandlers, type SortState } from "../components/FileList";
 import { ShareDialog } from "../components/ShareDialog";
 import { BatchRenameDialog, CopyMoveDialog, DecompressDialog, DeleteDialog, NameDialog, OfflineDialog, TransferConfirm, UnlockForm, VaultUnlockForm } from "./files/dialogs";
@@ -70,6 +70,12 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
   const [focusName, setFocusName] = useState<string | undefined>();
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState<{ q: string; hits: SearchHit[] | null; indexed: boolean; error?: string } | null>(null);
+  // 手机布局：picking 是从“更多”里进入的多选（还没选任何一项时也保持多选状态），mSearch 是顶栏展开成搜索框，sheet 是底部弹出的菜单。
+  const narrow = useNarrow();
+  const [picking, setPicking] = useState(false);
+  const [mSearch, setMSearch] = useState(false);
+  const [sheet, setSheet] = useState<"more" | "add" | null>(null);
+  const selecting = narrow && (picking || sel.size > 0);
   const fileInput = useRef<HTMLInputElement>(null);
   const dirInput = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLElement>(null);
@@ -92,7 +98,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
     } finally { if (seq === reqSeq.current) setLoading(false); }
   }, [path]);
 
-  useEffect(() => { setSel(new Set()); anchor.current = -1; setData(null); setError(null); setSearch(null); setPreview(null); refresh(); }, [refresh]);
+  useEffect(() => { setSel(new Set()); setPicking(false); anchor.current = -1; setData(null); setError(null); setSearch(null); setPreview(null); refresh(); }, [refresh]);
 
   // 加密库锁上了：收起所有能看到内容的东西（列表、预览、对话框、搜索结果），换成解锁框。
   const vaultLocked = useCallback(() => {
@@ -200,9 +206,9 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
   const click = (e: React.MouseEvent, idx: number) => {
     const name = sorted[idx].name;
     const plain = !e.metaKey && !e.ctrlKey && !e.shiftKey;
-    // 触屏上没有双击：点一下就打开；已经勾选了东西时，点一下是加选或取消（和常见的手机文件管理一样）。
-    if (plain && touchOnly()) {
-      if (sel.size > 0) toggle(name);
+    // 触屏和手机布局上没有双击：点一下就打开；在多选时，点一下是加选或取消（和常见的手机文件管理一样）。
+    if (plain && (touchOnly() || narrow)) {
+      if (sel.size > 0 || selecting) toggle(name);
       else open(sorted[idx]);
       return;
     }
@@ -224,6 +230,9 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
   };
   const toggle = (name: string) => setSel((prev) => { const n = new Set(prev); if (n.has(name)) n.delete(name); else n.add(name); return n; });
   const allSelected = sorted.length > 0 && sel.size === sorted.length;
+  // 手机上长按一项：进入多选并选中它。
+  const press = (idx: number) => { const name = sorted[idx]?.name; if (name) setSel((prev) => new Set(prev).add(name)); };
+  const endPick = () => { setPicking(false); setSel(new Set()); };
 
   // ---- 后台任务结束后刷新 ----
   // 复制、移动、批量重命名、解压、离线下载都是后台任务，提交后跟着看：每结束一个就刷新一次列表，全部结束就停。
@@ -392,7 +401,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
   };
   /** 搜索结果：跳到所在目录并选中它；openIt 为真时（双击、回车）文件夹直接进入，文件直接打开预览。 */
   const goHit = (h: SearchHit, openIt = false) => {
-    setSearch(null); setQuery("");
+    setSearch(null); setQuery(""); setMSearch(false);
     if (openIt && h.is_dir) { nav(urlFromPath(h.path)); return; }
     const dir = parentOf(h.path);
     if (dir === path) {
@@ -486,7 +495,48 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
 
   return (
     <>
-      <header className="lb-topbar">
+      {narrow ? (selecting && !search ? (
+        // 手机多选：顶栏换成“取消、已选几项、全选”，操作在底部
+        <header className="m-bar">
+          <button className="icon-btn bare m-btn" onClick={endPick} aria-label={t("取消选择")} title={t("取消选择")}><X /></button>
+          <b className="m-title grow" aria-live="polite">{sel.size ? t("已选 {n} 项", { n: sel.size }) : t("选择项目")}</b>
+          <button className="btn sm bare m-txt" onClick={() => setSel(allSelected ? new Set() : new Set(sorted.map((x) => x.name)))}>{allSelected ? t("取消全选") : t("全选")}</button>
+        </header>
+      ) : mSearch || search ? (
+        <header className="m-bar">
+          <form className="searchbox m-search grow" role="search" onSubmit={(e) => { e.preventDefault(); (document.activeElement as HTMLElement | null)?.blur(); runSearch(query); }}>
+            <Search aria-hidden="true" />
+            <input ref={searchInput} className="input" type="search" enterKeyHint="search" autoFocus value={query} onChange={(e) => { setQuery(e.target.value); if (!e.target.value) setSearch(null); }}
+              placeholder={t("搜索当前目录")} aria-label={t("搜索当前目录及子目录")} />
+          </form>
+          <button className="btn sm bare m-txt" onClick={() => { setMSearch(false); setSearch(null); setQuery(""); }}>{t("取消")}</button>
+        </header>
+      ) : (
+        // 手机顶栏：返回上一级、当前目录名（点开是上级目录列表）、搜索、更多
+        <header className="m-bar">
+          {segs.length > 0 && <button className="icon-btn bare m-btn" onClick={() => nav(urlFromPath(parentOf(path)))} aria-label={t("返回上一级")} title={t("返回上一级")}><ChevronLeft /></button>}
+          {segs.length > 0 ? (
+            <Menu className="m-title-wrap grow" align="down" button={(open, tg) => (
+              <button className="m-title m-title-btn" onClick={tg} aria-haspopup="menu" aria-expanded={open} aria-label={t("当前位置：{path}", { path })}>
+                <span className="ellipsis">{segs[segs.length - 1]}</span><ChevronDown aria-hidden="true" />
+              </button>
+            )}>
+              {(close) => <>
+                <button className="menu-item" role="menuitem" onClick={() => { close(); nav("/"); }}><House />{t("全部文件")}</button>
+                {segs.slice(0, -1).map((s, i) => (
+                  <button key={i} className="menu-item" role="menuitem" style={{ paddingLeft: 10 + (i + 1) * 12 }} onClick={() => { close(); nav(urlFromPath("/" + segs.slice(0, i + 1).join("/"))); }}><Folder /><span className="ellipsis">{s}</span></button>
+                ))}
+                <div className="menu-item m-here" aria-current="page" style={{ paddingLeft: 10 + segs.length * 12 }}><FolderOpen /><span className="ellipsis">{segs[segs.length - 1]}</span><Check className="tick" /></div>
+              </>}
+            </Menu>
+          ) : <b className="m-title grow">{t("全部文件")}</b>}
+          {loading && <LoaderCircle className="spin m-spin" aria-label={t("加载中")} />}
+          <button className="icon-btn bare m-btn" onClick={() => setMSearch(true)} aria-label={t("搜索")} title={t("搜索")}><Search /></button>
+          <button className="icon-btn bare m-btn" onClick={() => setSheet("more")} aria-haspopup="dialog" aria-label={t("更多")} title={t("更多")}>
+            <Ellipsis />{canPaste && clip && <span className="m-dot" aria-hidden="true" />}
+          </button>
+        </header>
+      )) : <header className="lb-topbar">
         <nav className="lb-crumbs" aria-label={t("当前位置")}>
           <button className={"lb-crumb" + (segs.length === 0 ? " current" : "")} onClick={() => nav("/")} {...crumbDrop("/")} aria-current={segs.length === 0 ? "page" : undefined}><House />{t("全部文件")}</button>
           {segs.map((s, i) => (
@@ -525,14 +575,14 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
               </>}
             </Menu>
           )}
-          <input ref={fileInput} type="file" multiple hidden onChange={(e) => { enqueue([...(e.target.files ?? [])].map((file) => ({ file, rel: "" }))); e.target.value = ""; }} />
-          <input ref={(el) => { dirInput.current = el; if (el) el.webkitdirectory = true; }} type="file" multiple hidden onChange={(e) => { enqueue(fromDirInput([...(e.target.files ?? [])])); e.target.value = ""; }} />
         </div>
-      </header>
+      </header>}
+      <input ref={fileInput} type="file" multiple hidden onChange={(e) => { enqueue([...(e.target.files ?? [])].map((file) => ({ file, rel: "" }))); e.target.value = ""; }} />
+      <input ref={(el) => { dirInput.current = el; if (el) el.webkitdirectory = true; }} type="file" multiple hidden onChange={(e) => { enqueue(fromDirInput([...(e.target.files ?? [])])); e.target.value = ""; }} />
 
       <div className={"lb-content files-content" + (extras ? " has-extras" : "")}>
         {meta?.header && !search && <section className="glass md-card" aria-label={t("目录说明")}><Md text={meta.header} /></section>}
-        <section ref={box} className={"glass lb-filebox" + (sel.size > 0 && !search ? " has-selbar" : "")} aria-busy={loading}
+        <section ref={box} className={(narrow ? "lb-filebox m-box" : "glass lb-filebox") + (sel.size > 0 && !search && !narrow ? " has-selbar" : "")} aria-busy={loading}
           onContextMenu={onBlankMenu}
           // 点列表里的空白处取消选中（点到文件、表头、按钮、勾选框、选中工具栏时不算）。
           onClick={(e) => {
@@ -547,7 +597,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
             collectDrop(e.dataTransfer).then(enqueue, toastErr);
           }}>
           {dragging && <div className="lb-drop"><UploadCloud /><span>{writable ? t("松开即可上传到这里") : t("这里不能上传")}</span></div>}
-          {sel.size > 0 && !search && (
+          {sel.size > 0 && !search && !narrow && (
             <div className="selbar float" role="toolbar" aria-label={t("选中的项目")}>
               <span><b>{sel.size}</b> {t("项已选择")}</span>
               <span className="grow" />
@@ -585,17 +635,82 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
           ) : view === "list" ? (
             <ListView items={sorted} sel={sel} sort={sort} setSort={setSort} allSelected={allSelected} label={t("文件")} thumb={thumbOf}
               selectAll={() => setSel(allSelected ? new Set() : new Set(sorted.map((x) => x.name)))}
-              click={click} toggle={toggle} open={open} onMenu={onMenu} rowMenu={rowMenu} focusName={focusName} drag={drag} />
+              click={click} toggle={toggle} open={open} onMenu={onMenu} rowMenu={rowMenu} focusName={focusName} drag={drag}
+              compact={narrow} selecting={selecting} press={narrow ? press : undefined} />
           ) : (
             <GridView items={sorted} sel={sel} sort={sort} click={click} toggle={toggle} open={open} allSelected={allSelected} thumb={thumbOf}
-              selectAll={() => setSel(allSelected ? new Set() : new Set(sorted.map((x) => x.name)))} onMenu={onMenu} focusName={focusName} label={t("文件")} drag={drag} />
+              selectAll={() => setSel(allSelected ? new Set() : new Set(sorted.map((x) => x.name)))} onMenu={onMenu} focusName={focusName} label={t("文件")} drag={drag}
+              compact={narrow} selecting={selecting} press={narrow ? press : undefined} />
           )}
         </section>
         {meta?.readme && !search && <section className="glass md-card readme" aria-label="README"><Md text={meta.readme} /></section>}
       </div>
 
 
-      {ctx && <ContextMenu x={ctx.x} y={ctx.y} items={ctx.names.length ? menuItems(ctx.names) : dirMenuItems()} onClose={() => setCtx(null)} label={ctx.names.length ? t("文件操作") : t("当前目录")} />}
+      {ctx && <ContextMenu x={ctx.x} y={ctx.y} items={ctx.names.length ? menuItems(ctx.names) : dirMenuItems()} onClose={() => setCtx(null)} label={ctx.names.length ? t("文件操作") : t("当前目录")}
+        title={ctx.names.length === 1 ? ctx.names[0] : ctx.names.length ? t("已选 {n} 项", { n: ctx.names.length }) : segs[segs.length - 1] ?? t("全部文件")}
+        sub={ctx.names.length === 1 ? (() => { const it = byName.get(ctx.names[0]); return it ? (it.is_dir ? fmtTime(it.mtime) : fmtSize(it.size) + " · " + fmtTime(it.mtime)) : undefined; })() : undefined} />}
+
+      {narrow && !selecting && !search && (writable || can("offline")) && (
+        <button className="m-fab" onClick={() => setSheet("add")} aria-haspopup="dialog" aria-label={t("新建或上传")} title={t("新建或上传")}><Plus /></button>
+      )}
+      {narrow && selecting && !search && (
+        // 手机多选的操作栏：盖住底部标签栏，常用的几项直接放出来，其余的在“更多”里
+        <div className="m-selbar" role="toolbar" aria-label={t("选中的项目")}>
+          {single && !single.is_dir
+            ? <a className="m-act" href={fileURL(single, true)} aria-disabled={!sel.size || undefined}><Download /><span>{t("下载")}</span></a>
+            : <button className="m-act" disabled={!sel.size || !canZip(selItems)} onClick={() => zipDownload([...sel])}><FolderDown /><span>{t("打包下载")}</span></button>}
+          <button className="m-act" disabled={!sel.size || !can("move") || selFixed} onClick={() => setDialog({ kind: "move", names: [...sel] })}><FolderInput /><span>{t("移动")}</span></button>
+          {!guest && <button className="m-act" disabled={!sel.size || !can("share") || selFixed} onClick={() => setDialog({ kind: "share", names: [...sel] })}><Share2 /><span>{t("分享")}</span></button>}
+          <button className="m-act danger" disabled={!sel.size || !can("delete") || selFixed} onClick={() => setDialog({ kind: "delete", names: [...sel] })}><Trash2 /><span>{t("删除")}</span></button>
+          <button className="m-act" disabled={!sel.size} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setCtx({ x: r.left, y: r.top, names: [...sel] }); }}><Ellipsis /><span>{t("更多")}</span></button>
+        </div>
+      )}
+      {sheet === "add" && (
+        <Sheet label={t("新建或上传")} onClose={() => setSheet(null)}>
+          <SheetItems onClose={() => setSheet(null)} items={[
+            ...(writable ? [
+              { label: t("上传文件"), icon: <Upload />, onClick: () => fileInput.current?.click() },
+              { label: t("上传文件夹"), icon: <FolderUp />, onClick: () => dirInput.current?.click() },
+              { label: t("新建文件夹"), icon: <FolderPlus />, onClick: () => setDialog({ kind: "mkdir" }) },
+            ] : []),
+            ...(can("offline") ? [{ label: t("离线下载"), icon: <CloudDownload />, onClick: () => setDialog({ kind: "offline" }) }] : []),
+            ...(canPaste && clip ? [{ label: "", sep: true }, { label: t("粘贴 {n} 项", { n: clip.names.length }), icon: <ClipboardPaste />, onClick: paste }] : []),
+          ]} />
+        </Sheet>
+      )}
+      {sheet === "more" && (
+        <Sheet label={t("更多")} title={segs[segs.length - 1] ?? t("全部文件")} sub={data ? t("共 {n} 项", { n: sorted.length }) : undefined} onClose={() => setSheet(null)}>
+          <SheetItems onClose={() => setSheet(null)} items={[
+            ...(sorted.length ? [{ label: t("选择"), icon: <ListChecks />, onClick: () => setPicking(true) }] : []),
+            ...(canPaste && clip ? [{ label: t("粘贴 {n} 项", { n: clip.names.length }), icon: <ClipboardPaste />, onClick: paste }] : []),
+            { label: t("刷新"), icon: <RefreshCw />, onClick: () => refresh(true) },
+            ...(data?.vault ? [{ label: t("锁定加密库"), icon: <Lock />, onClick: lockVault }] : []),
+            { label: t("复制这个目录的链接"), icon: <LinkIcon />, onClick: () => copyText(location.origin + urlFromPath(path), t("已复制链接")) },
+            ...(!guest && path !== "/" && can("share") ? [{ label: t("分享这个目录"), icon: <Share2 />, onClick: () => setDialog({ kind: "share", names: [], self: true }) }] : []),
+          ]} />
+          <div className="menu-sep" role="separator" />
+          <div className="pref-row">
+            <span className="pref-label">{t("视图")}</span>
+            <div className="seg pref-seg" role="radiogroup" aria-label={t("视图")}>
+              <button className={view === "list" ? "on" : ""} role="radio" aria-checked={view === "list"} onClick={() => setView("list")}><ListIcon /><span>{t("列表")}</span></button>
+              <button className={view === "grid" ? "on" : ""} role="radio" aria-checked={view === "grid"} onClick={() => setView("grid")}><LayoutGrid /><span>{t("网格")}</span></button>
+            </div>
+          </div>
+          <div className="pref-row">
+            <span className="pref-label">{t("排序")}</span>
+            <div className="seg pref-seg" role="radiogroup" aria-label={t("排序")}>
+              {([["name", t("名称")], ["size", t("大小")], ["mtime", t("修改时间")]] as const).map(([k, label]) => (
+                <button key={k} className={sort.key === k ? "on" : ""} role="radio" aria-checked={sort.key === k}
+                  title={sort.key === k ? t("再点一下切换升序、降序") : undefined}
+                  onClick={() => setSort({ key: k, desc: sort.key === k ? !sort.desc : false })}>
+                  <span>{label}</span>{sort.key === k && (sort.desc ? <ArrowDown aria-label={t("降序")} /> : <ArrowUp aria-label={t("升序")} />)}
+                </button>
+              ))}
+            </div>
+          </div>
+        </Sheet>
+      )}
 
       {pvItem && (
         <Suspense fallback={null}>

@@ -324,8 +324,61 @@ export function useVisibleInterval(fn: () => void, ms: number, enabled = true) {
 
 export interface CtxItem { label: string; icon?: ReactNode; onClick?: () => void; danger?: boolean; disabled?: boolean; sep?: boolean; href?: string; target?: string; hint?: string }
 
-/** 右键菜单：固定在指定位置，自动避开窗口边缘；方向键切换，Esc 或点外面关闭。 */
-export function ContextMenu({ x, y, items, onClose, label }: { x: number; y: number; items: CtxItem[]; onClose: () => void; label: string }) {
+/** 窄屏（手机）布局的断点，和样式表里的 max-width: 860px 一致。 */
+const narrowQuery = "(max-width: 860px)";
+function subscribeNarrow(cb: () => void) {
+  if (typeof matchMedia !== "function") return () => { /* 没有 matchMedia 时不变 */ };
+  const m = matchMedia(narrowQuery);
+  m.addEventListener("change", cb);
+  return () => m.removeEventListener("change", cb);
+}
+/** 是不是窄屏：手机上换一套布局（底部标签栏、两行的列表、悬浮按钮、底部弹出的菜单）。 */
+export function useNarrow(): boolean {
+  return useSyncExternalStore(subscribeNarrow, () => typeof matchMedia === "function" && matchMedia(narrowQuery).matches, () => false);
+}
+
+/** 从底部弹出的面板（手机上的菜单）：点遮罩、按 Esc 或下面的“取消”关闭。 */
+export function Sheet({ title, sub, label, onClose, children }: { title?: ReactNode; sub?: ReactNode; label: string; onClose: () => void; children: ReactNode }) {
+  const t = useT();
+  const ref = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useFocusTrap(ref);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); close.current(); } };
+    document.addEventListener("keydown", onKey);
+    ref.current?.querySelector<HTMLElement>(".sheet-body button, .sheet-body a")?.focus({ preventScroll: true });
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+  return createPortal(
+    <div className="sheet-wrap" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }} onContextMenu={(e) => e.preventDefault()}>
+      <div ref={ref} className="sheet" role="dialog" aria-modal="true" aria-label={label}>
+        {(title || sub) && <div className="sheet-head">{title && <b className="ellipsis">{title}</b>}{sub && <span className="muted ellipsis">{sub}</span>}</div>}
+        <div className="sheet-body">{children}</div>
+        <button className="sheet-cancel" onClick={onClose}>{t("取消")}</button>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/** 菜单项排成底部面板里的一列。 */
+export function SheetItems({ items, onClose }: { items: CtxItem[]; onClose: () => void }) {
+  return <>{items.map((it, i) => it.sep ? <div key={i} className="menu-sep" role="separator" /> : it.href ? (
+    <a key={i} className={"sheet-item" + (it.danger ? " danger" : "")} href={it.href} target={it.target} rel={it.target ? "noopener" : undefined} onClick={() => onClose()}>{it.icon}<span>{it.label}</span></a>
+  ) : (
+    <button key={i} className={"sheet-item" + (it.danger ? " danger" : "")} disabled={it.disabled} onClick={() => { onClose(); it.onClick?.(); }}>{it.icon}<span>{it.label}</span></button>
+  ))}</>;
+}
+
+/** 右键菜单：固定在指定位置，自动避开窗口边缘；方向键切换，Esc 或点外面关闭。窄屏上改成从底部弹出，title 是面板标题。 */
+export function ContextMenu(props: { x: number; y: number; items: CtxItem[]; onClose: () => void; label: string; title?: ReactNode; sub?: ReactNode }) {
+  const narrow = useNarrow();
+  if (narrow) return <Sheet label={props.label} title={props.title} sub={props.sub} onClose={props.onClose}><SheetItems items={props.items} onClose={props.onClose} /></Sheet>;
+  return <PopMenu {...props} />;
+}
+
+function PopMenu({ x, y, items, onClose, label }: { x: number; y: number; items: CtxItem[]; onClose: () => void; label: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: x, top: y });
   useLayoutEffect(() => {

@@ -1,11 +1,12 @@
 import { Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import {
-  ChevronsUpDown, Ellipsis, FolderCog, FolderOpen, HardDrive, ListChecks, LogIn, LogOut, Settings as SettingsIcon, Share2, ShieldCheck, UserRound, Users as UsersIcon,
+  ChevronRight, ChevronsUpDown, Ellipsis, FolderCog, FolderOpen, HardDrive, ListChecks, LogIn, LogOut, Settings as SettingsIcon, Share2, ShieldCheck, UserRound, Users as UsersIcon,
 } from "lucide-react";
 import { api, logoURL, type Boot } from "./api";
-import { useT } from "./i18n";
-import { Avatar, Backdrop, Empty, LangButton, Menu, SiteLogo, ThemeButton, Toasts, toast, toastErr } from "./components/ui";
+import { languages, langMode, setLang, useT, type LangMode } from "./i18n";
+import { setTheme, useTheme, type ThemeMode } from "./theme";
+import { Avatar, Backdrop, Empty, LangButton, Menu, Sheet, SiteLogo, ThemeButton, Toasts, toast, toastErr, useNarrow } from "./components/ui";
 import { Login, Setup, redirectTarget } from "./pages/Login";
 import { Files } from "./pages/Files";
 import { UploadsProvider } from "./pages/files/uploads";
@@ -124,11 +125,15 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
   ];
   const inAdmin = loc.pathname.startsWith("/@admin");
   const broken = useBrokenStorages(admin);
+  const narrow = useNarrow();
+  const [meOpen, setMeOpen] = useState(false);
+  const go = (to: string) => { setMeOpen(false); nav(to); };
+  const logout = async () => { try { await api.logout(); } catch (e) { toastErr(e); } reload(); nav("/@login"); };
   const brokenBadge = broken > 0 && <span className="nav-badge" title={t("{n} 个存储出错", { n: broken })} aria-label={t("{n} 个存储出错", { n: broken })}>{broken}</span>;
   return (
     <UploadsProvider>
     <div className="lb-shell">
-      <aside className="lb-sidebar">
+      {!narrow && <aside className="lb-sidebar">
         {/* 没登录的访客看不到程序名和标识，只看到站点名 */}
         <div className="lb-brand">
           {user ? <><SiteLogo v={boot.site.logo} /><b className="ellipsis">{boot.site.title || "Lumibox"}</b></>
@@ -167,7 +172,7 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
               {(close) => <>
                 <div className="menu-label">{user.name}{boot.version && <span className="muted"> · v{boot.version}</span>}</div>
                 <button className="menu-item" onClick={() => { close(); nav("/@settings"); }}><UserRound />{t("账号设置")}</button>
-                <button className="menu-item" onClick={async () => { close(); try { await api.logout(); } catch (e) { toastErr(e); } reload(); nav("/@login"); }}><LogOut />{t("退出登录")}</button>
+                <button className="menu-item" onClick={() => { close(); logout(); }}><LogOut />{t("退出登录")}</button>
               </>}
             </Menu>
           </> : (
@@ -176,7 +181,7 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
           <LangButton align="up" />
           <ThemeButton align="up right" />
         </div>
-      </aside>
+      </aside>}
       <main className={"lb-main" + (inFiles ? "" : " lb-page")}>
         <Routes>
           <Route path="/@tasks" element={needUser(<Tasks admin={admin} />)} />
@@ -192,7 +197,66 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
           <Route path="*" element={<Files guest={!user} admin={user?.role === "admin"} />} />
         </Routes>
       </main>
+      {narrow && <>
+        {/* 手机：底部只放四个标签；设置、管理、语言、主题和账号都收进“我的” */}
+        <nav className="lb-tabbar" aria-label={t("主导航")}>
+          <NavLink to="/" className={() => "tab" + (inFiles ? " active" : "")} aria-current={inFiles ? "page" : undefined}><FolderOpen /><span>{t("文件")}</span></NavLink>
+          {user && <>
+            <NavLink to="/@tasks" className={({ isActive }) => "tab" + (isActive ? " active" : "")}><ListChecks /><span>{t("任务")}</span></NavLink>
+            <NavLink to="/@shares" className={({ isActive }) => "tab" + (isActive ? " active" : "")}><Share2 /><span>{t("分享")}</span></NavLink>
+          </>}
+          <button className={"tab" + (!inFiles && !loc.pathname.startsWith("/@tasks") && !loc.pathname.startsWith("/@shares") ? " active" : "")} onClick={() => setMeOpen(true)} aria-haspopup="dialog" aria-expanded={meOpen}>
+            {user ? <Avatar id={user.id} name={user.name} v={boot.avatar} size={24} /> : <Ellipsis />}<span>{user ? t("我的") : t("更多")}</span>{brokenBadge}
+          </button>
+        </nav>
+        {meOpen && <Sheet label={user ? t("我的") : t("更多")} onClose={() => setMeOpen(false)}>
+          {user ? <>
+            <div className="me-card">
+              <Avatar id={user.id} name={user.name} v={boot.avatar} size={44} />
+              <div className="grow" style={{ minWidth: 0 }}><b className="ellipsis">{user.name}</b><span className="muted">{admin ? t("管理员") : t("普通用户")}{boot.version && " · v" + boot.version}</span></div>
+            </div>
+            <button className="sheet-item" onClick={() => go("/@settings")}><SettingsIcon /><span>{t("设置")}</span><ChevronRight className="chev" aria-hidden="true" /></button>
+            {admin && <>
+              <div className="menu-label">{t("管理")}</div>
+              {adminItems.map((x) => <button key={x.to} className="sheet-item" onClick={() => go(x.to)}>{x.icon}<span>{x.label}</span>{x.to === "/@admin/storages" && brokenBadge}<ChevronRight className="chev" aria-hidden="true" /></button>)}
+            </>}
+          </> : <button className="sheet-item" onClick={() => go("/@login?redirect=" + encodeURIComponent(loc.pathname + loc.search))}><LogIn /><span>{t("登录")}</span></button>}
+          <div className="menu-sep" role="separator" />
+          <SheetPrefs />
+          {user && <>
+            <div className="menu-sep" role="separator" />
+            <button className="sheet-item danger" onClick={() => { setMeOpen(false); logout(); }}><LogOut /><span>{t("退出登录")}</span></button>
+          </>}
+        </Sheet>}
+      </>}
     </div>
     </UploadsProvider>
   );
+}
+
+/** “我的”面板里的主题和语言：直接排成分段按钮，点一下就生效。 */
+function SheetPrefs() {
+  const t = useT();
+  const mode = useTheme();
+  const lang = langMode();
+  const themes: { v: ThemeMode; label: string }[] = [
+    { v: "system", label: t("跟随系统") },
+    { v: "light", label: t("浅色") },
+    { v: "dark", label: t("深色") },
+  ];
+  const langs: { v: LangMode; label: string }[] = [{ v: "system", label: t("跟随浏览器") }, ...languages.map((l) => ({ v: l.code as LangMode, label: l.label }))];
+  return <>
+    <div className="pref-row">
+      <span className="pref-label">{t("主题")}</span>
+      <div className="seg pref-seg" role="radiogroup" aria-label={t("主题")}>
+        {themes.map((o) => <button key={o.v} className={o.v === mode ? "on" : ""} role="radio" aria-checked={o.v === mode} onClick={() => setTheme(o.v)}><span>{o.label}</span></button>)}
+      </div>
+    </div>
+    <div className="pref-row">
+      <span className="pref-label">{t("语言")}</span>
+      <div className="seg pref-seg" role="radiogroup" aria-label={t("语言")}>
+        {langs.map((o) => <button key={o.v} className={o.v === lang ? "on" : ""} role="radio" aria-checked={o.v === lang} onClick={() => setLang(o.v)}><span>{o.label}</span></button>)}
+      </div>
+    </div>
+  </>;
 }
