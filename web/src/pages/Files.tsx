@@ -659,7 +659,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
         <div className="m-selbar" role="toolbar" aria-label={t("选中的项目")}>
           {single && !single.is_dir
             ? <a className="m-act" href={fileURL(single, true)} aria-disabled={!sel.size || undefined}><Download /><span>{t("下载")}</span></a>
-            : <button className="m-act" disabled={!sel.size || !canZip(selItems)} onClick={() => zipDownload([...sel])}><FolderDown /><span>{t("打包下载")}</span></button>}
+            : <button className="m-act" disabled={!sel.size || !canZip(selItems)} aria-label={t("打包下载")} title={t("打包下载")} onClick={() => zipDownload([...sel])}><FolderDown /><span aria-hidden="true">{t("下载")}</span></button>}
           <button className="m-act" disabled={!sel.size || !can("move") || selFixed} onClick={() => setDialog({ kind: "move", names: [...sel] })}><FolderInput /><span>{t("移动")}</span></button>
           {!guest && <button className="m-act" disabled={!sel.size || !can("share") || selFixed} onClick={() => setDialog({ kind: "share", names: [...sel] })}><Share2 /><span>{t("分享")}</span></button>}
           <button className="m-act danger" disabled={!sel.size || !can("delete") || selFixed} onClick={() => setDialog({ kind: "delete", names: [...sel] })}><Trash2 /><span>{t("删除")}</span></button>
