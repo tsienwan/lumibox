@@ -4,6 +4,15 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.36
+
+- **Configurable sign-in duration**: in Settings → Sign-in duration, admins choose how long a device may be idle before it is signed out and how long a sign-in may last at most; either can be set to no limit (stay signed in indefinitely). Changes apply right away to devices that are already signed in. The defaults are still 7 days idle and 30 days at most.
+- **"Stay signed in" on the sign-in page**: if unchecked, you're signed out when the browser closes and after at most 12 hours of inactivity; only when checked do the settings above apply.
+- **Sign-in credentials are replaced automatically**: every 12 hours. If someone uses an old one, the sign-in ends immediately on both sides. Even when staying signed in indefinitely, a stolen cookie stops working soon.
+- **See and sign out devices**: Settings → Sign-in security → Signed-in devices lists each sign-in's browser and system, IP, sign-in and last-active time. Sign out any one of them, or all others at once.
+- **Sensitive actions ask you to verify again**: turning on authenticator codes, adding or removing passkeys, creating app passwords and API tokens, linking single sign-on, and admin changes on the web ask you to verify (passkey, code or password) if it's been more than 10 minutes, then continue automatically. After upgrading, the first such action asks once.
+- The version in the menu no longer shows as "vv0.1.35".
+
 ## v0.1.35
 
 - On iPhone, tapping a text field (the PDF page number, search boxes, forms) no longer makes Safari zoom in: text fields on phones now use 16px text, and pinch zoom still works.
