@@ -70,15 +70,15 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request, _ *auth.Use
 		return err
 	}
 	s.Log.Info("已创建管理员账号", "name", in.Name)
-	tok, u, _, err := s.Auth.Login(in.Name, in.Password, s.clientIP(r), r.UserAgent())
+	tok, u, _, err := s.Auth.Login(in.Name, in.Password, s.clientIP(r), r.UserAgent(), true)
 	if err != nil {
 		return err
 	}
-	return s.replyLogin(w, r, tok, u)
+	return s.replyLogin(w, r, tok, u, true)
 }
 
-func (s *Server) replyLogin(w http.ResponseWriter, r *http.Request, tok string, u *auth.User) error {
-	http.SetCookie(w, s.cookie(r, tok, 30*24*time.Hour))
+func (s *Server) replyLogin(w http.ResponseWriter, r *http.Request, tok string, u *auth.User, persistent bool) error {
+	http.SetCookie(w, s.sessionCookieFor(r, tok, persistent))
 	return writeJSON(w, map[string]any{"user": u})
 }
 
@@ -86,18 +86,19 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request, _ *auth.Use
 	var in struct {
 		Name     string `json:"name"`
 		Password string `json:"password"`
+		Remember bool   `json:"remember"` // 保持登录
 	}
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	tok, u, ticket, err := s.Auth.Login(in.Name, in.Password, s.clientIP(r), r.UserAgent())
+	tok, u, ticket, err := s.Auth.Login(in.Name, in.Password, s.clientIP(r), r.UserAgent(), in.Remember)
 	if err != nil {
 		return err
 	}
 	if ticket != "" {
 		return writeJSON(w, map[string]string{"ticket": ticket})
 	}
-	return s.replyLogin(w, r, tok, u)
+	return s.replyLogin(w, r, tok, u, in.Remember)
 }
 
 func (s *Server) handleLogin2FA(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
@@ -108,11 +109,11 @@ func (s *Server) handleLogin2FA(w http.ResponseWriter, r *http.Request, _ *auth.
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	tok, u, err := s.Auth.LoginSecondFactor(in.Ticket, in.Code, s.clientIP(r), r.UserAgent())
+	tok, u, persistent, err := s.Auth.LoginSecondFactor(in.Ticket, in.Code, s.clientIP(r), r.UserAgent())
 	if err != nil {
 		return err
 	}
-	return s.replyLogin(w, r, tok, u)
+	return s.replyLogin(w, r, tok, u, persistent)
 }
 
 func (s *Server) handlePasskeyBegin(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
@@ -126,11 +127,12 @@ func (s *Server) handlePasskeyBegin(w http.ResponseWriter, r *http.Request, _ *a
 
 func (s *Server) handlePasskeyFinish(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
 	origin, host := s.origin(r)
-	tok, u, err := s.Auth.PasskeyLoginFinish(origin, host, r.URL.Query().Get("ceremony"), s.clientIP(r), r.UserAgent(), r.Body)
+	remember := r.URL.Query().Get("remember") == "1"
+	tok, u, err := s.Auth.PasskeyLoginFinish(origin, host, r.URL.Query().Get("ceremony"), s.clientIP(r), r.UserAgent(), remember, r.Body)
 	if err != nil {
 		return err
 	}
-	return s.replyLogin(w, r, tok, u)
+	return s.replyLogin(w, r, tok, u, remember)
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request, _ *auth.User) error {

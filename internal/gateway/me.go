@@ -5,7 +5,6 @@ import (
 	"net"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/tsienwan/lumibox/internal/access"
 	"github.com/tsienwan/lumibox/internal/auth"
@@ -44,7 +43,7 @@ func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request, _ *auth
 	if !ok {
 		return &apiError{http.StatusNotFound, "not_found", "没有这个单点登录提供方"}
 	}
-	to, err := s.Auth.OIDCStart(r.Context(), p, s.oidcCallback(r), 0, safeRedirect(r.URL.Query().Get("redirect")))
+	to, err := s.Auth.OIDCStart(r.Context(), p, s.oidcCallback(r), 0, safeRedirect(r.URL.Query().Get("redirect")), r.URL.Query().Get("remember") == "1")
 	if err != nil {
 		http.Redirect(w, r, "/@login?login_error=unavailable", http.StatusFound)
 		return nil
@@ -58,7 +57,12 @@ func (s *Server) handleOIDCLink(w http.ResponseWriter, r *http.Request, u *auth.
 	if !ok {
 		return &apiError{http.StatusNotFound, "not_found", "没有这个单点登录提供方"}
 	}
-	to, err := s.Auth.OIDCStart(r.Context(), p, s.oidcCallback(r), u.ID, "/@settings?s=security")
+	// 绑定之后就能用那个账号登录，算敏感操作。页面跳转前会先确认验证过身份，这里再兜一次底。
+	if !sessionOf(r).SudoOK() {
+		http.Redirect(w, r, "/@settings?s=security", http.StatusFound)
+		return nil
+	}
+	to, err := s.Auth.OIDCStart(r.Context(), p, s.oidcCallback(r), u.ID, "/@settings?s=security", false)
 	if err != nil {
 		return err
 	}
@@ -82,7 +86,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request, _ *a
 		return nil
 	}
 	if res.Token != "" {
-		http.SetCookie(w, s.cookie(r, res.Token, 30*24*time.Hour))
+		http.SetCookie(w, s.sessionCookieFor(r, res.Token, res.Persistent))
 	}
 	http.Redirect(w, r, safeRedirect(res.Redirect), http.StatusFound)
 	return nil
@@ -118,7 +122,11 @@ func (s *Server) handleMyPassword(w http.ResponseWriter, r *http.Request, u *aut
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	if err := s.Auth.ChangePassword(u, in.Old, in.New, sessionToken(r)); err != nil {
+	sid := ""
+	if i := sessionOf(r); i != nil {
+		sid = i.ID
+	}
+	if err := s.Auth.ChangePassword(u, in.Old, in.New, sid); err != nil {
 		return badRequest(err.Error())
 	}
 	return writeJSON(w, map[string]bool{"ok": true})

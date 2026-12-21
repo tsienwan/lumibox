@@ -113,6 +113,7 @@ func New(cfg Config, d Deps) *Server {
 	}
 	s.dav = &dav.Server{Auth: d.Auth, Access: d.Access, FS: d.FS, Meta: d.Meta, ClientIP: s.clientIP, OnChange: s.changed}
 	s.cleanUploads()
+	s.applyLoginPolicy()
 	s.routes()
 	return s
 }
@@ -133,22 +134,29 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/auth/oidc/{id}/start", s.api(s.handleOIDCStart, anyone))
 	m.HandleFunc("GET /api/v1/auth/oidc/callback", s.api(s.handleOIDCCallback, anyone))
 	m.HandleFunc("POST /api/v1/auth/logout", s.api(s.handleLogout, anyone))
+	m.HandleFunc("POST /api/v1/auth/refresh", s.api(s.handleRefresh, loggedIn))
+	m.HandleFunc("POST /api/v1/auth/reauth", s.api(s.handleReauth, loggedIn))
+	m.HandleFunc("POST /api/v1/auth/reauth/passkey", s.api(s.handleReauthPasskey, loggedIn))
+	m.HandleFunc("POST /api/v1/auth/sudo", s.api(s.sudo(s.handleSudoCheck), loggedIn))
 	m.HandleFunc("GET /theme.css", s.handleThemeCSS)
 
 	// 个人设置
 	m.HandleFunc("GET /api/v1/me", s.api(s.handleMe, loggedIn))
 	m.HandleFunc("POST /api/v1/me/password", s.api(s.handleMyPassword, loggedIn))
-	m.HandleFunc("POST /api/v1/me/totp/begin", s.api(s.handleTOTPBegin, loggedIn))
+	m.HandleFunc("POST /api/v1/me/totp/begin", s.api(s.sudo(s.handleTOTPBegin), loggedIn))
 	m.HandleFunc("POST /api/v1/me/totp/finish", s.api(s.handleTOTPFinish, loggedIn))
 	m.HandleFunc("POST /api/v1/me/totp/disable", s.api(s.handleTOTPDisable, loggedIn))
 	m.HandleFunc("POST /api/v1/me/recovery", s.api(s.handleRecovery, loggedIn))
-	m.HandleFunc("POST /api/v1/me/passkeys/begin", s.api(s.handleMyPasskeyBegin, loggedIn))
+	m.HandleFunc("POST /api/v1/me/passkeys/begin", s.api(s.sudo(s.handleMyPasskeyBegin), loggedIn))
 	m.HandleFunc("POST /api/v1/me/passkeys/finish", s.api(s.handleMyPasskeyFinish, loggedIn))
-	m.HandleFunc("DELETE /api/v1/me/passkeys/{id}", s.api(s.handleMyPasskeyDelete, loggedIn))
-	m.HandleFunc("POST /api/v1/me/app-passwords", s.api(s.handleAppPasswordCreate, loggedIn))
+	m.HandleFunc("DELETE /api/v1/me/passkeys/{id}", s.api(s.sudo(s.handleMyPasskeyDelete), loggedIn))
+	m.HandleFunc("POST /api/v1/me/app-passwords", s.api(s.sudo(s.handleAppPasswordCreate), loggedIn))
 	m.HandleFunc("DELETE /api/v1/me/app-passwords/{id}", s.api(s.handleAppPasswordDelete, loggedIn))
 	m.HandleFunc("GET /api/v1/me/oidc/{id}/link", s.api(s.handleOIDCLink, loggedIn))
 	m.HandleFunc("DELETE /api/v1/me/oidc/{id}", s.api(s.handleOIDCUnlink, loggedIn))
+	m.HandleFunc("GET /api/v1/me/sessions", s.api(s.handleSessions, loggedIn))
+	m.HandleFunc("DELETE /api/v1/me/sessions/{id}", s.api(s.handleSessionRevoke, loggedIn))
+	m.HandleFunc("POST /api/v1/me/sessions/revoke-others", s.api(s.handleSessionRevokeOthers, loggedIn))
 	m.HandleFunc("GET /api/v1/me/progress", s.api(s.handleGetProgress, loggedIn))
 	m.HandleFunc("PUT /api/v1/me/progress", s.api(s.handleSetProgress, loggedIn))
 	m.HandleFunc("PUT /api/v1/me/avatar", s.api(s.handleAvatarSet, loggedIn))
@@ -254,7 +262,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/admin/update/apply", s.api(s.handleUpdateApply, adminOnly))
 
 	m.HandleFunc("GET /api/v1/me/mcp-tokens", s.api(s.handleMCPTokens, loggedIn))
-	m.HandleFunc("POST /api/v1/me/mcp-tokens", s.api(s.handleMCPTokenCreate, loggedIn))
+	m.HandleFunc("POST /api/v1/me/mcp-tokens", s.api(s.sudo(s.handleMCPTokenCreate), loggedIn))
 	m.HandleFunc("DELETE /api/v1/me/mcp-tokens/{id}", s.api(s.handleMCPTokenDelete, loggedIn))
 	m.HandleFunc("GET /api/v1/token", s.apiT(s.handleTokenInfo, loggedIn, withToken))
 	m.HandleFunc("/mcp", s.handleMCP)
@@ -359,7 +367,16 @@ func (s *Server) apiT(h handler, g guard, tk tokenUse) http.HandlerFunc {
 		}
 		var u *auth.User
 		if c, err := r.Cookie(sessionCookie); err == nil {
-			u, _ = s.Auth.Session(c.Value)
+			var info *auth.SessionInfo
+			var err error
+			u, info, err = s.Auth.Session(c.Value)
+			if errors.Is(err, auth.ErrSessionReused) {
+				s.Log.Warn("有人拿已经换掉的登录凭据来访问，已作废这个会话", "ip", s.clientIP(r))
+				http.SetCookie(w, s.cookie(r, "", -time.Second))
+				writeErr(w, http.StatusUnauthorized, "unauthorized", err.Error())
+				return
+			}
+			r = withSession(r, info)
 		}
 		if u == nil && (g == viewer || g == signedOrViewer) {
 			if gs := s.Settings.Guest(); gs.Enabled {
@@ -373,6 +390,10 @@ func (s *Server) apiT(h handler, g guard, tk tokenUse) http.HandlerFunc {
 		case g == adminOnly && !u.IsAdmin():
 			writeErr(w, http.StatusForbidden, "forbidden", "需要管理员权限")
 			return
+		}
+		// 管理员在网页上改东西（用户、存储、规则、设置……）都要最近验证过身份。
+		if g == adminOnly && r.Method != http.MethodGet && r.Method != http.MethodHead {
+			h = s.sudo(h)
 		}
 		if err := h(w, r, u); err != nil {
 			s.fail(w, r, err)

@@ -3,6 +3,7 @@
 所有接口在 `/api/v1` 下，请求和响应都是 JSON（上传除外）。
 - 失败时用对应的 HTTP 状态码，响应体是 `{"error":{"code":"…","message":"…"}}`。`message` 是中文，界面显示时翻译。
 - 网页用登录后的 HttpOnly cookie；写请求（非 GET/HEAD）必须同源（浏览器会自动带 `Origin`）。
+- 标了 **再验证** 的接口，以及管理员的所有写操作，要求这个网页会话最近 10 分钟内验证过身份（登录、`/auth/reauth` 或解锁加密库都算；做完一次就往后顺延）。不满足时返回 403，`code` 为 `reauth_required`，网页会弹出验证框，通过后自动重发原来的请求。用 API 令牌调用的请求不受这条限制。
 - 脚本和其他应用用 API 令牌，见下面的“用 API 令牌调用”。
 - 路径一律是“用户看到的路径”（已经去掉用户根目录），以 `/` 开头。
 
@@ -38,12 +39,16 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | GET | `/boot` | `{needs_setup, site:{title,welcome,logo}, guest:bool, passkey:bool, oidc:[{id,name}], user?, version?, restore_pending?}`；`user` 和 `version` 只在登录后出现 |
 | GET | `/site/logo?v=` | 站点标志 PNG（不要求登录）；`v` 取 `/boot` 里的 `site.logo`（更新时间），为 0 表示用默认标志、此时返回 404 |
 | POST | `/setup` | `{token,name,password}` → `{user}`，同时登录 |
-| POST | `/auth/login` | `{name,password}` → `{user}`；绑定了动态码时返回 `{ticket}`（没有 user） |
+| POST | `/auth/login` | `{name,password,remember}` → `{user}`；绑定了动态码时返回 `{ticket}`（没有 user）。`remember` 是“保持登录”：不勾时 cookie 不带有效期，关掉浏览器就退出，闲置时长最多 12 小时 |
 | POST | `/auth/login/2fa` | `{ticket,code}` → `{user}`；`code` 可以是 6 位动态码或恢复码 |
 | POST | `/auth/passkey/begin` | → `{ceremony, options}`（options 交给 `navigator.credentials.get`，即 `options.publicKey`） |
-| POST | `/auth/passkey/finish?ceremony=…` | 请求体是凭据的 JSON（`PublicKeyCredential` 序列化） → `{user}` |
-| GET | `/auth/oidc/{id}/start?redirect=/路径` | 302 到身份提供方；回来后 302 到 `redirect`，失败时到 `/@login?login_error=原因代码` |
+| POST | `/auth/passkey/finish?ceremony=…&remember=1` | 请求体是凭据的 JSON（`PublicKeyCredential` 序列化） → `{user}`；`remember=1` 表示保持登录 |
+| GET | `/auth/oidc/{id}/start?redirect=/路径&remember=1` | 302 到身份提供方；回来后 302 到 `redirect`，失败时到 `/@login?login_error=原因代码` |
 | POST | `/auth/logout` | |
+| POST | `/auth/refresh` | 登录。会话令牌用满 12 小时就换一个新的，通过 `Set-Cookie` 交回；网页定期调用。旧令牌只在之后 2 分钟内还认，过了这段时间还有人拿旧令牌来，整个会话作废（返回 401），两边都要重新登录 |
+| POST | `/auth/reauth` | 登录。再验证身份，三选一：`{password}` 登录密码（绑定了动态码的账号不接受）；`{code}` 动态码；`{ceremony, credential}` Passkey（先调 `/auth/reauth/passkey`） |
+| POST | `/auth/reauth/passkey` | 登录。→ `{ceremony, options}`，只认这个账号名下的 Passkey |
+| POST | `/auth/sudo` | 登录，**再验证**。只检查最近验证过身份没有；网页跳转去绑定单点登录之前先调它 |
 
 ## 个人（登录）
 
@@ -51,20 +56,23 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | --- | --- | --- |
 | GET | `/me` | `{user, totp:bool, recovery_left, passkeys:[{id,name,created_at,last_used}], app_passwords:[{id,name,prefix,read_only,path,created_at,last_used}], oidc_links:[id], providers:[{id,name}]}` |
 | POST | `/me/password` | `{old,new}` |
-| POST | `/me/totp/begin` | → `{secret, uri}`（`uri` 是 otpauth:// 地址，前端画二维码） |
+| POST | `/me/totp/begin` | **再验证**。→ `{secret, uri}`（`uri` 是 otpauth:// 地址，前端画二维码） |
 | POST | `/me/totp/finish` | `{code}` → `{recovery_codes:[…]}` |
 | POST | `/me/totp/disable` | `{password}` |
 | POST | `/me/recovery` | `{password}` → `{recovery_codes}`（旧的作废） |
-| POST | `/me/passkeys/begin` | → `{ceremony, options}`（交给 `navigator.credentials.create`） |
+| POST | `/me/passkeys/begin` | **再验证**。→ `{ceremony, options}`（交给 `navigator.credentials.create`） |
 | POST | `/me/passkeys/finish?ceremony=…&name=…` | 请求体是凭据 JSON |
-| DELETE | `/me/passkeys/{id}` | |
-| POST | `/me/app-passwords` | `{name, path, read_only}` → `{password, item}`（明文只返回这一次；WebDAV 用户名是登录名） |
+| DELETE | `/me/passkeys/{id}` | **再验证** |
+| POST | `/me/app-passwords` | **再验证**。`{name, path, read_only}` → `{password, item}`（明文只返回这一次；WebDAV 用户名是登录名） |
 | DELETE | `/me/app-passwords/{id}` | |
 | GET | `/me/mcp-tokens` | API 令牌列表（接口沿用 MCP 的名字）→ `[{id,name,prefix,read_only,path,allow_settings,expires_at,created_at,last_used}]` |
-| POST | `/me/mcp-tokens` | `{name, path, read_only, allow_settings, expires_at}` → `{token, item, endpoint}`（明文只返回这一次；`allow_settings` 只对管理员有效；`expires_at` 为 0 表示不过期） |
+| POST | `/me/mcp-tokens` | **再验证**。`{name, path, read_only, allow_settings, expires_at}` → `{token, item, endpoint}`（明文只返回这一次；`allow_settings` 只对管理员有效；`expires_at` 为 0 表示不过期） |
 | DELETE | `/me/mcp-tokens/{id}` | 吊销（立即失效，MCP 和 HTTP 接口都不能再用） |
-| GET | `/me/oidc/{id}/link` | 302 去绑定单点登录账号 |
+| GET | `/me/oidc/{id}/link` | 302 去绑定单点登录账号；最近没验证过身份时 302 回设置页 |
 | DELETE | `/me/oidc/{id}` | 解除绑定 |
+| GET | `/me/sessions` | 登录设备 → `[{id, created_at, seen_at, ip, ua, persistent, current}]`，最近用过的在前；`id` 是会话的固定编号（不是令牌） |
+| DELETE | `/me/sessions/{id}` | 让这个设备退出 |
+| POST | `/me/sessions/revoke-others` | 除当前设备外全部退出 → `{revoked}` |
 | GET | `/me/progress?path=` | → `{seconds}`（没有记录时 `seconds` 为 null） |
 | PUT | `/me/progress` | `{path, seconds}` |
 | PUT | `/me/avatar` | 请求体是图片（PNG、JPEG、GIF，不超过 1 MiB）→ `{avatar}`（更新时间）。服务器居中裁成 256×256 并重新编码成 PNG |
@@ -153,7 +161,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | DELETE | `/admin/metas?path=` | |
 | GET | `/admin/storages/usage?refresh=1` | 设了显示用量的存储的用量，按存储编号：`{used,total,objects,class_a,class_b,scope?,supported,error?,at}`，不知道的项为 -1。结果缓存 10 分钟，`refresh=1` 强制重新查 |
 | GET/POST/PUT/DELETE | `/admin/storages`、`/admin/drivers` | 见 v0.1。存储多了 `quota`（`{show,capacity,class_a,class_b}`，0 表示不设）；修改时不带 `quota` 表示不改。存储多了 `proxy`（出口代理的地址，例如 `socks5h://192.0.2.10:1080`，空表示直接连；只认 http、https、socks5、socks5h）；修改时不带 `proxy` 表示不改，传空串表示不用代理（用户名和密码一起清掉）。代理要认证时带 `proxy_user` 和 `proxy_password`：不带表示不改，`proxy_user` 传空串表示不用认证，`proxy_password` 传空串也表示不改；账号密码也可以直接写进地址（`socks5h://用户名:密码@主机:端口`，特殊字符按 URL 编码），保存时拆开存，地址里的优先。响应里只有 `proxy`（不含账号密码）、`proxy_user` 和 `proxy_password_set`，密码存在凭据库里，不回显。存储多了 `groups`（组编号列表）：非空时只有这些组的成员和管理员能访问这个存储，权限规则也放不开；空表示只看规则。被存储引用的组不能删除。`icon` 是自定义图标：空表示按存储类型显示，否则写成“图标名”或“图标名/颜色名”（小写字母、数字和连字符，比如 `photo`、`folder/green`），图标名也可以是某个存储类型的短名；目录列表里的挂载点也带这个字段 |
-| GET/PUT | `/admin/settings/{section}` | **设置令牌**。`site`：`{title,welcome,custom_css}`；`guest`：`{enabled,root}`；`links`：`{ttl_hours}`；`tasks`：`{transfer_workers,offline_workers,decompress_workers}`；`index`：`{auto_sync}` |
+| GET/PUT | `/admin/settings/{section}` | **设置令牌**。`site`：`{title,welcome,custom_css}`；`guest`：`{enabled,root}`；`links`：`{ttl_hours}`；`tasks`：`{transfer_workers,offline_workers,decompress_workers}`；`index`：`{auto_sync}`；`login`：`{idle_minutes, max_minutes}`（登录有效期，闲置多久退出、从登录起最多多久必须重新登录，0 表示不限制；出厂是 7 天和 30 天） |
 | PUT | `/admin/site/logo` | 请求体是图片（PNG、JPEG、GIF，不超过 1 MiB）→ `{logo}`（更新时间）。服务器按比例缩放到 256×256 以内、居中放在透明底上，重新编码成 PNG |
 | DELETE | `/admin/site/logo` | 恢复默认标志 |
 | GET/PUT | `/admin/oidc` | `[{id,name,issuer,client_id,client_secret,auto_register,default_group}]`（`client_secret` 不回显，保存时为空表示不改） |

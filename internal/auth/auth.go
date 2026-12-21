@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -20,12 +21,6 @@ import (
 const (
 	RoleAdmin = "admin"
 	RoleUser  = "user"
-)
-
-// 会话有效期：闲置 7 天过期，最长 30 天。
-const (
-	sessionIdle = 7 * 24 * time.Hour
-	sessionMax  = 30 * 24 * time.Hour
 )
 
 var (
@@ -90,6 +85,8 @@ type Service struct {
 	ceremonies map[string]*ceremony
 	wa         map[string]*waEntry // 按访问地址缓存的 WebAuthn 配置
 	oidcStates map[string]*oidcState
+
+	policy atomic.Pointer[Policy] // 会话有效期，见 session.go
 }
 
 type failCount struct {
@@ -190,7 +187,8 @@ func (s *Service) SetPassword(name, pwd string) error {
 
 // Login 校验用户名和密码。绑定了动态码的用户返回登录票据（ticket 不为空），由 LoginSecondFactor 完成登录；
 // 否则直接创建会话并返回会话令牌。ip 用于限流，必须是网关算出的真实客户端地址。
-func (s *Service) Login(name, pwd, ip, ua string) (string, *User, string, error) {
+// persistent 是登录页上的“保持登录”，记在票据里，两步验证完成时照用。
+func (s *Service) Login(name, pwd, ip, ua string, persistent bool) (string, *User, string, error) {
 	if s.limited(ip) {
 		return "", nil, "", ErrRateLimit
 	}
@@ -210,9 +208,9 @@ func (s *Service) Login(name, pwd, ip, ua string) (string, *User, string, error)
 		return "", nil, "", ErrBadLogin
 	}
 	if s.HasTOTP(u.ID) {
-		return "", &u, s.newTicket(u.ID, ip), nil
+		return "", &u, s.newTicket(u.ID, ip, persistent), nil
 	}
-	tok, err := s.newSession(u.ID, ip, ua)
+	tok, err := s.newSession(u.ID, ip, ua, persistent)
 	if err != nil {
 		return "", nil, "", err
 	}
@@ -220,51 +218,6 @@ func (s *Service) Login(name, pwd, ip, ua string) (string, *User, string, error)
 }
 
 var dummyHash, _ = HashPassword("lumibox-dummy-password")
-
-func (s *Service) newSession(uid int64, ip, ua string) (string, error) {
-	tok := randToken(32)
-	now := time.Now()
-	if len(ua) > 200 {
-		ua = ua[:200]
-	}
-	_, err := s.db.Exec(`INSERT INTO sessions(id_hash, user_id, created_at, seen_at, expires_at, ip, ua) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		hashToken(tok), uid, now.Unix(), now.Unix(), now.Add(sessionMax).Unix(), ip, ua)
-	return tok, err
-}
-
-// Session 按会话令牌找到用户；闲置太久或过期的会话会被删除。
-func (s *Service) Session(tok string) (*User, error) {
-	if tok == "" {
-		return nil, ErrNoSession
-	}
-	h := hashToken(tok)
-	var u User
-	var seen, exp int64
-	var disabled int
-	err := s.db.QueryRow(`SELECT u.id, u.name, u.role, u.root, u.disabled, s.seen_at, s.expires_at
-		FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id_hash = ?`, h).
-		Scan(&u.ID, &u.Name, &u.Role, &u.Root, &disabled, &seen, &exp)
-	if err != nil {
-		return nil, ErrNoSession
-	}
-	now := time.Now()
-	if disabled != 0 || now.Unix() > exp || now.Sub(time.Unix(seen, 0)) > sessionIdle {
-		s.db.Exec(`DELETE FROM sessions WHERE id_hash = ?`, h)
-		return nil, ErrNoSession
-	}
-	// 每分钟最多刷新一次“最近使用时间”，避免每个请求都写库。
-	if now.Unix()-seen > 60 {
-		s.db.Exec(`UPDATE sessions SET seen_at = ? WHERE id_hash = ?`, now.Unix(), h)
-	}
-	return &u, nil
-}
-
-// Logout 删除会话。
-func (s *Service) Logout(tok string) {
-	if tok != "" {
-		s.db.Exec(`DELETE FROM sessions WHERE id_hash = ?`, hashToken(tok))
-	}
-}
 
 // 登录限流：同一个地址连续失败 5 次后锁 5 分钟；15 分钟没有失败就清零。
 // 成功不会清零：登录、两步验证、目录密码、分享密码、应用密码和 API 令牌共用这一个计数，

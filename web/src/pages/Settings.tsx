@@ -3,10 +3,10 @@ import { Select } from "../components/Select";
 import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
-  ArchiveRestore, Bot, CircleAlert, CircleArrowUp, CircleCheck, ExternalLink, LoaderCircle, RefreshCw, CloudDownload, Database, Eye, FileArchive, Globe, ImageUp, Languages, Link2, ListChecks, LogIn, Palette, Plus, RotateCcw, Save, Search, ShieldCheck, Trash2, UploadCloud, UserRound, X,
+  ArchiveRestore, Bot, CircleAlert, Clock, CircleArrowUp, CircleCheck, ExternalLink, LoaderCircle, RefreshCw, CloudDownload, Database, Eye, FileArchive, Globe, ImageUp, Languages, Link2, ListChecks, LogIn, Palette, Plus, RotateCcw, Save, Search, ShieldCheck, Trash2, UploadCloud, UserRound, X,
 } from "lucide-react";
 import {
-  api, downloadBackup, type Field, type GuestSettings, type IndexSettings, type LinkSettings, type OIDCProvider, type OfflineConfig, type Site, type TaskSettings, type UpdateStatus,
+  api, downloadBackup, type Field, type GuestSettings, type IndexSettings, type LinkSettings, type LoginSettings, type OIDCProvider, type OfflineConfig, type Site, type TaskSettings, type UpdateStatus,
 } from "../api";
 import { t, useT } from "../i18n";
 import { Confirm, Empty, PageHead, Pills, SiteLogo, SwitchRow, fmtSize, fmtTime, toast, toastErr } from "../components/ui";
@@ -14,7 +14,7 @@ import { taskToast } from "./files/dialogs";
 import { AccountPane, type AccountSec } from "./Account";
 import type { Boot } from "../api";
 
-type SiteSec = "site" | "look" | "guest" | "links" | "tasks" | "oidc" | "offline" | "index" | "backup" | "update";
+type SiteSec = "site" | "look" | "guest" | "login" | "links" | "tasks" | "oidc" | "offline" | "index" | "backup" | "update";
 type Sec = AccountSec | SiteSec;
 
 export function Settings({ boot, onSaved }: { boot: Boot; onSaved: () => void }) {
@@ -32,6 +32,7 @@ export function Settings({ boot, onSaved }: { boot: Boot; onSaved: () => void })
     { v: "site", label: t("站点"), icon: <Globe /> },
     { v: "look", label: t("外观"), icon: <Palette /> },
     { v: "guest", label: t("访客"), icon: <Eye /> },
+    { v: "login", label: t("登录有效期"), icon: <Clock /> },
     { v: "links", label: t("链接"), icon: <Link2 /> },
     { v: "tasks", label: t("任务并发"), icon: <ListChecks /> },
     { v: "oidc", label: t("单点登录"), icon: <LogIn /> },
@@ -64,6 +65,7 @@ export function Settings({ boot, onSaved }: { boot: Boot; onSaved: () => void })
             {(cur === "account" || cur === "security" || cur === "access" || cur === "prefs") && <AccountPane sec={cur} user={user} avatar={boot.avatar} onChanged={onSaved} />}
             {(cur === "site" || cur === "look") && <SiteSection look={cur === "look"} logo={boot.site.logo} onSaved={onSaved} />}
             {cur === "guest" && <GuestSection onSaved={onSaved} />}
+            {cur === "login" && <LoginSection />}
             {cur === "links" && <LinksSection />}
             {cur === "tasks" && <TasksSection />}
             {cur === "oidc" && <OidcSection onSaved={onSaved} />}
@@ -220,6 +222,48 @@ function GuestSection({ onSaved }: { onSaved: () => void }) {
         <label htmlFor="g-root">{t("访客的根目录")}</label>
         <input id="g-root" className="input mono" value={g.root} onChange={(e) => setG({ ...g, root: e.target.value })} spellCheck={false} disabled={!g.enabled} />
       </div>
+    </Card>
+  );
+}
+
+/** 时长（分钟）的显示：整年、整天、整小时的分别写成年、天、小时。0 是不限制。 */
+function fmtMinutes(m: number): string {
+  if (m === 0) return t("不限制");
+  // 英文要分单复数，1 单独写。
+  const y = 365 * 24 * 60, d = 24 * 60;
+  if (m === y) return t("1 年");
+  if (m % y === 0) return t("{n} 年", { n: m / y });
+  if (m === d) return t("1 天");
+  if (m % d === 0) return t("{n} 天", { n: m / d });
+  if (m === 60) return t("1 小时");
+  if (m % 60 === 0) return t("{n} 小时", { n: m / 60 });
+  return t("{n} 分钟", { n: m });
+}
+
+const idleChoices = [60, 12 * 60, 24 * 60, 7 * 24 * 60, 30 * 24 * 60, 90 * 24 * 60, 0];
+const maxChoices = [24 * 60, 7 * 24 * 60, 30 * 24 * 60, 90 * 24 * 60, 365 * 24 * 60, 0];
+
+function LoginSection() {
+  const t = useT();
+  const [v, setV, busy, save] = useSection<LoginSettings>(() => api.getSettings<LoginSettings>("login"), (x) => api.putSettings("login", x));
+  if (!v) return <section className="glass"><Empty /></section>;
+  // 用接口设过不在列表里的值时，也把它列出来，免得一打开就被改掉。
+  const opts = (list: number[], cur: number) => (list.includes(cur) ? list : [...list, cur]).map((m) => <option key={m} value={m}>{fmtMinutes(m)}</option>);
+  const forever = v.idle_minutes === 0 && v.max_minutes === 0;
+  return (
+    <Card title={t("登录有效期")} foot={<SaveBtn busy={busy} onClick={save} />}>
+      <div className="field">
+        <label htmlFor="lg-idle">{t("闲置多久自动退出")}</label>
+        <Select id="lg-idle" className="select" value={v.idle_minutes} onChange={(e) => setV({ ...v, idle_minutes: Number(e.target.value) })}>{opts(idleChoices, v.idle_minutes)}</Select>
+        <span className="hint">{t("这么久没打开过就要重新登录。登录时没勾“保持登录”的，关掉浏览器就退出，闲置时长也最多 12 小时。")}</span>
+      </div>
+      <div className="field">
+        <label htmlFor="lg-max">{t("最长多久必须重新登录")}</label>
+        <Select id="lg-max" className="select" value={v.max_minutes} onChange={(e) => setV({ ...v, max_minutes: Number(e.target.value) })}>{opts(maxChoices, v.max_minutes)}</Select>
+        <span className="hint">{t("从登录那一刻算起，到时间就算一直在用也要重新登录。")}</span>
+      </div>
+      {forever && <div className="note warn"><CircleAlert /><span>{t("两项都不限制时，勾了“保持登录”的设备会一直在线。登录凭据每 12 小时自动更换，旧凭据被别人拿去用会让这次登录立即作废；仍然建议定期在“登录设备”里检查，退出不认识的设备。")}</span></div>}
+      <p className="dim">{t("改动对已经登录的设备立即生效。加 Passkey、开应用密码或 API 令牌、管理员改设置这类敏感操作，距离上次验证身份超过 10 分钟时会要求再验证一次。")}</p>
     </Card>
   );
 }

@@ -41,18 +41,18 @@ func TestSetupLoginSession(t *testing.T) {
 	if _, err := s.Setup(tok, "admin2", "password1"); err != ErrSetupDone {
 		t.Fatalf("初始化只能做一次：%v", err)
 	}
-	if _, _, _, err := s.Login("admin", "nope-nope", "192.0.2.1", ""); err != ErrBadLogin {
+	if _, _, _, err := s.Login("admin", "nope-nope", "192.0.2.1", "", true); err != ErrBadLogin {
 		t.Fatalf("错误密码应该失败：%v", err)
 	}
-	sess, u, _, err := s.Login("ADMIN", "password1", "192.0.2.1", "ua")
+	sess, u, _, err := s.Login("ADMIN", "password1", "192.0.2.1", "ua", true)
 	if err != nil || !u.IsAdmin() {
 		t.Fatalf("登录失败：%v", err)
 	}
-	if got, err := s.Session(sess); err != nil || got.Name != "admin" {
+	if got, _, err := s.Session(sess); err != nil || got.Name != "admin" {
 		t.Fatalf("会话无效：%v", err)
 	}
 	s.Logout(sess)
-	if _, err := s.Session(sess); err == nil {
+	if _, _, err := s.Session(sess); err == nil {
 		t.Fatal("退出后会话应该失效")
 	}
 }
@@ -63,24 +63,24 @@ func TestLoginRateLimit(t *testing.T) {
 	s := New(db)
 	s.CreateUser("bob", "password1", RoleUser, "/")
 	for i := 0; i < 5; i++ {
-		s.Login("bob", "bad-password", "198.51.100.7", "")
+		s.Login("bob", "bad-password", "198.51.100.7", "", true)
 	}
-	if _, _, _, err := s.Login("bob", "password1", "198.51.100.7", ""); err != ErrRateLimit {
+	if _, _, _, err := s.Login("bob", "password1", "198.51.100.7", "", true); err != ErrRateLimit {
 		t.Fatalf("连续失败后应该被限流：%v", err)
 	}
-	if _, _, _, err := s.Login("bob", "password1", "198.51.100.8", ""); err != nil {
+	if _, _, _, err := s.Login("bob", "password1", "198.51.100.8", "", true); err != nil {
 		t.Fatalf("别的地址不应该受影响：%v", err)
 	}
 	// 自己的账号登录成功不会清掉失败次数：不然猜几次别人的密码、再登录一次自己的，就能一直猜下去。
 	s.CreateUser("eve", "password1", RoleUser, "/")
 	for i := 0; i < 4; i++ {
-		s.Login("bob", "bad-password", "203.0.113.5", "")
+		s.Login("bob", "bad-password", "203.0.113.5", "", true)
 	}
-	if _, _, _, err := s.Login("eve", "password1", "203.0.113.5", ""); err != nil {
+	if _, _, _, err := s.Login("eve", "password1", "203.0.113.5", "", true); err != nil {
 		t.Fatalf("还没到上限时应该能登录：%v", err)
 	}
-	s.Login("bob", "bad-password", "203.0.113.5", "")
-	if _, _, _, err := s.Login("bob", "password1", "203.0.113.5", ""); err != ErrRateLimit {
+	s.Login("bob", "bad-password", "203.0.113.5", "", true)
+	if _, _, _, err := s.Login("bob", "password1", "203.0.113.5", "", true); err != ErrRateLimit {
 		t.Fatalf("成功登录别的账号不能清掉失败次数：%v", err)
 	}
 }
@@ -111,22 +111,22 @@ func TestTOTPLoginAndRecovery(t *testing.T) {
 	if err != nil || len(codes) != 10 {
 		t.Fatalf("绑定动态码失败：%v", err)
 	}
-	tok, _, ticket, err := s.Login("carol", "password1", "192.0.2.9", "")
+	tok, _, ticket, err := s.Login("carol", "password1", "192.0.2.9", "", true)
 	if err != nil || tok != "" || ticket == "" {
 		t.Fatalf("绑定动态码后应该返回票据：%q %q %v", tok, ticket, err)
 	}
 	// 同一个时间步的码不能用第二次。
-	if _, _, err := s.LoginSecondFactor(ticket, totpAt(secret, now.Unix()/totpPeriod), "192.0.2.9", ""); err != ErrBadCode {
+	if _, _, _, err := s.LoginSecondFactor(ticket, totpAt(secret, now.Unix()/totpPeriod), "192.0.2.9", ""); err != ErrBadCode {
 		t.Fatalf("重放的动态码应该被拒绝：%v", err)
 	}
-	if _, _, err := s.LoginSecondFactor(ticket, codes[0], "198.51.100.1", ""); err != ErrTicket {
+	if _, _, _, err := s.LoginSecondFactor(ticket, codes[0], "198.51.100.1", ""); err != ErrTicket {
 		t.Fatalf("换了地址的票据应该无效：%v", err)
 	}
-	if tok, _, err := s.LoginSecondFactor(ticket, codes[0], "192.0.2.9", ""); err != nil || tok == "" {
+	if tok, _, persistent, err := s.LoginSecondFactor(ticket, codes[0], "192.0.2.9", ""); err != nil || tok == "" || !persistent {
 		t.Fatalf("恢复码应该能登录：%v", err)
 	}
-	_, _, ticket, _ = s.Login("carol", "password1", "192.0.2.9", "")
-	if _, _, err := s.LoginSecondFactor(ticket, codes[0], "192.0.2.9", ""); err != ErrBadCode {
+	_, _, ticket, _ = s.Login("carol", "password1", "192.0.2.9", "", true)
+	if _, _, _, err := s.LoginSecondFactor(ticket, codes[0], "192.0.2.9", ""); err != ErrBadCode {
 		t.Fatalf("恢复码只能用一次：%v", err)
 	}
 	if s.RecoveryLeft(u.ID) != 9 {

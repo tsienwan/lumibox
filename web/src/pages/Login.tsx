@@ -70,11 +70,14 @@ export function Login({ boot, onDone }: { boot: Boot; onDone: () => void }) {
   const [ticket, setTicket] = useState("");
   const [code, setCode] = useState("");
   const [recovery, setRecovery] = useState(false);
+  // 保持登录：不勾时关掉浏览器就退出。记住上次的选择（只是个偏好，不是凭据）。
+  const [remember, setRemember] = useState(() => localStorage.getItem("lb-remember") === "1");
+  const pickRemember = (v: boolean) => { setRemember(v); localStorage.setItem("lb-remember", v ? "1" : "0"); };
 
   const submit = async () => {
     setBusy(true); setErr("");
     try {
-      const r = await api.login(name, pwd);
+      const r = await api.login(name, pwd, remember);
       if (r.ticket && !r.user) { setTicket(r.ticket); setCode(""); setRecovery(false); }
       else onDone();
     } catch (e) { setErr((e as Error).message); setPwd(""); } finally { setBusy(false); }
@@ -88,7 +91,7 @@ export function Login({ boot, onDone }: { boot: Boot; onDone: () => void }) {
     try {
       const b = await api.passkeyBegin();
       const cred = await getAssertion(b.options);
-      await api.passkeyFinish(b.ceremony, cred);
+      await api.passkeyFinish(b.ceremony, cred, remember);
       onDone();
     } catch (e) { if ((e as { code?: string }).code !== "aborted") setErr((e as Error).message); } finally { setBusy(false); }
   };
@@ -139,6 +142,13 @@ export function Login({ boot, onDone }: { boot: Boot; onDone: () => void }) {
           <label htmlFor="pwd">{t("密码")}</label>
           <input id="pwd" className="input" type="password" autoComplete="current-password" value={pwd} onChange={(e) => setPwd(e.target.value)} />
         </div>
+        <label className="check remember">
+          <input type="checkbox" checked={remember} onChange={(e) => pickRemember(e.target.checked)} aria-describedby="remember-hint" />
+          <span className="col" style={{ gap: 0 }}>
+            <span>{t("保持登录")}</span>
+            <span id="remember-hint" className="muted">{t("公用电脑上不要勾选；不勾时关掉浏览器就退出。")}</span>
+          </span>
+        </label>
         <button className="btn primary lg block" type="submit" disabled={busy || !name.trim() || !pwd}><KeyRound />{t("登录")}</button>
       </form>
       {(showPasskey || oidc.length > 0) && (
@@ -148,7 +158,7 @@ export function Login({ boot, onDone }: { boot: Boot; onDone: () => void }) {
             {showPasskey && <button className="btn lg block" onClick={passkey} disabled={busy}><Fingerprint />{t("用 Passkey 登录")}</button>}
             {oidc.map((p) => (
               <button key={p.id} className="btn lg block" disabled={busy}
-                onClick={() => { location.href = api.oidcStart(p.id, redirectTarget()); }}><LogIn />{t("用 {name} 登录", { name: p.name })}</button>
+                onClick={() => { location.href = api.oidcStart(p.id, redirectTarget(), remember); }}><LogIn />{t("用 {name} 登录", { name: p.name })}</button>
             ))}
           </div>
         </>

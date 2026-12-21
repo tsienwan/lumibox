@@ -181,7 +181,7 @@ func (s *Service) PasskeyLoginBegin(origin, host string) (string, any, error) {
 }
 
 // PasskeyLoginFinish 校验断言并创建会话。Passkey 本身带用户验证，算作两个因素，不再要动态码。
-func (s *Service) PasskeyLoginFinish(origin, host, ceremonyID, ip, ua string, body io.Reader) (string, *User, error) {
+func (s *Service) PasskeyLoginFinish(origin, host, ceremonyID, ip, ua string, persistent bool, body io.Reader) (string, *User, error) {
 	if s.limited(ip) {
 		return "", nil, ErrRateLimit
 	}
@@ -213,7 +213,7 @@ func (s *Service) PasskeyLoginFinish(origin, host, ceremonyID, ip, ua string, bo
 	}
 	raw, _ := json.Marshal(cred)
 	s.db.Exec(`UPDATE passkeys SET credential = ?, last_used = ? WHERE id = ?`, string(raw), time.Now().Unix(), cred.ID)
-	tok, err := s.newSession(found.u.ID, ip, ua)
+	tok, err := s.newSession(found.u.ID, ip, ua, persistent)
 	return tok, found.u, err
 }
 

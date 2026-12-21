@@ -6,7 +6,8 @@ import {
 import { api, logoURL, type Boot } from "./api";
 import { languages, langMode, setLang, useT, type LangMode } from "./i18n";
 import { setTheme, useTheme, type ThemeMode } from "./theme";
-import { Avatar, Backdrop, Empty, LangButton, Menu, Sheet, SiteLogo, ThemeButton, Toasts, toast, toastErr, useNarrow } from "./components/ui";
+import { Avatar, Backdrop, Empty, LangButton, Menu, Sheet, SiteLogo, ThemeButton, Toasts, toast, toastErr, useNarrow, useVisibleInterval } from "./components/ui";
+import { ReauthHost } from "./components/Reauth";
 import { Login, Setup, redirectTarget } from "./pages/Login";
 import { Files } from "./pages/Files";
 import { UploadsProvider } from "./pages/files/uploads";
@@ -26,6 +27,13 @@ export function App() {
   const [fatal, setFatal] = useState("");
   const reload = useCallback(() => api.boot().then(setBoot).catch((e) => setFatal(e.message)), []);
   useEffect(() => { reload(); }, [reload]);
+  // 登录后定期让服务器换会话令牌（用满一段时间才真的换，见 auth/session.go）；会话已经失效时回到登录页。
+  const signedIn = !!boot?.user;
+  const refresh = useCallback(() => {
+    api.refresh().catch((e) => { if ((e as { status?: number }).status === 401) reload(); });
+  }, [reload]);
+  useEffect(() => { if (signedIn) refresh(); }, [signedIn, refresh]);
+  useVisibleInterval(refresh, 10 * 60_000, signedIn);
   // 标签页标题：设了站点名就用站点名，没设时是 Lumibox。
   useEffect(() => {
     if (!boot) return;
@@ -55,6 +63,7 @@ export function App() {
         <Route path="*" element={boot.needs_setup ? <Navigate to="/@setup" replace /> : !boot.user && !boot.guest ? <ToLogin /> : <Shell boot={boot} reload={reload} />} />
       </Routes>
       <Toasts />
+      {boot.user && <ReauthHost />}
     </>
   );
 }

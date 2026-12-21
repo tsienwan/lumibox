@@ -32,6 +32,14 @@ type Links struct {
 	TTLHours int `json:"ttl_hours"`
 }
 
+// Login 是登录会话的有效期（分钟）。0 表示不限制。
+type Login struct {
+	// IdleMinutes：闲置多久自动退出。没勾“保持登录”的会话最多 12 小时。
+	IdleMinutes int `json:"idle_minutes"`
+	// MaxMinutes：从登录起最多多久必须重新登录。
+	MaxMinutes int `json:"max_minutes"`
+}
+
 // Tasks 是任务并发数。
 type Tasks struct {
 	TransferWorkers   int `json:"transfer_workers"`
@@ -198,6 +206,28 @@ func (s *Store) SetLinks(v Links) error {
 		return errors.New("有效期要在 1 小时到 1 年之间")
 	}
 	return s.set("links", v)
+}
+
+// Login 返回登录有效期设置；出厂是闲置 7 天退出、最长 30 天。
+func (s *Store) Login() Login {
+	v := Login{IdleMinutes: 7 * 24 * 60, MaxMinutes: 30 * 24 * 60}
+	s.get("login", &v)
+	return v
+}
+
+// SetLogin 保存登录有效期设置。
+func (s *Store) SetLogin(v Login) error {
+	const year = 365 * 24 * 60
+	if v.IdleMinutes < 0 || v.MaxMinutes < 0 || v.IdleMinutes > 10*year || v.MaxMinutes > 10*year {
+		return errors.New("有效期不对")
+	}
+	if v.IdleMinutes > 0 && v.IdleMinutes < 5 {
+		return errors.New("闲置时长最短 5 分钟")
+	}
+	if v.MaxMinutes > 0 && v.MaxMinutes < 60 {
+		return errors.New("最长在线时间最短 1 小时")
+	}
+	return s.set("login", v)
 }
 
 // Tasks 返回任务并发设置。

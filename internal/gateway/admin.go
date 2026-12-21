@@ -251,6 +251,8 @@ func (s *Server) handleGetSection(w http.ResponseWriter, r *http.Request, _ *aut
 		return writeJSON(w, s.Settings.Tasks())
 	case "index":
 		return writeJSON(w, s.Settings.Index())
+	case "login":
+		return writeJSON(w, s.Settings.Login())
 	}
 	return &apiError{http.StatusNotFound, "not_found", "没有这个设置分区"}
 }
@@ -287,6 +289,13 @@ func (s *Server) handleSetSection(w http.ResponseWriter, r *http.Request, _ *aut
 		var v settings.Index
 		if err = readJSON(r, &v); err == nil {
 			err = s.Settings.SetIndex(v)
+		}
+	case "login":
+		var v settings.Login
+		if err = readJSON(r, &v); err == nil {
+			if err = s.Settings.SetLogin(v); err == nil {
+				s.applyLoginPolicy()
+			}
 		}
 	default:
 		return &apiError{http.StatusNotFound, "not_found", "没有这个设置分区"}

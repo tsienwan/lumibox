@@ -1,8 +1,8 @@
-// 设置页的个人分区：头像、密码、两步验证、Passkey、应用密码（WebDAV）、API 令牌（MCP 和 HTTP 接口）、单点登录绑定、语言和主题。
+// 设置页的个人分区：头像、密码、两步验证、Passkey、登录设备、应用密码（WebDAV）、API 令牌（MCP 和 HTTP 接口）、单点登录绑定、语言和主题。
 import { Select } from "../components/Select";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Camera, CircleAlert, Download, ExternalLink, Fingerprint, ImageUp, KeyRound, Link2, LogOut, Plus, ShieldCheck, ShieldOff, Trash2, Unlink, UserRound } from "lucide-react";
-import { api, saveBlob, type AppPassword, type MCPToken, type Me, type User } from "../api";
+import { Bot, Camera, CircleAlert, Download, ExternalLink, Fingerprint, ImageUp, KeyRound, Laptop, Link2, LogOut, Plus, ShieldCheck, ShieldOff, Smartphone, Trash2, Unlink, UserRound } from "lucide-react";
+import { api, saveBlob, type AppPassword, type MCPToken, type Me, type SessionItem, type User } from "../api";
 import { languages, langMode, setLang, t, useT, type LangMode } from "../i18n";
 import { setTheme, useTheme, type ThemeMode } from "../theme";
 import { createCredential, passkeySupported } from "../webauthn";
@@ -25,6 +25,7 @@ export function AccountPane({ sec, user, avatar, onChanged }: { sec: AccountSec;
     <TotpCard me={me} reload={reload} />
     <PasskeyCard me={me} reload={reload} />
     {(me.providers ?? []).length > 0 && <OidcCard me={me} reload={reload} />}
+    <SessionsCard />
   </>;
   return <>
     <AppPasswordCard me={me} reload={reload} />
@@ -541,7 +542,10 @@ function OidcCard({ me, reload }: { me: Me; reload: () => void }) {
                 <button className="btn sm" onClick={() => setUnlinking(p)}><Unlink />{t("解绑")}</button>
               </> : <>
                 <span className="badge off">{t("未绑定")}</span>
-                <button className="btn sm" onClick={() => { location.href = api.oidcLinkURL(p.id); }}><Link2 />{t("绑定")}</button>
+                <button className="btn sm" onClick={async () => {
+                  // 绑定后就能用那个账号登录，跳过去之前先确认最近验证过身份。
+                  try { await api.ensureSudo(); location.href = api.oidcLinkURL(p.id); } catch (e) { if ((e as { code?: string }).code !== "aborted") toastErr(e); }
+                }}><Link2 />{t("绑定")}</button>
               </>}
             </li>
           ))}
@@ -551,6 +555,73 @@ function OidcCard({ me, reload }: { me: Me; reload: () => void }) {
         <Confirm title={t("解除绑定")} action={t("解绑")} danger onClose={() => setUnlinking(null)}
           onConfirm={async () => { await api.oidcUnlink(unlinking.id); toast(t("已解绑")); reload(); }}>
           <p>{t("解绑后不能再用 {name} 登录这个账号。", { name: unlinking.name })}</p>
+        </Confirm>
+      )}
+    </section>
+  );
+}
+
+/** 从浏览器标识里认出浏览器和系统，认不出时显示“未知设备”。 */
+function describeUA(ua: string): { label: string; mobile: boolean } {
+  const os = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android" : /Windows/.test(ua) ? "Windows"
+    : /Mac OS X|Macintosh/.test(ua) ? "macOS" : /CrOS/.test(ua) ? "ChromeOS" : /Linux/.test(ua) ? "Linux" : "";
+  const br = /Edg\//.test(ua) ? "Edge" : /OPR\//.test(ua) ? "Opera" : /Firefox\/|FxiOS/.test(ua) ? "Firefox" : /CriOS|Chrome\//.test(ua) ? "Chrome"
+    : /Safari\//.test(ua) ? "Safari" : "";
+  const label = [br, os].filter(Boolean).join(" · ");
+  return { label: label || t("未知设备"), mobile: /iPhone|Android|Mobile/.test(ua) };
+}
+
+/** 登录设备：列出这个账号所有还有效的登录，可以单独退出某一台，或者一键退出其他所有设备。 */
+function SessionsCard() {
+  const t = useT();
+  const [list, setList] = useState<SessionItem[] | null>(null);
+  const [revoking, setRevoking] = useState<SessionItem | null>(null);
+  const [others, setOthers] = useState(false);
+  const load = useCallback(() => api.sessions().then(setList, toastErr), []);
+  useEffect(() => { load(); }, [load]);
+  const hasOthers = (list ?? []).some((s) => !s.current);
+  return (
+    <section className="glass" aria-labelledby="h-sess">
+      <div className="card-head">
+        <Laptop className="card-ic" /><h2 id="h-sess" className="grow">{t("登录设备")}</h2>
+        {hasOthers && <button className="btn sm" onClick={() => setOthers(true)}><LogOut />{t("退出其他设备")}</button>}
+      </div>
+      <div className="card-body col" style={{ gap: 12 }}>
+        <p className="dim">{t("这个账号现在在这些地方登录着。看到不认识的设备，退出它，并尽快修改密码。")}</p>
+        {list === null ? <Empty /> : (
+          <ul className="kv-list" role="list">
+            {list.map((s) => {
+              const d = describeUA(s.ua);
+              return (
+                <li key={s.id}>
+                  {d.mobile ? <Smartphone className="dim" aria-hidden="true" /> : <Laptop className="dim" aria-hidden="true" />}
+                  <div className="col grow" style={{ gap: 0, minWidth: 0 }}>
+                    <span className="row" style={{ gap: 8 }}>
+                      <b className="ellipsis" title={s.ua}>{d.label}</b>
+                      {s.current && <span className="badge ok">{t("当前设备")}</span>}
+                      {!s.persistent && <span className="badge plain">{t("关掉浏览器即退出")}</span>}
+                    </span>
+                    <span className="muted" style={{ fontSize: 12.5 }}>
+                      {s.ip || t("未知地址")} · {t("登录于 {a} · 最近活动 {b}", { a: fmtUnix(s.created_at), b: fmtUnix(s.seen_at) })}
+                    </span>
+                  </div>
+                  {!s.current && <button className="icon-btn sm" onClick={() => setRevoking(s)} aria-label={t("退出 {name}", { name: d.label })} title={t("退出")}><LogOut /></button>}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+      {revoking && (
+        <Confirm title={t("退出这台设备")} action={t("退出")} danger onClose={() => setRevoking(null)}
+          onConfirm={async () => { await api.revokeSession(revoking.id); toast(t("已退出")); load(); }}>
+          <p>{t("“{name}”上的登录会立即失效，要重新登录才能再用。", { name: describeUA(revoking.ua).label })}</p>
+        </Confirm>
+      )}
+      {others && (
+        <Confirm title={t("退出其他设备")} action={t("全部退出")} danger onClose={() => setOthers(false)}
+          onConfirm={async () => { const r = await api.revokeOtherSessions(); toast(t("已退出 {n} 台设备", { n: r.revoked })); load(); }}>
+          <p>{t("除了现在这台，其他设备上的登录都会立即失效。")}</p>
         </Confirm>
       )}
     </section>

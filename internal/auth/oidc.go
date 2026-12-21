@@ -35,7 +35,9 @@ type oidcState struct {
 	nonce    string
 	linkUID  int64 // 不为 0 表示已登录用户在绑定账号
 	redirect string
-	expires  time.Time
+	// persistent 是登录页上的“保持登录”。
+	persistent bool
+	expires    time.Time
 }
 
 var (
@@ -63,12 +65,13 @@ func (s *Service) oauthConfig(ctx context.Context, p OIDCProvider, callback stri
 }
 
 // OIDCStart 开始单点登录，返回要跳转的地址。linkUID 不为 0 表示给已登录用户绑定。
-func (s *Service) OIDCStart(ctx context.Context, p OIDCProvider, callback string, linkUID int64, redirect string) (string, error) {
+// persistent 是登录页上的“保持登录”（绑定时不用）。
+func (s *Service) OIDCStart(ctx context.Context, p OIDCProvider, callback string, linkUID int64, redirect string, persistent bool) (string, error) {
 	cfg, _, err := s.oauthConfig(ctx, p, callback)
 	if err != nil {
 		return "", err
 	}
-	st := &oidcState{provider: p.ID, verifier: oauth2.GenerateVerifier(), nonce: randToken(16), linkUID: linkUID, redirect: redirect, expires: time.Now().Add(10 * time.Minute)}
+	st := &oidcState{provider: p.ID, verifier: oauth2.GenerateVerifier(), nonce: randToken(16), linkUID: linkUID, redirect: redirect, persistent: persistent, expires: time.Now().Add(10 * time.Minute)}
 	id := randToken(24)
 	s.mu.Lock()
 	if s.oidcStates == nil {
@@ -86,10 +89,11 @@ func (s *Service) OIDCStart(ctx context.Context, p OIDCProvider, callback string
 
 // OIDCResult 是单点登录回调的结果。
 type OIDCResult struct {
-	Token    string // 新会话（登录时）
-	User     *User
-	Linked   bool // 是绑定操作
-	Redirect string
+	Token      string // 新会话（登录时）
+	Persistent bool   // 登录时勾了“保持登录”
+	User       *User
+	Linked     bool // 是绑定操作
+	Redirect   string
 }
 
 // OIDCCallback 处理回调：校验 state、换 token、校验 ID Token，然后登录、绑定或自动注册。
@@ -147,8 +151,8 @@ func (s *Service) OIDCCallback(ctx context.Context, lookup func(id string) (OIDC
 	if err != nil || u.Disabled {
 		return nil, ErrBadLogin
 	}
-	t, err := s.newSession(u.ID, ip, ua)
-	return &OIDCResult{Token: t, User: u, Redirect: st.redirect}, err
+	t, err := s.newSession(u.ID, ip, ua, st.persistent)
+	return &OIDCResult{Token: t, Persistent: st.persistent, User: u, Redirect: st.redirect}, err
 }
 
 var nameClean = regexp.MustCompile(`[^A-Za-z0-9._-]`)

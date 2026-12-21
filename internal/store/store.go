@@ -248,6 +248,19 @@ var migrations = []string{
 
 	// 9：出口代理的用户名（密码在凭据库里，名称是 storage/<编号>/proxy/password；空表示代理不用认证）
 	`ALTER TABLE storages ADD COLUMN proxy_user TEXT NOT NULL DEFAULT '';`,
+
+	// 10：会话的固定编号（登录设备列表、单独退出、加密库解锁状态用）、是否“保持登录”、令牌轮换和最近一次验证身份的时间。
+	// 有效期改成按管理员的设置现算，expires_at 不再使用。已有的会话算“保持登录”，要做敏感操作时先再验证一次。
+	`ALTER TABLE sessions ADD COLUMN sid TEXT NOT NULL DEFAULT '';
+	UPDATE sessions SET sid = lower(hex(randomblob(12)));
+	CREATE UNIQUE INDEX sessions_sid ON sessions(sid);
+	ALTER TABLE sessions ADD COLUMN persistent INTEGER NOT NULL DEFAULT 1;
+	ALTER TABLE sessions ADD COLUMN prev_hash TEXT NOT NULL DEFAULT '';
+	ALTER TABLE sessions ADD COLUMN prev_until INTEGER NOT NULL DEFAULT 0;
+	CREATE INDEX sessions_prev ON sessions(prev_hash);
+	ALTER TABLE sessions ADD COLUMN rotated_at INTEGER NOT NULL DEFAULT 0;
+	UPDATE sessions SET rotated_at = created_at;
+	ALTER TABLE sessions ADD COLUMN verified_at INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // Open 打开（必要时创建）数据库并执行未执行过的迁移。

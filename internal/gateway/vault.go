@@ -1,10 +1,6 @@
 package gateway
 
 import (
-	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -31,18 +27,16 @@ type vaultLocks struct {
 
 var errVaultLocked = &apiError{http.StatusForbidden, "vault_locked", "加密库已锁定，请验证身份后解锁"}
 
-// vaultSubject 返回这个请求在锁定上的身份：网页会话的摘要；不受锁定约束的请求（API 令牌）返回 ok=false。
+// vaultSubject 返回这个请求在锁定上的身份：网页会话的固定编号（令牌轮换后不变）；不受锁定约束的请求（API 令牌）返回 ok=false。
 // 访客没有会话，返回空字符串：永远是锁着的。
 func vaultSubject(r *http.Request) (string, bool) {
 	if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 		return "", false
 	}
-	c, err := r.Cookie(sessionCookie)
-	if err != nil || c.Value == "" {
-		return "", true
+	if i := sessionOf(r); i != nil {
+		return i.ID, true
 	}
-	h := sha256.Sum256([]byte(c.Value))
-	return hex.EncodeToString(h[:12]), true
+	return "", true
 }
 
 func vaultKey(sub string, id int64) string { return sub + "|" + strconv.FormatInt(id, 10) }
@@ -77,14 +71,10 @@ func (s *Server) checkVault(r *http.Request, g string, touch bool) error {
 }
 
 func (s *Server) handleVaultUnlock(w http.ResponseWriter, r *http.Request, u *auth.User) error {
-	// 验证方式：加了 Passkey 的可以用 Passkey（先调 /vault/passkey）；绑定了动态码的用动态码，不再接受登录密码；
-	// 没绑定动态码的用登录密码。
+	// 验证方式见 verifyIdentity。
 	var in struct {
-		Path       string          `json:"path"`
-		Password   string          `json:"password"`
-		Code       string          `json:"code"`
-		Ceremony   string          `json:"ceremony"`
-		Credential json.RawMessage `json:"credential"`
+		Path string `json:"path"`
+		identityProof
 	}
 	if err := readJSON(r, &in); err != nil {
 		return err
@@ -98,30 +88,11 @@ func (s *Server) handleVaultUnlock(w http.ResponseWriter, r *http.Request, u *au
 	if after <= 0 || sub == "" {
 		return writeJSON(w, map[string]bool{"ok": true})
 	}
-	ip := s.clientIP(r)
-	if !s.Auth.Allowed(ip) {
-		return &apiError{http.StatusTooManyRequests, "rate_limited", auth.ErrRateLimit.Error()}
+	if err := s.verifyIdentity(r, u, in.identityProof); err != nil {
+		return err
 	}
-	switch {
-	case in.Ceremony != "":
-		origin, host := s.origin(r)
-		if err := s.Auth.PasskeyVerifyFinish(u, origin, host, in.Ceremony, bytes.NewReader(in.Credential)); err != nil {
-			s.Auth.NoteFailure(ip)
-			return &apiError{http.StatusForbidden, "bad_password", err.Error()}
-		}
-	case in.Code != "":
-		if !s.Auth.VerifyTOTP(u.ID, in.Code) {
-			s.Auth.NoteFailure(ip)
-			return &apiError{http.StatusForbidden, "bad_password", "动态码不对或已经用过"}
-		}
-	case s.Auth.HasTOTP(u.ID):
-		return &apiError{http.StatusForbidden, "bad_password", "这个账号绑定了动态码，请用动态码或 Passkey 解锁"}
-	default:
-		if !s.Auth.VerifyPassword(u.ID, in.Password) {
-			s.Auth.NoteFailure(ip)
-			return &apiError{http.StatusForbidden, "bad_password", "密码不对"}
-		}
-	}
+	// 刚验证过身份，接下来一小段时间里做敏感操作不用再验证。
+	s.Auth.MarkVerified(sub)
 	v := &s.vaults
 	v.mu.Lock()
 	defer v.mu.Unlock()

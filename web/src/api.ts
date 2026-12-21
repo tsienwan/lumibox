@@ -102,6 +102,12 @@ export interface GuestSettings { enabled: boolean; root: string }
 export interface LinkSettings { ttl_hours: number }
 export interface TaskSettings { transfer_workers: number; offline_workers: number; decompress_workers: number }
 export interface IndexSettings { auto_sync: boolean }
+/** 登录有效期（分钟），0 表示不限制。 */
+export interface LoginSettings { idle_minutes: number; max_minutes: number }
+/** “登录设备”列表里的一项。 */
+export interface SessionItem { id: string; created_at: number; seen_at: number; ip: string; ua: string; persistent: boolean; current: boolean }
+/** 再验证身份：登录密码、动态码、Passkey（先 reauthPasskey 拿到 ceremony，浏览器验证后连同 credential 提交）三选一。 */
+export interface IdentityProof { password?: string; code?: string; ceremony?: string; credential?: unknown }
 /** 检查更新和升级的状态。state：idle 空闲 | checking 检查中 | downloading 下载校验中 | restarting 正在切换到新版本。 */
 export interface UpdateStatus {
   current: string; latest?: string; url?: string; newer: boolean; checked_at?: number;
@@ -120,7 +126,41 @@ function errorOf(status: number, data: any, fallback: string): ApiError {
   return new ApiError(status, e?.code ?? "http", t(e?.message ?? fallback, { status }));
 }
 
-async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
+// ---------- 再验证身份 ----------
+//
+// 敏感操作（加 Passkey、开应用密码、管理员改设置等）要求最近验证过身份，服务器不满足时返回 reauth_required。
+// 页面上挂一个验证框（见 components/Reauth.tsx），通过 setReauthHandler 登记；接口遇到这个错误就弹出它，
+// 验证通过后把原来的请求再发一次，用户不用重做一遍。
+
+type ReauthHandler = () => Promise<boolean>;
+let reauthHandler: ReauthHandler | null = null;
+let reauthPending: Promise<boolean> | null = null;
+
+/** 登记再验证框；返回 true 表示验证通过。 */
+export function setReauthHandler(h: ReauthHandler | null) { reauthHandler = h; }
+
+/** 弹出再验证框（同时有几个请求要验证时只弹一次）。 */
+export function askReauth(): Promise<boolean> {
+  if (!reauthHandler) return Promise.resolve(false);
+  if (!reauthPending) reauthPending = reauthHandler().finally(() => { reauthPending = null; });
+  return reauthPending;
+}
+
+async function withReauth<T>(send: () => Promise<T>): Promise<T> {
+  try {
+    return await send();
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.code !== "reauth_required") throw e;
+    if (!(await askReauth())) throw new ApiError(0, "aborted", t("已取消"));
+    return send();
+  }
+}
+
+function call<T>(method: string, url: string, body?: unknown): Promise<T> {
+  return withReauth(() => send<T>(method, url, body));
+}
+
+async function send<T>(method: string, url: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
     res = await fetch(url, {
@@ -137,7 +177,11 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
 }
 
 /** 请求体是原始字节（文件、种子、备份）时用。 */
-async function callRaw<T>(method: string, url: string, body: Blob, extra: Record<string, string> = {}): Promise<T> {
+function callRaw<T>(method: string, url: string, body: Blob, extra: Record<string, string> = {}): Promise<T> {
+  return withReauth(() => sendRaw<T>(method, url, body, extra));
+}
+
+async function sendRaw<T>(method: string, url: string, body: Blob, extra: Record<string, string> = {}): Promise<T> {
   let res: Response;
   try {
     res = await fetch(url, { method, credentials: "same-origin", headers: { "Content-Type": "application/octet-stream", ...extra }, body });
@@ -210,12 +254,23 @@ export const api = {
   // ---- 启动和登录 ----
   boot: () => call<Boot>("GET", V + "/boot"),
   setup: (token: string, name: string, password: string) => call<{ user: User }>("POST", V + "/setup", { token, name, password }),
-  login: (name: string, password: string) => call<{ user?: User; ticket?: string }>("POST", V + "/auth/login", { name, password }),
+  login: (name: string, password: string, remember: boolean) => call<{ user?: User; ticket?: string }>("POST", V + "/auth/login", { name, password, remember }),
   login2fa: (ticket: string, code: string) => call<{ user: User }>("POST", V + "/auth/login/2fa", { ticket, code }),
   passkeyBegin: () => call<{ ceremony: string; options: any }>("POST", V + "/auth/passkey/begin"),
-  passkeyFinish: (ceremony: string, cred: unknown) => call<{ user: User }>("POST", V + "/auth/passkey/finish?" + q({ ceremony }), cred),
-  oidcStart: (id: string, redirect: string) => V + "/auth/oidc/" + encodeURIComponent(id) + "/start?" + q({ redirect }),
+  passkeyFinish: (ceremony: string, cred: unknown, remember: boolean) =>
+    call<{ user: User }>("POST", V + "/auth/passkey/finish?" + q({ ceremony, ...(remember ? { remember: "1" } : {}) }), cred),
+  oidcStart: (id: string, redirect: string, remember: boolean) =>
+    V + "/auth/oidc/" + encodeURIComponent(id) + "/start?" + q({ redirect, ...(remember ? { remember: "1" } : {}) }),
   logout: () => call<unknown>("POST", V + "/auth/logout"),
+  /** 让服务器在令牌用满一段时间后换新的（通过 Set-Cookie）。页面定期调用。 */
+  refresh: () => send<unknown>("POST", V + "/auth/refresh"),
+  reauth: (by: IdentityProof) => send<unknown>("POST", V + "/auth/reauth", by),
+  reauthPasskey: () => send<{ ceremony: string; options: any }>("POST", V + "/auth/reauth/passkey"),
+  /** 确认最近验证过身份（没验证过会先弹出验证框）；跳转到别的页面做敏感操作之前用。 */
+  ensureSudo: () => call<unknown>("POST", V + "/auth/sudo"),
+  sessions: () => call<SessionItem[]>("GET", V + "/me/sessions"),
+  revokeSession: (id: string) => call<unknown>("DELETE", V + "/me/sessions/" + encodeURIComponent(id)),
+  revokeOtherSessions: () => call<{ revoked: number }>("POST", V + "/me/sessions/revoke-others"),
 
   // ---- 个人设置 ----
   me: () => call<Me>("GET", V + "/me"),
@@ -316,8 +371,8 @@ export const api = {
   // ---- 管理：设置 ----
   site: () => call<Site>("GET", V + "/admin/settings/site"),
   setSite: (s: Site) => call<Site>("PUT", V + "/admin/settings/site", s),
-  getSettings: <T,>(section: "guest" | "links" | "tasks" | "index") => call<T>("GET", V + "/admin/settings/" + section),
-  putSettings: <T,>(section: "guest" | "links" | "tasks" | "index", v: T) => call<T>("PUT", V + "/admin/settings/" + section, v),
+  getSettings: <T,>(section: "guest" | "links" | "login" | "tasks" | "index") => call<T>("GET", V + "/admin/settings/" + section),
+  putSettings: <T,>(section: "guest" | "links" | "login" | "tasks" | "index", v: T) => call<T>("PUT", V + "/admin/settings/" + section, v),
   oidcProviders: () => call<OIDCProvider[] | null>("GET", V + "/admin/oidc"),
   setOIDCProviders: (list: OIDCProvider[]) => call<unknown>("PUT", V + "/admin/oidc", list),
   offlineConfig: () => call<OfflineConfig>("GET", V + "/admin/offline"),
@@ -336,13 +391,16 @@ export const api = {
 
 /** 下载备份：服务器返回 zip，用临时链接交给浏览器保存。 */
 export async function downloadBackup(passphrase: string): Promise<void> {
-  let res: Response;
-  try {
-    res = await fetch(V + "/admin/backup", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ passphrase }) });
-  } catch {
-    throw new ApiError(0, "network", t("连不上服务器"));
-  }
-  if (!res.ok) throw errorOf(res.status, await res.json().catch(() => null), "请求失败（{status}）");
+  const res = await withReauth(async () => {
+    let res: Response;
+    try {
+      res = await fetch(V + "/admin/backup", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ passphrase }) });
+    } catch {
+      throw new ApiError(0, "network", t("连不上服务器"));
+    }
+    if (!res.ok) throw errorOf(res.status, await res.json().catch(() => null), "请求失败（{status}）");
+    return res;
+  });
   const blob = await res.blob();
   const cd = res.headers.get("Content-Disposition") ?? "";
   const m = /filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i.exec(cd);

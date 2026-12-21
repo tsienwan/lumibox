@@ -197,8 +197,8 @@ func (s *Service) setPasswordID(id int64, pwd string) error {
 	return err
 }
 
-// ChangePassword 用户自己改密码：必须验证旧密码；成功后其他会话全部失效，当前会话保留。
-func (s *Service) ChangePassword(u *User, oldPwd, newPwd, keepSession string) error {
+// ChangePassword 用户自己改密码：必须验证旧密码；成功后其他会话全部失效，当前会话（sid 为 keepSID）保留。
+func (s *Service) ChangePassword(u *User, oldPwd, newPwd, keepSID string) error {
 	var hash string
 	if err := s.db.QueryRow(`SELECT pwd_hash FROM users WHERE id = ?`, u.ID).Scan(&hash); err != nil {
 		return err
@@ -216,7 +216,7 @@ func (s *Service) ChangePassword(u *User, oldPwd, newPwd, keepSession string) er
 	if _, err := s.db.Exec(`UPDATE users SET pwd_hash = ?, updated_at = ? WHERE id = ?`, nh, time.Now().Unix(), u.ID); err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`DELETE FROM sessions WHERE user_id = ? AND id_hash != ?`, u.ID, hashToken(keepSession))
+	_, err = s.db.Exec(`DELETE FROM sessions WHERE user_id = ? AND sid != ?`, u.ID, keepSID)
 	return err
 }
 

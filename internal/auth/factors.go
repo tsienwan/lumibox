@@ -210,13 +210,14 @@ func (s *Service) VerifyPassword(uid int64, pwd string) bool {
 // ---------- 登录票据：密码对了、还差动态码 ----------
 
 type ticket struct {
-	uid     int64
-	ip      string
-	expires time.Time
-	tries   int
+	uid        int64
+	ip         string
+	persistent bool
+	expires    time.Time
+	tries      int
 }
 
-func (s *Service) newTicket(uid int64, ip string) string {
+func (s *Service) newTicket(uid int64, ip string, persistent bool) string {
 	id := randToken(24)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -226,14 +227,14 @@ func (s *Service) newTicket(uid int64, ip string) string {
 			delete(s.tickets, k)
 		}
 	}
-	s.tickets[id] = &ticket{uid: uid, ip: ip, expires: now.Add(5 * time.Minute)}
+	s.tickets[id] = &ticket{uid: uid, ip: ip, persistent: persistent, expires: now.Add(5 * time.Minute)}
 	return id
 }
 
-// LoginSecondFactor 用登录票据加动态码（或恢复码）完成登录。
-func (s *Service) LoginSecondFactor(ticketID, code, ip, ua string) (string, *User, error) {
+// LoginSecondFactor 用登录票据加动态码（或恢复码）完成登录。persistent 是第一步时勾的“保持登录”。
+func (s *Service) LoginSecondFactor(ticketID, code, ip, ua string) (string, *User, bool, error) {
 	if s.limited(ip) {
-		return "", nil, ErrRateLimit
+		return "", nil, false, ErrRateLimit
 	}
 	s.mu.Lock()
 	t := s.tickets[ticketID]
@@ -246,29 +247,21 @@ func (s *Service) LoginSecondFactor(ticketID, code, ip, ua string) (string, *Use
 	}
 	s.mu.Unlock()
 	if t == nil || time.Now().After(t.expires) || t.ip != ip {
-		return "", nil, ErrTicket
+		return "", nil, false, ErrTicket
 	}
 	if !s.checkTOTP(t.uid, code) && !s.checkRecovery(t.uid, code) {
 		s.fail(ip)
-		return "", nil, ErrBadCode
+		return "", nil, false, ErrBadCode
 	}
 	s.mu.Lock()
 	delete(s.tickets, ticketID)
 	s.mu.Unlock()
 	u, err := s.UserByID(t.uid)
 	if err != nil || u.Disabled {
-		return "", nil, ErrBadLogin
+		return "", nil, false, ErrBadLogin
 	}
-	tok, err := s.newSession(u.ID, ip, ua)
-	return tok, u, err
-}
-
-// NewSessionFor 给已经通过其他方式验证过的用户（Passkey、单点登录）创建会话。
-func (s *Service) NewSessionFor(u *User, ip, ua string) (string, error) {
-	if u.Disabled {
-		return "", ErrBadLogin
-	}
-	return s.newSession(u.ID, ip, ua)
+	tok, err := s.newSession(u.ID, ip, ua, t.persistent)
+	return tok, u, t.persistent, err
 }
 
 // ---------- 应用密码：给 WebDAV 等非网页客户端用，可以限定路径和只读，随时吊销 ----------
