@@ -1,12 +1,13 @@
 // 设置页的个人分区：头像、密码、两步验证、Passkey、登录设备、应用密码（WebDAV）、API 令牌（MCP 和 HTTP 接口）、单点登录绑定、语言和主题。
 import { Select } from "../components/Select";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Camera, CircleAlert, Download, ExternalLink, Fingerprint, ImageUp, KeyRound, Laptop, Link2, LogOut, Plus, ShieldCheck, ShieldOff, Smartphone, Trash2, Unlink, UserRound } from "lucide-react";
+import { Bot, Camera, CircleAlert, Download, ExternalLink, Fingerprint, FolderOpen, ImageUp, KeyRound, Laptop, Link2, LogOut, Plus, ShieldCheck, ShieldOff, Smartphone, Trash2, Unlink, UserRound } from "lucide-react";
 import { api, saveBlob, type AppPassword, type MCPToken, type Me, type SessionItem, type User } from "../api";
 import { languages, langMode, setLang, t, useT, type LangMode } from "../i18n";
 import { setTheme, useTheme, type ThemeMode } from "../theme";
 import { createCredential, passkeySupported } from "../webauthn";
 import { Avatar, Confirm, CopyField, Empty, Modal, SwitchRow, copyText, fmtUnix, toast, toastErr } from "../components/ui";
+import { DirPicker } from "./files/dialogs";
 
 /** 设置页里属于个人的分区。 */
 export type AccountSec = "account" | "security" | "access" | "prefs";
@@ -370,6 +371,25 @@ function AppPasswordCard({ me, reload }: { me: Me; reload: () => void }) {
   );
 }
 
+/** “只能访问的目录”：可以直接输入，也可以展开目录树点选。 */
+function PathField({ id, value, onChange }: { id: string; value: string; onChange: (p: string) => void }) {
+  const t = useT();
+  const [picking, setPicking] = useState(false);
+  return (
+    <div className="field path-field">
+      <label htmlFor={id}>{t("只能访问的目录")}</label>
+      <div className="row" style={{ gap: 8 }}>
+        <input id={id} className="input mono grow" value={value} onChange={(e) => onChange(e.target.value)} spellCheck={false} />
+        <button type="button" className="btn" aria-expanded={picking} aria-controls={id + "-tree"} onClick={() => setPicking((v) => !v)}>
+          <FolderOpen />{picking ? t("收起") : t("选择")}
+        </button>
+      </div>
+      {picking && <div id={id + "-tree"}><DirPicker value={value} onChange={onChange} initial={value.startsWith("/") ? value : "/"} /></div>}
+      <span className="hint">{t("/ 表示你能访问的全部目录")}</span>
+    </div>
+  );
+}
+
 function NewAppPassword({ onClose, onCreated }: { onClose: () => void; onCreated: (r: { password: string; item: AppPassword }) => void }) {
   const t = useT();
   const [name, setName] = useState("");
@@ -388,11 +408,7 @@ function NewAppPassword({ onClose, onCreated }: { onClose: () => void; onCreated
         <label htmlFor="ap-n">{t("名称")}</label>
         <input id="ap-n" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={t("例如：手机上的文件管理器")} maxLength={60} autoFocus />
       </div>
-      <div className="field">
-        <label htmlFor="ap-p">{t("只能访问的目录")}</label>
-        <input id="ap-p" className="input mono" value={path} onChange={(e) => setPath(e.target.value)} spellCheck={false} />
-        <span className="hint">{t("/ 表示你能访问的全部目录")}</span>
-      </div>
+      <PathField id="ap-p" value={path} onChange={setPath} />
       <SwitchRow checked={ro} onChange={setRo} label={t("只读")} hint={t("只能浏览和下载，不能上传、修改和删除")} />
     </Modal>
   );
@@ -500,11 +516,7 @@ function NewMcpToken({ admin, onClose, onCreated }: { admin: boolean; onClose: (
         <label htmlFor="mcp-n">{t("名称")}</label>
         <input id="mcp-n" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={t("例如：工作电脑上的 AI 助手、备份脚本")} maxLength={40} autoFocus />
       </div>
-      <div className="field">
-        <label htmlFor="mcp-p">{t("只能访问的目录")}</label>
-        <input id="mcp-p" className="input mono" value={path} onChange={(e) => setPath(e.target.value)} spellCheck={false} />
-        <span className="hint">{t("/ 表示你能访问的全部目录")}</span>
-      </div>
+      <PathField id="mcp-p" value={path} onChange={setPath} />
       <div className="field">
         <label htmlFor="mcp-d">{t("有效期")}</label>
         <Select id="mcp-d" className="select" value={days} onChange={(e) => setDays(e.target.value)}>
