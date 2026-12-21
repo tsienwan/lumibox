@@ -170,7 +170,7 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
               </button>
             )}>
               {(close) => <>
-                <div className="menu-label">{user.name}{boot.version && <span className="muted"> · v{boot.version}</span>}</div>
+                <div className="menu-label">{user.name}{boot.version && <span className="muted"> · {versionLabel(boot.version)}</span>}</div>
                 <button className="menu-item" onClick={() => { close(); nav("/@settings"); }}><UserRound />{t("账号设置")}</button>
                 <button className="menu-item" onClick={() => { close(); logout(); }}><LogOut />{t("退出登录")}</button>
               </>}
@@ -213,7 +213,7 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
           {user ? <>
             <div className="me-card">
               <Avatar id={user.id} name={user.name} v={boot.avatar} size={44} />
-              <div className="grow" style={{ minWidth: 0 }}><b className="ellipsis">{user.name}</b><span className="muted">{admin ? t("管理员") : t("普通用户")}{boot.version && " · v" + boot.version}</span></div>
+              <div className="grow" style={{ minWidth: 0 }}><b className="ellipsis">{user.name}</b><span className="muted">{admin ? t("管理员") : t("普通用户")}{boot.version && " · " + versionLabel(boot.version)}</span></div>
             </div>
             <button className="sheet-item" onClick={() => go("/@settings")}><SettingsIcon /><span>{t("设置")}</span><ChevronRight className="chev" aria-hidden="true" /></button>
             {admin && <>
@@ -259,4 +259,9 @@ function SheetPrefs() {
       </div>
     </div>
   </>;
+}
+
+// versionLabel 显示版本号：正式版注入的是标签名（已经带 v），只有纯数字开头时才补 v；开发版是 dev，原样显示。
+function versionLabel(v: string) {
+  return /^\d/.test(v) ? "v" + v : v;
 }
