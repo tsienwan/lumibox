@@ -4,6 +4,12 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.37
+
+- **App passwords and API tokens can be limited to several folders**: choose "Specific folders" when creating one and add as many folders as you need (up to 20). A folder includes everything inside it, so its subfolders don't need to be added: duplicates and folders already included are refused with an explanation, and adding a folder that contains chosen subfolders tells you first and then merges them into one entry. Existing app passwords and tokens keep working.
+- **Pick the folders from a tree**: besides typing a path, you can expand the folder tree and click. Chosen folders are checked, included ones are marked "Included", and clicking a chosen folder removes it.
+- API change: in `/api/v1/token` and the token and app-password lists, `path` is now `paths` (an array).
+
 ## v0.1.36
 
 - **Configurable sign-in duration**: in Settings → Sign-in duration, admins choose how long a device may be idle before it is signed out and how long a sign-in may last at most; either can be set to no limit (stay signed in indefinitely). Changes apply right away to devices that are already signed in. The defaults are still 7 days idle and 30 days at most.
