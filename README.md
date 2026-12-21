@@ -14,16 +14,16 @@ Current version: **v0.1.37** (see [CHANGELOG.en.md](CHANGELOG.en.md)). It is a y
 
 | Area | What you get |
 | --- | --- |
-| Storage | Local folders; S3-compatible object storage with presets for Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, DigitalOcean Spaces, MinIO, Alibaba Cloud OSS, Tencent Cloud COS, Qiniu Kodo and Huawei Cloud OBS; WebDAV, SFTP, FTP, SMB; OneDrive (including 21Vianet and SharePoint), Google Drive, Dropbox, Aliyun Drive (open platform), Baidu Netdisk, Quark, 115, 123 Pan, Tianyi Cloud, another OpenList / AList server; aliases that merge several folders. Credentials are stored encrypted and never shown again. Each storage can have its own icon and color |
-| Encrypted storage | An encryption layer on top of any storage, compatible with rclone crypt (rclone can read and write the same folder). Names and contents are encrypted on the server before they reach the cloud; a random salt is generated for every new encrypted storage, and the form can generate a long random passphrase |
-| Online preview | Video (HLS, subtitles, resume, quality switching, external players; transcoded qualities from Aliyun Drive, Quark, 115 and Baidu Netdisk), audio (lyrics, cover art), images (including HEIC), PDF, Word / Excel, Markdown, code, text (encoding detection, online editing), archive browsing (zip, 7z, rar, tar). Encrypted files preview too, and encrypted videos can seek |
+| Storage | Local folders; S3-compatible object storage with presets for Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, DigitalOcean Spaces, MinIO, Alibaba Cloud OSS, Tencent Cloud COS, Qiniu Kodo and Huawei Cloud OBS; WebDAV, SFTP, FTP, SMB; OneDrive (including 21Vianet and SharePoint), Google Drive, Dropbox, Aliyun Drive (open platform), Baidu Netdisk, Quark, 115, 123 Pan, Tianyi Cloud, another OpenList / AList server; aliases that merge several folders. Credentials are stored encrypted and never shown again. Each storage can have its own icon and color, its own outbound proxy (http, https, socks5, with optional username and password), and a usage display with space and monthly-operation quotas on the storage page; Quark (cookie sign-in) is kept alive in the background and admins are told when the cookie expires |
+| Encrypted storage | An encryption layer on top of any storage, compatible with rclone crypt (rclone can read and write the same folder). Names and contents are encrypted on the server before they reach the cloud; a random salt is generated for every new encrypted storage, and the form can generate a long random passphrase. The folder holding the ciphertext is hidden from file lists by default; an idle auto-lock can require unlocking in the web interface with the login password, a TOTP code or a passkey |
+| Online preview | Video (HLS, subtitles, resume, quality switching, double-tap to seek, loading speed and buffer display, detailed stats, external players; transcoded qualities from Aliyun Drive, Quark, 115 and Baidu Netdisk), audio (lyrics, cover art), images (including HEIC, with thumbnails in list and grid views), PDF, Word / Excel, Markdown, code, text (encoding detection, online editing), archive browsing (zip, 7z, rar, tar). Encrypted files preview too, and encrypted videos can seek |
 | File management | List and grid views, select all, right-click menu with details, folder drag-and-drop upload, resumable chunked uploads, copy and move across storages as background tasks (cut or copy and paste, or drag onto a folder or the path bar), batch rename, extraction, search, offline downloads (aria2, qBittorrent, Transmission, built-in) |
 | Sharing | Passwords, expiry, access limits, download and preview switches |
 | Permissions | Users and groups, path rules (longest prefix wins, deny wins ties), storages limited to chosen groups, folder passwords, hide rules and readmes with per-field inheritance, guest access |
-| Sign-in | Two-step verification (TOTP, recovery codes), passkeys, OIDC single sign-on; WebDAV only accepts app passwords, so it can't bypass two-step verification, and only over HTTPS. |
-| AI and app integration | A built-in MCP server and HTTP API: with a separate API token, AI clients, scripts and other apps can browse, search, read, write and organize files and manage shares and tasks |
-| Downloads | Signed links (separate keys, expiring by default, revocable at once), redirect or proxy, a WebDAV server |
-| Operations | Backup and restore (credentials re-encrypted with a backup passphrase), signed self-update (automatic or manual), custom site name and logo, custom CSS, gzip-compressed assets, dark and light themes, English and Simplified Chinese |
+| Sign-in | Two-step verification (TOTP, recovery codes), passkeys, OIDC single sign-on; configurable session lifetimes, with sign-out on browser close unless **Keep me signed in** is ticked; session credentials rotate automatically; a list of signed-in devices you can sign out; re-verification for sensitive actions. WebDAV only accepts app passwords, so it can't bypass two-step verification, and only over HTTPS. |
+| AI and app integration | A built-in MCP server and HTTP API: with a separate API token, AI clients, scripts and other apps can browse, search, read, write and organize files and manage shares and tasks. Tokens and app passwords can be limited to several folders (picked from a folder tree), made read-only and given an expiry |
+| Downloads | Signed links (separate keys, expiring by default, revocable at once), redirect or proxy, a WebDAV server; download folders or several files as a zip; large files are fetched from online drives over several connections at once and resume where a connection drops |
+| Operations | Backup and restore (credentials re-encrypted with a backup passphrase), signed self-update (automatic or manual), custom site name and logo, custom CSS, gzip-compressed assets, dark and light themes, English and Simplified Chinese; a dedicated phone layout (bottom tab bar, two-column grid) |
 
 ## Screenshots
 
@@ -34,7 +34,7 @@ Screenshots are taken from a demo instance.
 | ![Right-click menu on a storage](docs/images/screenshots/en/context-menu.jpg) | ![Details of an encrypted storage](docs/images/screenshots/en/details.jpg) |
 | **Storage** | **Add storage: grouped by type** |
 | ![Storage list](docs/images/screenshots/en/storages.jpg) | ![Storage types grouped by kind](docs/images/screenshots/en/storage-types.jpg) |
-| **Grid view** | **Video from an encrypted storage** |
+| **Grid view with thumbnails** | **Video from an encrypted storage** |
 | ![Grid view in the light theme](docs/images/screenshots/en/grid-light.jpg) | ![Playing a video stored encrypted](docs/images/screenshots/en/encrypted-video.jpg) |
 
 <p align="center"><img src="docs/images/screenshots/en/mobile.jpg" alt="Lumibox on a phone" width="300"></p>
@@ -109,7 +109,7 @@ Only official release builds update themselves (Linux and macOS). Self-built bin
 
 ## Connecting AI clients and other apps (MCP, HTTP API)
 
-Create one token per app under **Settings → API tokens**; it can be limited to a folder, made read-only, given an expiry and revoked at any time. A token never has more access than the user who created it, and it can't touch the account, password, two-step verification, users or storages: those can only be managed in the web interface. So that tokens and file contents can't be intercepted or tampered with on the way, tokens only work over HTTPS (see **Serve it over HTTPS** above) and requests over plain connections are rejected; the only exception is a program on the same machine connecting to Lumibox directly.
+Create one token per app under **Settings → API tokens**; it can be limited to one or more folders, made read-only, given an expiry and revoked at any time. A token never has more access than the user who created it, and it can't touch the account, password, two-step verification, users or storages: those can only be managed in the web interface. So that tokens and file contents can't be intercepted or tampered with on the way, tokens only work over HTTPS (see **Serve it over HTTPS** above) and requests over plain connections are rejected; the only exception is a program on the same machine connecting to Lumibox directly.
 
 The same token works in two ways:
 
