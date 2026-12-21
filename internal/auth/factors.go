@@ -268,31 +268,31 @@ func (s *Service) LoginSecondFactor(ticketID, code, ip, ua string) (string, *Use
 
 // AppPassword 是一个应用密码（不含明文）。
 type AppPassword struct {
-	ID        int64  `json:"id"`
-	Name      string `json:"name"`
-	Prefix    string `json:"prefix"`
-	ReadOnly  bool   `json:"read_only"`
-	Path      string `json:"path"`
-	CreatedAt int64  `json:"created_at"`
-	LastUsed  int64  `json:"last_used"`
+	ID        int64    `json:"id"`
+	Name      string   `json:"name"`
+	Prefix    string   `json:"prefix"`
+	ReadOnly  bool     `json:"read_only"`
+	Paths     []string `json:"paths"` // 能访问的目录（全局路径，规范形式，见 NormalizeScopes）
+	CreatedAt int64    `json:"created_at"`
+	LastUsed  int64    `json:"last_used"`
 }
 
 // AppCredential 是应用密码校验通过后的身份和限制。
 type AppCredential struct {
 	User     *User
 	ReadOnly bool
-	Path     string
+	Paths    []string // 能访问的目录（全局路径），至少一个
 }
 
 var appEnc = base32.StdEncoding.WithPadding(base32.NoPadding)
 
-// CreateAppPassword 生成应用密码，明文只返回这一次。
-func (s *Service) CreateAppPassword(u *User, name, p string, readOnly bool) (string, AppPassword, error) {
+// CreateAppPassword 生成应用密码，明文只返回这一次。paths 是全局路径，存之前整理成规范形式。
+func (s *Service) CreateAppPassword(u *User, name string, paths []string, readOnly bool) (string, AppPassword, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || len([]rune(name)) > 40 {
 		return "", AppPassword{}, errors.New("名字不能为空，最长 40 个字")
 	}
-	root, err := cleanRoot(p)
+	scopes, err := NormalizeScopes(paths)
 	if err != nil {
 		return "", AppPassword{}, err
 	}
@@ -301,13 +301,13 @@ func (s *Service) CreateAppPassword(u *User, name, p string, readOnly bool) (str
 	plain := strings.ToLower(appEnc.EncodeToString(b)) // 32 个字符
 	prefix := plain[:8]
 	now := time.Now().Unix()
-	res, err := s.db.Exec(`INSERT INTO app_passwords(user_id, name, prefix, hash, read_only, path, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		u.ID, name, prefix, appHash(plain), b2i(readOnly), root, now)
+	res, err := s.db.Exec(`INSERT INTO app_passwords(user_id, name, prefix, hash, read_only, paths, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		u.ID, name, prefix, appHash(plain), b2i(readOnly), encodeScopes(scopes), now)
 	if err != nil {
 		return "", AppPassword{}, err
 	}
 	id, _ := res.LastInsertId()
-	return plain, AppPassword{ID: id, Name: name, Prefix: prefix, ReadOnly: readOnly, Path: root, CreatedAt: now}, nil
+	return plain, AppPassword{ID: id, Name: name, Prefix: prefix, ReadOnly: readOnly, Paths: scopes, CreatedAt: now}, nil
 }
 
 // 应用密码是 160 位随机数，用 SHA-256 足够（每个 WebDAV 请求都要校验，不能用慢哈希）。
@@ -318,7 +318,7 @@ func appHash(plain string) string {
 
 // ListAppPasswords 列出用户的应用密码。
 func (s *Service) ListAppPasswords(uid int64) ([]AppPassword, error) {
-	rs, err := s.db.Query(`SELECT id, name, prefix, read_only, path, created_at, last_used FROM app_passwords WHERE user_id = ? ORDER BY id`, uid)
+	rs, err := s.db.Query(`SELECT id, name, prefix, read_only, paths, created_at, last_used FROM app_passwords WHERE user_id = ? ORDER BY id`, uid)
 	if err != nil {
 		return nil, err
 	}
@@ -327,8 +327,9 @@ func (s *Service) ListAppPasswords(uid int64) ([]AppPassword, error) {
 	for rs.Next() {
 		var a AppPassword
 		var ro int
-		rs.Scan(&a.ID, &a.Name, &a.Prefix, &ro, &a.Path, &a.CreatedAt, &a.LastUsed)
-		a.ReadOnly = ro != 0
+		var raw string
+		rs.Scan(&a.ID, &a.Name, &a.Prefix, &ro, &raw, &a.CreatedAt, &a.LastUsed)
+		a.ReadOnly, a.Paths = ro != 0, decodeScopes(raw)
 		out = append(out, a)
 	}
 	return out, nil
@@ -359,9 +360,10 @@ func (s *Service) CheckAppPassword(name, plain, ip string) (*AppCredential, erro
 	var id, uid int64
 	var hash, p string
 	var ro int
-	err := s.db.QueryRow(`SELECT a.id, a.user_id, a.hash, a.read_only, a.path FROM app_passwords a JOIN users u ON u.id = a.user_id
+	err := s.db.QueryRow(`SELECT a.id, a.user_id, a.hash, a.read_only, a.paths FROM app_passwords a JOIN users u ON u.id = a.user_id
 		WHERE a.prefix = ? AND u.name = ? AND u.disabled = 0`, plain[:8], strings.TrimSpace(name)).Scan(&id, &uid, &hash, &ro, &p)
-	if err != nil || subtle.ConstantTimeCompare([]byte(hash), []byte(appHash(plain))) != 1 {
+	scopes := decodeScopes(p)
+	if err != nil || subtle.ConstantTimeCompare([]byte(hash), []byte(appHash(plain))) != 1 || scopes == nil {
 		s.fail(ip)
 		return nil, ErrBadLogin
 	}
@@ -371,7 +373,7 @@ func (s *Service) CheckAppPassword(name, plain, ip string) (*AppCredential, erro
 	if err != nil {
 		return nil, ErrBadLogin
 	}
-	return &AppCredential{User: u, ReadOnly: ro != 0, Path: p}, nil
+	return &AppCredential{User: u, ReadOnly: ro != 0, Paths: scopes}, nil
 }
 
 // ---------- 播放进度 ----------

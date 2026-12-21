@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"path"
-	"strings"
 	"sync"
 	"time"
 
@@ -91,10 +90,9 @@ func (f *fsys) global(name string, act access.Action) (string, error) {
 		return "", os.ErrPermission
 	}
 	g = vfs.Clean(g)
-	scope := path.Clean("/" + f.cred.Path)
-	if scope != "/" && g != scope && !strings.HasPrefix(g, scope+"/") {
-		// 应用密码限定了路径：范围外只能看见通往范围的上级目录。
-		if act == access.List && (scope == g || strings.HasPrefix(scope, g+"/")) {
+	if !auth.InScopes(f.cred.Paths, g) {
+		// 应用密码限定了目录：范围外只能看见通往某个限定目录的上级目录。
+		if act == access.List && len(auth.LeadsTo(f.cred.Paths, g)) > 0 {
 			return g, nil
 		}
 		return "", os.ErrPermission

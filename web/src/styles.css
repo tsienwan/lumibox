@@ -630,7 +630,14 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 
 /* 目录树 */
 .tree { max-height: 300px; overflow: auto; padding: 6px; }
-.path-field .tree { max-height: 240px; }
+.scope-field .tree { max-height: 240px; }
+.tree-row.inside .tree-name { color: var(--text-3); }
+.tree-name .tree-check { width: 16px; height: 16px; flex: none; color: var(--accent); }
+.tree-in { flex: none; font-size: 12px; color: var(--text-3); }
+.scope-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.scope-list li { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 12px; border-bottom: 1px solid var(--border); font-size: 13.5px; }
+.scope-list li:last-child { border-bottom: 0; }
+.scope-list li > svg { width: 16px; height: 16px; flex: none; color: var(--folder); }
 .tree ul { list-style: none; margin: 0; padding: 0; }
 .tree-row { display: flex; align-items: center; gap: 2px; border-radius: 9px; }
 .tree-row:hover { background: var(--hover); }

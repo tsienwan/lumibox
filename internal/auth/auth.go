@@ -9,7 +9,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"path"
 	"regexp"
 	"strings"
 	"sync"
@@ -46,9 +45,10 @@ type User struct {
 	Limit *Limit `json:"-"`
 }
 
-// Limit 是 API 令牌给用户加的限制：只能访问全局路径 Path 下面的内容；ReadOnly 时只能浏览和读取。
+// Limit 是 API 令牌给用户加的限制：只能访问 Paths 里某个目录（全局路径）下面的内容；ReadOnly 时只能浏览和读取。
+// Paths 至少有一个；空列表表示什么都不能访问，不是不限制。
 type Limit struct {
-	Path     string
+	Paths    []string
 	ReadOnly bool
 }
 
@@ -57,14 +57,13 @@ func (u *User) Allows(p string) bool {
 	if u == nil || u.Limit == nil {
 		return true
 	}
-	lp, p := path.Clean("/"+u.Limit.Path), path.Clean("/"+p)
-	return lp == "/" || p == lp || strings.HasPrefix(p, lp+"/")
+	return InScopes(u.Limit.Paths, p)
 }
 
 // Limited 返回带上令牌限制的用户副本，用于 HTTP 接口。原来的 User 不变。
 func (c *AppCredential) Limited() *User {
 	u := *c.User
-	u.Limit = &Limit{Path: c.Path, ReadOnly: c.ReadOnly}
+	u.Limit = &Limit{Paths: c.Paths, ReadOnly: c.ReadOnly}
 	return &u
 }
 

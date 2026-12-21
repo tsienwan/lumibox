@@ -261,6 +261,14 @@ var migrations = []string{
 	ALTER TABLE sessions ADD COLUMN rotated_at INTEGER NOT NULL DEFAULT 0;
 	UPDATE sessions SET rotated_at = created_at;
 	ALTER TABLE sessions ADD COLUMN verified_at INTEGER NOT NULL DEFAULT 0;`,
+
+	// 11：应用密码和 API 令牌可以限定多个目录：paths 是 JSON 数组（全局路径，规范形式），取代原来的单个 path
+	`ALTER TABLE app_passwords ADD COLUMN paths TEXT NOT NULL DEFAULT '["/"]';
+	UPDATE app_passwords SET paths = json_array(path);
+	ALTER TABLE app_passwords DROP COLUMN path;
+	ALTER TABLE mcp_tokens ADD COLUMN paths TEXT NOT NULL DEFAULT '["/"]';
+	UPDATE mcp_tokens SET paths = json_array(path);
+	ALTER TABLE mcp_tokens DROP COLUMN path;`,
 }
 
 // Open 打开（必要时创建）数据库并执行未执行过的迁移。

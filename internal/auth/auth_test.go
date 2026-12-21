@@ -2,6 +2,7 @@ package auth
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -139,12 +140,12 @@ func TestAppPassword(t *testing.T) {
 	defer db.Close()
 	s := New(db)
 	u, _ := s.CreateUser("dave", "password1", RoleUser, "/")
-	plain, item, err := s.CreateAppPassword(u, "手机", "/照片", true)
+	plain, item, err := s.CreateAppPassword(u, "手机", []string{"/照片/2024", "/照片", "/文档"}, true)
 	if err != nil || len(plain) != 32 || !item.ReadOnly {
 		t.Fatalf("生成应用密码失败：%v", err)
 	}
 	c, err := s.CheckAppPassword("dave", plain, "192.0.2.1")
-	if err != nil || c.User.ID != u.ID || !c.ReadOnly || c.Path != "/照片" {
+	if err != nil || c.User.ID != u.ID || !c.ReadOnly || strings.Join(c.Paths, ",") != "/文档,/照片" {
 		t.Fatalf("应用密码校验失败：%v", err)
 	}
 	if _, err := s.CheckAppPassword("dave", "password1", "192.0.2.1"); err == nil {

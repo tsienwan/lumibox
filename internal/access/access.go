@@ -310,7 +310,7 @@ func (e *Engine) Decide(u *auth.User, p string, act Action) error {
 	}
 	// API 令牌的限制在管理员放行之前检查：管理员的令牌也出不了它限定的目录。
 	if l := u.Limit; l != nil {
-		if !covers(path.Clean("/"+l.Path), p) {
+		if !auth.InScopes(l.Paths, p) {
 			return ErrDenied
 		}
 		if l.ReadOnly && act != List && act != Read {
@@ -348,7 +348,7 @@ func (e *Engine) Decide(u *auth.User, p string, act Action) error {
 }
 
 // Uniform 报告 p 下面（不含 p 本身）有没有比 p 更严的限制：适用于这个用户的禁止规则、按组限定的存储、
-// 或者用户根目录、令牌限定在更深的目录。没有时，对 p 的判定就代表了整棵子树，可以整个改名、移动、删除；
+// 或者用户根目录、令牌限定的某个目录在更深处。没有时，对 p 的判定就代表了整棵子树，可以整个改名、移动、删除；
 // 有时要逐项判定，或者拒绝整个操作——规则按路径生效，把目录整个挪走，下面禁止读取的子目录就跟着脱离了规则。
 // 更深处的允许规则不算：p 上已经允许了，再允许不会让人多拿到什么。
 func (e *Engine) Uniform(u *auth.User, p string) bool {
@@ -357,7 +357,7 @@ func (e *Engine) Uniform(u *auth.User, p string) bool {
 	}
 	p = path.Clean("/" + p)
 	under := func(x string) bool { x = path.Clean("/" + x); return x != p && covers(p, x) }
-	if l := u.Limit; l != nil && under(l.Path) {
+	if l := u.Limit; l != nil && len(auth.LeadsTo(l.Paths, p)) > 0 {
 		return false
 	}
 	if under(u.Root) {
@@ -394,12 +394,14 @@ func (e *Engine) CanSee(u *auth.User, p string) bool {
 	if !covers(root, p) && !covers(p, root) {
 		return false
 	}
-	// 带令牌限制时，范围外只能看见通往限定目录的上级目录（并且限定目录本身看得见）。
-	if l := u.Limit; l != nil {
-		lp := path.Clean("/" + l.Path)
-		if !covers(lp, p) {
-			return covers(p, lp) && e.CanSee(u, lp)
+	// 带令牌限制时，范围外只能看见通往某个限定目录的上级目录（并且那个限定目录本身看得见）。
+	if l := u.Limit; l != nil && !auth.InScopes(l.Paths, p) {
+		for _, s := range auth.LeadsTo(l.Paths, p) {
+			if e.CanSee(u, s) {
+				return true
+			}
 		}
+		return false
 	}
 	e.mu.RLock()
 	var candidates []string

@@ -48,8 +48,8 @@ export interface Site { title: string; welcome: string; custom_css: string }
 
 export interface Passkey { id: string; name: string; created_at: number; last_used: number }
 export interface VideoQuality { key: string; label: string; height: number; hls: boolean; url: string }
-export interface MCPToken { id: number; name: string; prefix: string; read_only: boolean; path: string; allow_settings: boolean; expires_at: number; created_at: number; last_used: number }
-export interface AppPassword { id: number; name: string; prefix: string; read_only: boolean; path: string; created_at: number; last_used: number }
+export interface MCPToken { id: number; name: string; prefix: string; read_only: boolean; paths: string[]; allow_settings: boolean; expires_at: number; created_at: number; last_used: number }
+export interface AppPassword { id: number; name: string; prefix: string; read_only: boolean; paths: string[]; created_at: number; last_used: number }
 export interface Me {
   user: User; totp: boolean; recovery_left: number; passkeys: Passkey[] | null; app_passwords: AppPassword[] | null;
   oidc_links: string[] | null; providers: Provider[] | null;
@@ -286,10 +286,10 @@ export const api = {
   addPasskeyBegin: () => call<{ ceremony: string; options: any }>("POST", V + "/me/passkeys/begin"),
   addPasskeyFinish: (ceremony: string, name: string, cred: unknown) => call<unknown>("POST", V + "/me/passkeys/finish?" + q({ ceremony, name }), cred),
   deletePasskey: (id: string) => call<unknown>("DELETE", V + "/me/passkeys/" + encodeURIComponent(id)),
-  createAppPassword: (name: string, path: string, read_only: boolean) => call<{ password: string; item: AppPassword }>("POST", V + "/me/app-passwords", { name, path, read_only }),
+  createAppPassword: (name: string, paths: string[], read_only: boolean) => call<{ password: string; item: AppPassword }>("POST", V + "/me/app-passwords", { name, paths, read_only }),
   deleteAppPassword: (id: number) => call<unknown>("DELETE", V + "/me/app-passwords/" + id),
   mcpTokens: () => call<MCPToken[]>("GET", V + "/me/mcp-tokens"),
-  createMCPToken: (b: { name: string; path: string; read_only: boolean; allow_settings: boolean; expires_at: number }) =>
+  createMCPToken: (b: { name: string; paths: string[]; read_only: boolean; allow_settings: boolean; expires_at: number }) =>
     call<{ token: string; item: MCPToken; endpoint: string }>("POST", V + "/me/mcp-tokens", b),
   deleteMCPToken: (id: number) => call<unknown>("DELETE", V + "/me/mcp-tokens/" + id),
   oidcLinkURL: (id: string) => V + "/me/oidc/" + encodeURIComponent(id) + "/link",

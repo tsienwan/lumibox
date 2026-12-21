@@ -18,15 +18,15 @@ const mcpTokenPrefix = "lbx_"
 
 // MCPToken 是一个 MCP 令牌（不含明文）。
 type MCPToken struct {
-	ID            int64  `json:"id"`
-	Name          string `json:"name"`
-	Prefix        string `json:"prefix"`
-	ReadOnly      bool   `json:"read_only"`
-	Path          string `json:"path"`
-	AllowSettings bool   `json:"allow_settings"`
-	ExpiresAt     int64  `json:"expires_at"`
-	CreatedAt     int64  `json:"created_at"`
-	LastUsed      int64  `json:"last_used"`
+	ID            int64    `json:"id"`
+	Name          string   `json:"name"`
+	Prefix        string   `json:"prefix"`
+	ReadOnly      bool     `json:"read_only"`
+	Paths         []string `json:"paths"` // 能访问的目录（全局路径，规范形式，见 NormalizeScopes）
+	AllowSettings bool     `json:"allow_settings"`
+	ExpiresAt     int64    `json:"expires_at"`
+	CreatedAt     int64    `json:"created_at"`
+	LastUsed      int64    `json:"last_used"`
 }
 
 // MCPCredential 是 MCP 令牌校验通过后的身份和限制。
@@ -38,11 +38,11 @@ type MCPCredential struct {
 
 // MCPTokenInput 是新建 MCP 令牌的参数。
 type MCPTokenInput struct {
-	Name          string `json:"name"`
-	Path          string `json:"path"`
-	ReadOnly      bool   `json:"read_only"`
-	AllowSettings bool   `json:"allow_settings"`
-	ExpiresAt     int64  `json:"expires_at"` // 0 表示不过期
+	Name          string   `json:"name"`
+	Paths         []string `json:"paths"`
+	ReadOnly      bool     `json:"read_only"`
+	AllowSettings bool     `json:"allow_settings"`
+	ExpiresAt     int64    `json:"expires_at"` // 0 表示不过期
 }
 
 func mcpHash(plain string) string {
@@ -50,13 +50,13 @@ func mcpHash(plain string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// CreateMCPToken 生成 MCP 令牌，明文只返回这一次。path 是全局路径。
+// CreateMCPToken 生成 MCP 令牌，明文只返回这一次。Paths 是全局路径，存之前整理成规范形式。
 func (s *Service) CreateMCPToken(u *User, in MCPTokenInput) (string, MCPToken, error) {
 	name := strings.TrimSpace(in.Name)
 	if name == "" || len([]rune(name)) > 40 {
 		return "", MCPToken{}, errors.New("名字不能为空，最长 40 个字")
 	}
-	root, err := cleanRoot(in.Path)
+	scopes, err := NormalizeScopes(in.Paths)
 	if err != nil {
 		return "", MCPToken{}, err
 	}
@@ -68,18 +68,18 @@ func (s *Service) CreateMCPToken(u *User, in MCPTokenInput) (string, MCPToken, e
 	body := strings.ToLower(appEnc.EncodeToString(b))
 	plain := mcpTokenPrefix + body
 	now := time.Now().Unix()
-	res, err := s.db.Exec(`INSERT INTO mcp_tokens(user_id, name, prefix, hash, read_only, path, allow_settings, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		u.ID, name, body[:8], mcpHash(plain), b2i(in.ReadOnly), root, b2i(in.AllowSettings), in.ExpiresAt, now)
+	res, err := s.db.Exec(`INSERT INTO mcp_tokens(user_id, name, prefix, hash, read_only, paths, allow_settings, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		u.ID, name, body[:8], mcpHash(plain), b2i(in.ReadOnly), encodeScopes(scopes), b2i(in.AllowSettings), in.ExpiresAt, now)
 	if err != nil {
 		return "", MCPToken{}, err
 	}
 	id, _ := res.LastInsertId()
-	return plain, MCPToken{ID: id, Name: name, Prefix: body[:8], ReadOnly: in.ReadOnly, Path: root, AllowSettings: in.AllowSettings, ExpiresAt: in.ExpiresAt, CreatedAt: now}, nil
+	return plain, MCPToken{ID: id, Name: name, Prefix: body[:8], ReadOnly: in.ReadOnly, Paths: scopes, AllowSettings: in.AllowSettings, ExpiresAt: in.ExpiresAt, CreatedAt: now}, nil
 }
 
 // ListMCPTokens 列出用户的 MCP 令牌。
 func (s *Service) ListMCPTokens(uid int64) ([]MCPToken, error) {
-	rs, err := s.db.Query(`SELECT id, name, prefix, read_only, path, allow_settings, expires_at, created_at, last_used FROM mcp_tokens WHERE user_id = ? ORDER BY id`, uid)
+	rs, err := s.db.Query(`SELECT id, name, prefix, read_only, paths, allow_settings, expires_at, created_at, last_used FROM mcp_tokens WHERE user_id = ? ORDER BY id`, uid)
 	if err != nil {
 		return nil, err
 	}
@@ -88,8 +88,9 @@ func (s *Service) ListMCPTokens(uid int64) ([]MCPToken, error) {
 	for rs.Next() {
 		var t MCPToken
 		var ro, st int
-		rs.Scan(&t.ID, &t.Name, &t.Prefix, &ro, &t.Path, &st, &t.ExpiresAt, &t.CreatedAt, &t.LastUsed)
-		t.ReadOnly, t.AllowSettings = ro != 0, st != 0
+		var raw string
+		rs.Scan(&t.ID, &t.Name, &t.Prefix, &ro, &raw, &st, &t.ExpiresAt, &t.CreatedAt, &t.LastUsed)
+		t.ReadOnly, t.AllowSettings, t.Paths = ro != 0, st != 0, decodeScopes(raw)
 		out = append(out, t)
 	}
 	return out, nil
@@ -124,9 +125,10 @@ func (s *Service) CheckMCPToken(plain, ip string) (*MCPCredential, error) {
 	var id, uid, exp int64
 	var hash, p string
 	var ro, st int
-	err := s.db.QueryRow(`SELECT t.id, t.user_id, t.hash, t.read_only, t.path, t.allow_settings, t.expires_at FROM mcp_tokens t
+	err := s.db.QueryRow(`SELECT t.id, t.user_id, t.hash, t.read_only, t.paths, t.allow_settings, t.expires_at FROM mcp_tokens t
 		JOIN users u ON u.id = t.user_id WHERE t.prefix = ? AND u.disabled = 0`, body[:8]).Scan(&id, &uid, &hash, &ro, &p, &st, &exp)
-	if err != nil || subtle.ConstantTimeCompare([]byte(hash), []byte(mcpHash(plain))) != 1 || (exp != 0 && time.Now().Unix() > exp) {
+	scopes := decodeScopes(p)
+	if err != nil || subtle.ConstantTimeCompare([]byte(hash), []byte(mcpHash(plain))) != 1 || (exp != 0 && time.Now().Unix() > exp) || scopes == nil {
 		s.fail(ip)
 		return nil, ErrMCPToken
 	}
@@ -135,5 +137,5 @@ func (s *Service) CheckMCPToken(plain, ip string) (*MCPCredential, error) {
 	if err != nil {
 		return nil, ErrMCPToken
 	}
-	return &MCPCredential{AppCredential: AppCredential{User: u, ReadOnly: ro != 0, Path: p}, TokenID: id, AllowSettings: st != 0}, nil
+	return &MCPCredential{AppCredential: AppCredential{User: u, ReadOnly: ro != 0, Paths: scopes}, TokenID: id, AllowSettings: st != 0}, nil
 }

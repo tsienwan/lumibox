@@ -1,7 +1,7 @@
 // 文件页的对话框：新建 / 重命名、删除、选择目标目录（复制、移动、解压）、批量重命名、离线下载、目录密码。
 import { Select } from "../../components/Select";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, CircleAlert, Fingerprint, Folder, FolderOpen, House, LoaderCircle, Lock, LockOpen, Trash2 } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CircleAlert, Fingerprint, Folder, FolderOpen, House, LoaderCircle, Lock, LockOpen, Trash2 } from "lucide-react";
 import { api, type ApiError, type Conflict, type Tool } from "../../api";
 import { getAssertion, passkeySupported } from "../../webauthn";
 import { t, useT } from "../../i18n";
@@ -62,8 +62,11 @@ export function DeleteDialog({ names, onClose, onConfirm }: { names: string[]; o
 
 type Node = string[] | "loading" | { error: string };
 
-/** 目录树：逐级展开，只列目录。value 是选中的路径。 */
-export function DirPicker({ value, onChange, initial = "/" }: { value: string; onChange: (p: string) => void; initial?: string }) {
+/** 目录在多选目录树里的状态：on 是选中了，in 是被选中的上级目录包含了。 */
+export type DirMark = "on" | "in" | undefined;
+
+/** 目录树：逐级展开，只列目录。value 是选中的路径；多选时用 marks 标出每个目录的状态，点击照样交给 onChange。 */
+export function DirPicker({ value, onChange, initial = "/", marks }: { value: string; onChange: (p: string) => void; initial?: string; marks?: (p: string) => DirMark }) {
   const t = useT();
   const [nodes, setNodes] = useState<Record<string, Node>>({});
   const [open, setOpen] = useState<Set<string>>(() => {
@@ -94,9 +97,11 @@ export function DirPicker({ value, onChange, initial = "/" }: { value: string; o
   const render = (p: string, label: React.ReactNode, depth: number): React.ReactNode => {
     const isOpen = open.has(p);
     const node = nodes[p];
+    const mark = marks?.(p);
+    const on = marks ? mark === "on" : value === p;
     return (
-      <li key={p} role="treeitem" aria-expanded={isOpen} aria-selected={value === p} aria-level={depth + 1}>
-        <div className={"tree-row" + (value === p ? " on" : "")} style={{ paddingLeft: 6 + depth * 18 }}>
+      <li key={p} role="treeitem" aria-expanded={isOpen} aria-selected={on} aria-level={depth + 1}>
+        <div className={"tree-row" + (on ? " on" : "") + (mark === "in" ? " inside" : "")} style={{ paddingLeft: 6 + depth * 18 }}>
           <button type="button" className="tree-tog" tabIndex={-1} onClick={() => toggle(p)} aria-label={isOpen ? t("收起") : t("展开")}>
             {node === "loading" && isOpen ? <LoaderCircle className="spin" /> : isOpen ? <ChevronDown /> : <ChevronRight />}
           </button>
@@ -105,7 +110,9 @@ export function DirPicker({ value, onChange, initial = "/" }: { value: string; o
               if (e.key === "ArrowRight") { e.preventDefault(); toggle(p, true); }
               else if (e.key === "ArrowLeft") { e.preventDefault(); toggle(p, false); }
             }}>
-            {p === "/" ? <House /> : isOpen ? <FolderOpen /> : <Folder />}<span className="ellipsis">{label}</span>
+            {p === "/" ? <House /> : isOpen ? <FolderOpen /> : <Folder />}<span className="ellipsis grow">{label}</span>
+            {mark === "on" && <Check className="tree-check" aria-hidden="true" />}
+            {mark === "in" && <span className="tree-in">{t("已包含")}</span>}
           </button>
         </div>
         {isOpen && Array.isArray(node) && node.length > 0 && <ul role="group">{node.map((name) => render(join(p, name), name, depth + 1))}</ul>}

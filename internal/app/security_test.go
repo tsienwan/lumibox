@@ -223,7 +223,7 @@ func TestWholeOpsAndWebDAV(t *testing.T) {
 		t.Fatal("禁止读取的子目录不能被挪走或删掉")
 	}
 
-	pwd, _, _ := g.auth.CreateAppPassword(bobU, "挂载", "/", false)
+	pwd, _, _ := g.auth.CreateAppPassword(bobU, "挂载", []string{"/"}, false)
 	dav := func(method, p string, body string) (int, string) {
 		req, _ := http.NewRequest(method, g.ts.URL+"/dav"+p, strings.NewReader(body))
 		req.SetBasicAuth("bob", pwd)

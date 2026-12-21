@@ -273,14 +273,12 @@ func (s *Server) mcpPath(c *auth.MCPCredential, p string, act access.Action) (st
 		return "", err
 	}
 	g = vfs.Clean(g)
-	scope := path.Clean("/" + c.Path)
-	inScope := scope == "/" || g == scope || strings.HasPrefix(g, scope+"/")
-	if !inScope {
-		// 范围外只能看见通往范围的上级目录。
-		if act == access.List && strings.HasPrefix(scope, strings.TrimSuffix(g, "/")+"/") {
+	if !auth.InScopes(c.Paths, g) {
+		// 范围外只能看见通往某个限定目录的上级目录。
+		if act == access.List && len(auth.LeadsTo(c.Paths, g)) > 0 {
 			return g, nil
 		}
-		return "", errors.New("这个 API 令牌只能访问 " + access.Strip(c.User, scope))
+		return "", errors.New("这个 API 令牌只能访问 " + strings.Join(stripAll(c.User, c.Paths), "、"))
 	}
 	if c.ReadOnly && act != access.List && act != access.Read {
 		return "", errors.New("这个 API 令牌是只读的")
@@ -1086,7 +1084,7 @@ func (s *Server) handleMCPTokens(w http.ResponseWriter, _ *http.Request, u *auth
 		return err
 	}
 	for i := range list {
-		list[i].Path = access.Strip(u, list[i].Path)
+		list[i].Paths = stripAll(u, list[i].Paths)
 	}
 	return writeJSON(w, list)
 }
@@ -1096,14 +1094,11 @@ func (s *Server) handleMCPTokenCreate(w http.ResponseWriter, r *http.Request, u 
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	if in.Path == "" {
-		in.Path = "/"
-	}
-	g, err := access.Join(u, in.Path)
+	g, err := joinScopes(u, in.Paths)
 	if err != nil {
 		return err
 	}
-	in.Path = g
+	in.Paths = g
 	if in.AllowSettings && !u.IsAdmin() {
 		in.AllowSettings = false // 设置类工具只对管理员有意义
 	}
@@ -1111,7 +1106,7 @@ func (s *Server) handleMCPTokenCreate(w http.ResponseWriter, r *http.Request, u 
 	if err != nil {
 		return badRequest(err.Error())
 	}
-	item.Path = access.Strip(u, item.Path)
+	item.Paths = stripAll(u, item.Paths)
 	return writeJSON(w, map[string]any{"token": plain, "item": item, "endpoint": s.mcpBase(r) + "/mcp"})
 }
 

@@ -172,7 +172,7 @@ func TestTokenLimit(t *testing.T) {
 	}
 	admin := &auth.User{ID: 99, Role: auth.RoleAdmin, Root: "/"}
 
-	cred := &auth.AppCredential{User: alice, Path: "/公共/文档"}
+	cred := &auth.AppCredential{User: alice, Paths: []string{"/公共/文档"}}
 	lu := cred.Limited()
 	if alice.Limit != nil {
 		t.Fatal("Limited 不能改动原来的用户")
@@ -190,7 +190,7 @@ func TestTokenLimit(t *testing.T) {
 		t.Fatal("范围外的兄弟目录不该看得见")
 	}
 
-	ro := (&auth.AppCredential{User: alice, Path: "/", ReadOnly: true}).Limited()
+	ro := (&auth.AppCredential{User: alice, Paths: []string{"/"}, ReadOnly: true}).Limited()
 	if e.Decide(ro, "/公共/a.txt", Read) != nil || e.Decide(ro, "/公共", List) != nil {
 		t.Fatal("只读令牌应该能浏览和读取")
 	}
@@ -200,7 +200,25 @@ func TestTokenLimit(t *testing.T) {
 		}
 	}
 
-	la := (&auth.AppCredential{User: admin, Path: "/公共", ReadOnly: true}).Limited()
+	// 多个目录：在任意一个里面就按规则放行；上级目录只露出通往它们的路；整个改动上级目录要逐项判定。
+	two := (&auth.AppCredential{User: admin, Paths: []string{"/公共/文档", "/私人/照片"}}).Limited()
+	if e.Decide(two, "/公共/文档/a.txt", Delete) != nil || e.Decide(two, "/私人/照片/b.jpg", Write) != nil {
+		t.Fatal("两个限定目录里都应该能操作")
+	}
+	if e.Decide(two, "/私人/日记.txt", Read) == nil || e.Decide(two, "/公共", Delete) == nil || e.Decide(two, "/私人/照片2", List) == nil {
+		t.Fatal("限定目录外面、它们的上级目录本身、名字有相同前缀的兄弟目录都不能访问")
+	}
+	if !e.CanSee(two, "/") || !e.CanSee(two, "/公共") || !e.CanSee(two, "/私人") || e.CanSee(two, "/公共/照片") {
+		t.Fatal("通往每个限定目录的上级都应该看得见，旁边的目录看不见")
+	}
+	if e.Uniform(two, "/私人") || !e.Uniform(two, "/私人/照片") {
+		t.Fatal("上级目录下面有限定目录时不能整个处理；限定目录本身可以")
+	}
+	if (&auth.AppCredential{User: admin}).Limited().Allows("/公共") {
+		t.Fatal("一个目录都没有的令牌什么都不能访问")
+	}
+
+	la := (&auth.AppCredential{User: admin, Paths: []string{"/公共"}, ReadOnly: true}).Limited()
 	if e.Decide(la, "/私人/a.txt", Read) == nil || e.Decide(la, "/公共/a.txt", Delete) == nil {
 		t.Fatal("管理员的令牌也受目录和只读限制")
 	}

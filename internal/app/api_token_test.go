@@ -62,14 +62,14 @@ func TestAPIToken(t *testing.T) {
 		return out
 	}
 
-	full, _, _ := e.auth.CreateMCPToken(e.admin, auth.MCPTokenInput{Name: "全部", Path: "/", AllowSettings: true})
-	scoped, _, _ := e.auth.CreateMCPToken(e.admin, auth.MCPTokenInput{Name: "只管甲", Path: "/甲"})
-	ro, _, _ := e.auth.CreateMCPToken(e.admin, auth.MCPTokenInput{Name: "只读", Path: "/甲", ReadOnly: true})
+	full, _, _ := e.auth.CreateMCPToken(e.admin, auth.MCPTokenInput{Name: "全部", Paths: []string{"/"}, AllowSettings: true})
+	scoped, _, _ := e.auth.CreateMCPToken(e.admin, auth.MCPTokenInput{Name: "只管甲", Paths: []string{"/甲"}})
+	ro, _, _ := e.auth.CreateMCPToken(e.admin, auth.MCPTokenInput{Name: "只读", Paths: []string{"/甲"}, ReadOnly: true})
 
 	// 认证
 	expect(401, "lbx_00000000000000000000000000000000", "GET", "/api/v1/fs/list?path=/", "")
 	expect(401, "password1", "GET", "/api/v1/fs/list?path=/", "")
-	if out := expect(200, ro, "GET", "/api/v1/token", ""); !strings.Contains(out, `"path":"/甲"`) || !strings.Contains(out, `"read_only":true`) {
+	if out := expect(200, ro, "GET", "/api/v1/token", ""); !strings.Contains(out, `"paths":["/甲"]`) || !strings.Contains(out, `"read_only":true`) {
 		t.Fatalf("令牌自查不对：%s", out)
 	}
 	expect(401, "", "GET", "/api/v1/token", "")
@@ -91,6 +91,30 @@ func TestAPIToken(t *testing.T) {
 	expect(403, scoped, "POST", "/api/v1/fs/copy", `{"src":["/乙/账本.txt"],"dst":"/甲","conflict":"skip"}`)
 	expect(403, scoped, "POST", "/api/v1/fs/remove", `{"paths":["/乙/账本.txt"]}`)
 	expect(200, scoped, "PUT", "/api/v1/fs/upload?dir=/甲&name=b.txt", "b")
+
+	// 多个目录：每个都能用；上级目录只露出通往它们的路；限定目录旁边的文件、上级本身照样碰不到。
+	expect(200, full, "POST", "/api/v1/fs/mkdir", `{"path":"/乙","name":"子"}`)
+	e.put("/乙/子", "c.txt", "乙子")
+	multi, mi, err := e.auth.CreateMCPToken(e.admin, auth.MCPTokenInput{Name: "甲和乙子", Paths: []string{"/乙/子", "/甲", "/甲/笔记"}})
+	if err != nil || strings.Join(mi.Paths, ",") != "/乙/子,/甲" {
+		t.Fatalf("被包含的目录应该去掉：%v %v", mi.Paths, err)
+	}
+	if out := expect(200, multi, "GET", "/api/v1/fs/list?path=/", ""); !strings.Contains(out, `"甲"`) || !strings.Contains(out, `"乙"`) {
+		t.Fatalf("根目录应该看得到甲和乙：%s", out)
+	}
+	if out := expect(200, multi, "GET", "/api/v1/fs/list?path=/乙", ""); !strings.Contains(out, `"子"`) || strings.Contains(out, "账本") {
+		t.Fatalf("乙下面应该只看得到子：%s", out)
+	}
+	if out := expect(200, multi, "GET", "/d/乙/子/c.txt", ""); out != "乙子" {
+		t.Fatalf("第二个目录里的文件应该能下载：%q", out)
+	}
+	expect(200, multi, "GET", "/d/甲/说明.txt", "")
+	expect(403, multi, "GET", "/d/乙/账本.txt", "")
+	expect(403, multi, "POST", "/api/v1/fs/mkdir", `{"path":"/乙","name":"x"}`)
+	expect(403, multi, "POST", "/api/v1/fs/move", `{"src":["/乙/账本.txt"],"dst":"/甲","conflict":"skip"}`)
+	if out := expect(200, multi, "GET", "/api/v1/token", ""); !strings.Contains(out, `"paths":["/乙/子","/甲"]`) {
+		t.Fatalf("令牌自查应该列出两个目录：%s", out)
+	}
 
 	// 分享：范围外的分享看不到、删不掉。
 	out := expect(200, full, "POST", "/api/v1/shares", `{"paths":["/乙/账本.txt"]}`)
@@ -164,7 +188,7 @@ func TestAPITokenTransport(t *testing.T) {
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
-	tok, _, _ := e.auth.CreateMCPToken(e.admin, auth.MCPTokenInput{Name: "x", Path: "/"})
+	tok, _, _ := e.auth.CreateMCPToken(e.admin, auth.MCPTokenInput{Name: "x", Paths: []string{"/"}})
 
 	send := func(method, p, body string, hdr map[string]string) (int, string, string) {
 		t.Helper()

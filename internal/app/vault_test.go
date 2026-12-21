@@ -83,7 +83,7 @@ func TestVaultLock(t *testing.T) {
 		t.Fatalf("锁上后续期应该失败：%d %s", n, c)
 	}
 	// API 令牌不受锁定影响。
-	tok, _, err := g.auth.CreateMCPToken(g.admin, auth.MCPTokenInput{Name: "ai", Path: "/"})
+	tok, _, err := g.auth.CreateMCPToken(g.admin, auth.MCPTokenInput{Name: "ai", Paths: []string{"/"}})
 	if err != nil {
 		t.Fatal(err)
 	}

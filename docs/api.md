@@ -22,7 +22,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 - **只能走 HTTPS**：令牌只在加密连接上被接受——直接的 TLS 连接、反向代理用 `X-Forwarded-Proto: https`（或 `Forwarded` 里的 `proto=https`）说明客户端用的是 https，或者本机回环地址的直连（没有经过代理）。其余情况（包括代理说是 http、经过代理却没说明协议）一律返回 403，`code` 为 `insecure_transport`，令牌不会被校验。MCP 也一样。Caddy 默认会带上这个头；nginx 要加 `proxy_set_header X-Forwarded-Proto $scheme;`。令牌如果已经在明文连接上发出过，请吊销后重建。
 - 带令牌的响应都带 `Cache-Control: no-store`，中间的代理和缓存不会留副本。
 - 带了 `Authorization: Bearer` 的请求只按令牌认证：不看 cookie，也不做来源校验。令牌无效、过期或已吊销时返回 401，认证失败太多次会暂时返回 429。
-- 令牌的限制和用户自己的授权规则同时生效：只能访问令牌限定的目录（上级目录只看得到通往它的那一条路），只读令牌只能用 GET、HEAD、`POST /fs/unlock` 和 `POST /fs/zip`。管理员的令牌也受这些限制。
+- 令牌的限制和用户自己的授权规则同时生效：只能访问令牌限定的目录（可以有多个；它们的上级目录只看得到通往它们的那几条路），只读令牌只能用 GET、HEAD、`POST /fs/unlock` 和 `POST /fs/zip`。管理员的令牌也受这些限制。
 - **令牌** 标记之外的接口（登录、个人设置、两步验证、Passkey、令牌和应用密码管理、用户和组、授权规则、存储、备份还原、升级等）一律返回 403，`code` 为 `token_not_allowed`，只能在网页上操作。
 - 标了 **设置令牌** 的接口只接受管理员在创建时勾了“允许修改设置”的令牌。
 - 范围外的分享不会出现在列表里，也不能修改和删除。
@@ -30,7 +30,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/token` | **令牌**。→ `{user:{id,name,role}, path, read_only}`：令牌属于谁、限定在哪个目录、是不是只读 |
+| GET | `/token` | **令牌**。→ `{user:{id,name,role}, paths, read_only}`：令牌属于谁、限定在哪些目录、是不是只读 |
 
 ## 启动和登录
 
@@ -63,11 +63,13 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | POST | `/me/passkeys/begin` | **再验证**。→ `{ceremony, options}`（交给 `navigator.credentials.create`） |
 | POST | `/me/passkeys/finish?ceremony=…&name=…` | 请求体是凭据 JSON |
 | DELETE | `/me/passkeys/{id}` | **再验证** |
-| POST | `/me/app-passwords` | **再验证**。`{name, path, read_only}` → `{password, item}`（明文只返回这一次；WebDAV 用户名是登录名） |
+| POST | `/me/app-passwords` | **再验证**。`{name, paths, read_only}` → `{password, item}`（明文只返回这一次；WebDAV 用户名是登录名；`paths` 见下面的说明） |
 | DELETE | `/me/app-passwords/{id}` | |
-| GET | `/me/mcp-tokens` | API 令牌列表（接口沿用 MCP 的名字）→ `[{id,name,prefix,read_only,path,allow_settings,expires_at,created_at,last_used}]` |
-| POST | `/me/mcp-tokens` | **再验证**。`{name, path, read_only, allow_settings, expires_at}` → `{token, item, endpoint}`（明文只返回这一次；`allow_settings` 只对管理员有效；`expires_at` 为 0 表示不过期） |
+| GET | `/me/mcp-tokens` | API 令牌列表（接口沿用 MCP 的名字）→ `[{id,name,prefix,read_only,paths,allow_settings,expires_at,created_at,last_used}]` |
+| POST | `/me/mcp-tokens` | **再验证**。`{name, paths, read_only, allow_settings, expires_at}` → `{token, item, endpoint}`（明文只返回这一次；`paths` 见下面的说明；`allow_settings` 只对管理员有效；`expires_at` 为 0 表示不过期） |
 | DELETE | `/me/mcp-tokens/{id}` | 吊销（立即失效，MCP 和 HTTP 接口都不能再用） |
+
+应用密码和 API 令牌的 `paths` 是能访问的目录（按用户看到的路径，以 `/` 开头），最多 20 个；不填表示用户能访问的全部目录。保存时去掉重复的和被别的目录包含的（填了 `/a` 就不必再填 `/a/b`，`/photos` 不包含 `/photos2`），按字典序排好后返回；包含 `/` 时只剩 `/`。
 | GET | `/me/oidc/{id}/link` | 302 去绑定单点登录账号；最近没验证过身份时 302 回设置页 |
 | DELETE | `/me/oidc/{id}` | 解除绑定 |
 | GET | `/me/sessions` | 登录设备 → `[{id, created_at, seen_at, ip, ua, persistent, current}]`，最近用过的在前；`id` 是会话的固定编号（不是令牌） |

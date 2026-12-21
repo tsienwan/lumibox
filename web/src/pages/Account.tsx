@@ -1,13 +1,14 @@
 // 设置页的个人分区：头像、密码、两步验证、Passkey、登录设备、应用密码（WebDAV）、API 令牌（MCP 和 HTTP 接口）、单点登录绑定、语言和主题。
 import { Select } from "../components/Select";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Camera, CircleAlert, Download, ExternalLink, Fingerprint, FolderOpen, ImageUp, KeyRound, Laptop, Link2, LogOut, Plus, ShieldCheck, ShieldOff, Smartphone, Trash2, Unlink, UserRound } from "lucide-react";
+import { Bot, Camera, CircleAlert, Download, ExternalLink, Fingerprint, ImageUp, KeyRound, Laptop, Link2, LogOut, Plus, ShieldCheck, ShieldOff, Smartphone, Trash2, Unlink, UserRound } from "lucide-react";
 import { api, saveBlob, type AppPassword, type MCPToken, type Me, type SessionItem, type User } from "../api";
 import { languages, langMode, setLang, t, useT, type LangMode } from "../i18n";
 import { setTheme, useTheme, type ThemeMode } from "../theme";
 import { createCredential, passkeySupported } from "../webauthn";
 import { Avatar, Confirm, CopyField, Empty, Modal, SwitchRow, copyText, fmtUnix, toast, toastErr } from "../components/ui";
-import { DirPicker } from "./files/dialogs";
+import { ScopeField } from "../components/ScopeField";
+import { allScopes, scopePaths } from "../scopes";
 
 /** 设置页里属于个人的分区。 */
 export type AccountSec = "account" | "security" | "access" | "prefs";
@@ -343,7 +344,7 @@ function AppPasswordCard({ me, reload }: { me: Me; reload: () => void }) {
                 <div className="col grow" style={{ gap: 0, minWidth: 0 }}>
                   <span className="row" style={{ gap: 8 }}><b className="ellipsis">{p.name}</b>{p.read_only && <span className="badge plain">{t("只读")}</span>}</span>
                   <span className="muted" style={{ fontSize: 12.5 }}>
-                    <span className="mono">{p.prefix}…</span> · {p.path || "/"} · {t("最近使用 {b}", { b: fmtUnix(p.last_used) })}
+                    <span className="mono">{p.prefix}…</span> · {fmtScopes(p.paths)} · {t("最近使用 {b}", { b: fmtUnix(p.last_used) })}
                   </span>
                 </div>
                 <button className="icon-btn sm" onClick={() => setDeleting(p)} aria-label={t("吊销 {name}", { name: p.name })} title={t("吊销")}><Trash2 /></button>
@@ -371,44 +372,33 @@ function AppPasswordCard({ me, reload }: { me: Me; reload: () => void }) {
   );
 }
 
-/** “只能访问的目录”：可以直接输入，也可以展开目录树点选。 */
-function PathField({ id, value, onChange }: { id: string; value: string; onChange: (p: string) => void }) {
-  const t = useT();
-  const [picking, setPicking] = useState(false);
-  return (
-    <div className="field path-field">
-      <label htmlFor={id}>{t("只能访问的目录")}</label>
-      <div className="row" style={{ gap: 8 }}>
-        <input id={id} className="input mono grow" value={value} onChange={(e) => onChange(e.target.value)} spellCheck={false} />
-        <button type="button" className="btn" aria-expanded={picking} aria-controls={id + "-tree"} onClick={() => setPicking((v) => !v)}>
-          <FolderOpen />{picking ? t("收起") : t("选择")}
-        </button>
-      </div>
-      {picking && <div id={id + "-tree"}><DirPicker value={value} onChange={onChange} initial={value.startsWith("/") ? value : "/"} /></div>}
-      <span className="hint">{t("/ 表示你能访问的全部目录")}</span>
-    </div>
-  );
+/** 列表里显示限定的目录：多了只列前两个，剩下的报个数。 */
+function fmtScopes(paths: string[] | null | undefined): string {
+  if (!paths?.length) return "—";
+  return paths.length <= 2 ? paths.join(", ") : t("{a} 等 {n} 个目录", { a: paths.slice(0, 2).join(", "), n: paths.length });
 }
 
 function NewAppPassword({ onClose, onCreated }: { onClose: () => void; onCreated: (r: { password: string; item: AppPassword }) => void }) {
   const t = useT();
   const [name, setName] = useState("");
-  const [path, setPath] = useState("/");
+  const [scope, setScope] = useState(allScopes);
   const [ro, setRo] = useState(false);
   const [busy, setBusy] = useState(false);
+  const paths = scopePaths(scope);
   const submit = async () => {
+    if (!paths) return;
     setBusy(true);
-    try { onCreated(await api.createAppPassword(name.trim(), path.trim() || "/", ro)); } catch (e) { toastErr(e); } finally { setBusy(false); }
+    try { onCreated(await api.createAppPassword(name.trim(), paths, ro)); } catch (e) { toastErr(e); } finally { setBusy(false); }
   };
   return (
     <Modal title={t("新建应用密码")} onClose={onClose} foot={<>
-      <button className="btn primary" disabled={busy || !name.trim() || !path.startsWith("/")} onClick={submit}>{t("创建")}</button>
+      <button className="btn primary" disabled={busy || !name.trim() || !paths} onClick={submit}>{t("创建")}</button>
     </>}>
       <div className="field">
         <label htmlFor="ap-n">{t("名称")}</label>
         <input id="ap-n" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={t("例如：手机上的文件管理器")} maxLength={60} autoFocus />
       </div>
-      <PathField id="ap-p" value={path} onChange={setPath} />
+      <ScopeField id="ap-p" value={scope} onChange={setScope} />
       <SwitchRow checked={ro} onChange={setRo} label={t("只读")} hint={t("只能浏览和下载，不能上传、修改和删除")} />
     </Modal>
   );
@@ -453,7 +443,7 @@ function McpCard({ admin }: { admin: boolean }) {
                     {p.expires_at > 0 && p.expires_at < now && <span className="badge crit">{t("已过期")}</span>}
                   </span>
                   <span className="muted" style={{ fontSize: 12.5 }}>
-                    <span className="mono">lbx_{p.prefix}…</span> · {p.path || "/"} · {p.expires_at > 0 ? t("{time} 到期", { time: fmtUnix(p.expires_at) }) : t("不过期")} · {t("最近使用 {b}", { b: fmtUnix(p.last_used) })}
+                    <span className="mono">lbx_{p.prefix}…</span> · {fmtScopes(p.paths)} · {p.expires_at > 0 ? t("{time} 到期", { time: fmtUnix(p.expires_at) }) : t("不过期")} · {t("最近使用 {b}", { b: fmtUnix(p.last_used) })}
                   </span>
                 </div>
                 <button className="icon-btn sm" onClick={() => setDeleting(p)} aria-label={t("吊销 {name}", { name: p.name })} title={t("吊销")}><Trash2 /></button>
@@ -495,28 +485,30 @@ function McpCard({ admin }: { admin: boolean }) {
 function NewMcpToken({ admin, onClose, onCreated }: { admin: boolean; onClose: () => void; onCreated: (r: { token: string; item: MCPToken; endpoint: string }) => void }) {
   const t = useT();
   const [name, setName] = useState("");
-  const [path, setPath] = useState("/");
+  const [scope, setScope] = useState(allScopes);
   const [ro, setRo] = useState(false);
   const [settings, setSettings] = useState(false);
   const [days, setDays] = useState("90");
   const [busy, setBusy] = useState(false);
+  const paths = scopePaths(scope);
   const submit = async () => {
+    if (!paths) return;
     setBusy(true);
     const d = Number(days);
     const expires_at = d > 0 ? Math.floor(Date.now() / 1000) + d * 86400 : 0;
     try {
-      onCreated(await api.createMCPToken({ name: name.trim(), path: path.trim() || "/", read_only: ro, allow_settings: admin && settings && !ro, expires_at }));
+      onCreated(await api.createMCPToken({ name: name.trim(), paths, read_only: ro, allow_settings: admin && settings && !ro, expires_at }));
     } catch (e) { toastErr(e); } finally { setBusy(false); }
   };
   return (
     <Modal title={t("新建 API 令牌")} onClose={onClose} foot={<>
-      <button className="btn primary" disabled={busy || !name.trim() || !path.startsWith("/")} onClick={submit}>{t("创建")}</button>
+      <button className="btn primary" disabled={busy || !name.trim() || !paths} onClick={submit}>{t("创建")}</button>
     </>}>
       <div className="field">
         <label htmlFor="mcp-n">{t("名称")}</label>
         <input id="mcp-n" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={t("例如：工作电脑上的 AI 助手、备份脚本")} maxLength={40} autoFocus />
       </div>
-      <PathField id="mcp-p" value={path} onChange={setPath} />
+      <ScopeField id="mcp-p" value={scope} onChange={setScope} />
       <div className="field">
         <label htmlFor="mcp-d">{t("有效期")}</label>
         <Select id="mcp-d" className="select" value={days} onChange={(e) => setDays(e.target.value)}>

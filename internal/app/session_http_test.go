@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"testing"
 )
 
@@ -47,6 +48,17 @@ func TestSessionSudoAndDevices(t *testing.T) {
 	}
 	if code, out := a.do("PUT", "/api/v1/admin/settings/login", map[string]int{"idle_minutes": 60, "max_minutes": 0}); code != 200 {
 		t.Fatalf("再验证之后应该能改设置：%d %v", code, out)
+	}
+
+	// 应用密码可以限定多个目录：重复的、被别的目录包含的去掉，按字典序返回。
+	if code, out := a.do("POST", "/api/v1/me/app-passwords", map[string]any{"name": "手机", "paths": []string{"/甲/子", "/乙", "/甲", "/甲"}}); code != 200 || fmt.Sprint(out["item"].(map[string]any)["paths"]) != "[/乙 /甲]" {
+		t.Fatalf("多个目录应该整理成 /乙、/甲：%d %v", code, out)
+	}
+	if code, _ := a.do("POST", "/api/v1/me/app-passwords", map[string]any{"name": "x", "paths": []string{"甲"}}); code != 400 {
+		t.Fatal("不以 / 开头的目录应该被拒绝")
+	}
+	if code, out := a.do("POST", "/api/v1/me/app-passwords", map[string]any{"name": "全部", "paths": []string{"/甲", "/"}}); code != 200 || fmt.Sprint(out["item"].(map[string]any)["paths"]) != "[/]" {
+		t.Fatalf("选了根目录就只剩根目录：%d %v", code, out)
 	}
 
 	// 登录设备：a 能看到两个，退出其他设备后 b 失效。

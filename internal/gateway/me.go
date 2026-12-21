@@ -97,6 +97,9 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request, _ *a
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, u *auth.User) error {
 	pks, _ := s.Auth.ListPasskeys(u.ID)
 	apps, _ := s.Auth.ListAppPasswords(u.ID)
+	for i := range apps {
+		apps[i].Paths = stripAll(u, apps[i].Paths)
+	}
 	providers := []map[string]string{}
 	for _, p := range s.Settings.OIDC().Providers {
 		providers = append(providers, map[string]string{"id": p.ID, "name": p.Name})
@@ -234,18 +237,14 @@ func (s *Server) handleMyPasskeyDelete(w http.ResponseWriter, r *http.Request, u
 
 func (s *Server) handleAppPasswordCreate(w http.ResponseWriter, r *http.Request, u *auth.User) error {
 	var in struct {
-		Name     string `json:"name"`
-		Path     string `json:"path"`
-		ReadOnly bool   `json:"read_only"`
+		Name     string   `json:"name"`
+		Paths    []string `json:"paths"`
+		ReadOnly bool     `json:"read_only"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	if in.Path == "" {
-		in.Path = "/"
-	}
-	// 应用密码的范围按用户看到的路径填写，存成全局路径。
-	g, err := access.Join(u, in.Path)
+	g, err := joinScopes(u, in.Paths)
 	if err != nil {
 		return err
 	}
@@ -253,6 +252,7 @@ func (s *Server) handleAppPasswordCreate(w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		return badRequest(err.Error())
 	}
+	item.Paths = stripAll(u, item.Paths)
 	return writeJSON(w, map[string]any{"password": plain, "item": item})
 }
 

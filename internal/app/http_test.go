@@ -210,14 +210,14 @@ func TestHTTPSecurityFlows(t *testing.T) {
 	if code := davReq("PROPFIND", "/", "admin", "password1", nil); code != 401 {
 		t.Fatalf("WebDAV 不能用登录密码：%d", code)
 	}
-	plain, _, _ := e.auth.CreateAppPassword(e.admin, "测试", "/", true)
+	plain, _, _ := e.auth.CreateAppPassword(e.admin, "测试", []string{"/"}, true)
 	if code := davReq("PROPFIND", "/"+url.PathEscape("甲")+"/", "admin", plain, nil); code != 207 {
 		t.Fatalf("应用密码应该能列目录：%d", code)
 	}
 	if code := davReq("PUT", "/"+url.PathEscape("甲")+"/new.txt", "admin", plain, strings.NewReader("x")); code < 400 {
 		t.Fatalf("只读的应用密码不能写：%d", code)
 	}
-	rw, _, _ := e.auth.CreateAppPassword(e.admin, "读写", "/", false)
+	rw, _, _ := e.auth.CreateAppPassword(e.admin, "读写", []string{"/"}, false)
 	if code := davReq("PUT", "/"+url.PathEscape("甲")+"/new.txt", "admin", rw, strings.NewReader("dav!")); code != 201 && code != 204 {
 		t.Fatalf("应用密码应该能上传：%d", code)
 	}
@@ -344,8 +344,8 @@ func TestMCP(t *testing.T) {
 		return r["isError"].(bool), text
 	}
 
-	full, _, _ := e.auth.CreateMCPToken(e.admin, auth.MCPTokenInput{Name: "全部", Path: "/", AllowSettings: true})
-	ro, _, _ := e.auth.CreateMCPToken(e.admin, auth.MCPTokenInput{Name: "只读", Path: "/甲", ReadOnly: true})
+	full, _, _ := e.auth.CreateMCPToken(e.admin, auth.MCPTokenInput{Name: "全部", Paths: []string{"/"}, AllowSettings: true})
+	ro, _, _ := e.auth.CreateMCPToken(e.admin, auth.MCPTokenInput{Name: "只读", Paths: []string{"/甲"}, ReadOnly: true})
 
 	if code, _ := call("", "initialize", map[string]any{}); code != 401 {
 		t.Fatalf("没有令牌应该被拒绝：%d", code)
@@ -436,7 +436,7 @@ func TestMCP(t *testing.T) {
 		t.Fatalf("设置合并不对：%+v", s)
 	}
 	bob, _ := e.auth.CreateUser("bob", "password1", auth.RoleUser, "/")
-	bobTok, item, _ := e.auth.CreateMCPToken(bob, auth.MCPTokenInput{Name: "x", Path: "/", AllowSettings: true})
+	bobTok, item, _ := e.auth.CreateMCPToken(bob, auth.MCPTokenInput{Name: "x", Paths: []string{"/"}, AllowSettings: true})
 	_ = item
 	if n := countTools(bobTok); n["update_settings"] {
 		t.Fatal("普通用户的令牌不应该有设置工具")
