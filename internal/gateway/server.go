@@ -81,7 +81,7 @@ type Server struct {
 	cfg Config
 	Deps
 	index []byte
-	gz    gzipFiles // 内嵌前端文件的 gzip 缓存
+	gz    preFiles // 内嵌的前端文件，构建时已经压缩好
 	mux   *http.ServeMux
 	dav   *dav.Server
 
@@ -649,7 +649,7 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 }
 
 // serveIndex 返回唯一的页面外壳：注入站点名和自定义样式的链接（带版本号，改了设置立即生效）。
-// 页面外壳每次按设置现拼，所以不进 gzipFiles 的缓存，按需现压（只有几 KB）。
+// 页面外壳每次按设置现拼，没法在构建时压好，按需现压（只有几 KB）。
 func (s *Server) serveIndex(w http.ResponseWriter, r *http.Request) {
 	site := s.Settings.Site()
 	page := s.index
