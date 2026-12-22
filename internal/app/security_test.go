@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/tsienwan/lumibox/internal/access"
@@ -260,4 +261,21 @@ func TestWholeOpsAndWebDAV(t *testing.T) {
 	if code, _ := dav("MOVE", esc("甲")+"/p", ""); code < 400 {
 		t.Fatalf("WebDAV 也不能整个挪走下面有禁止规则的目录：%d", code)
 	}
+}
+
+// 几个管理请求同时来，互不影响（靠 -race 抓共用变量）。
+func TestAdminRequestsInParallel(t *testing.T) {
+	g := newGW(t)
+	admin := g.login("admin")
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if code, out := admin.do("PUT", "/api/v1/admin/settings/index", map[string]any{"auto_sync": true}); code != 200 {
+				t.Errorf("保存设置失败：%d %v", code, out)
+			}
+		}()
+	}
+	wg.Wait()
 }

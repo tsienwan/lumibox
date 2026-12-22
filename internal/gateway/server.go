@@ -414,10 +414,11 @@ func (s *Server) apiT(h handler, g guard, tk tokenUse) http.HandlerFunc {
 			return
 		}
 		// 管理员在网页上改东西（用户、存储、规则、设置……）都要最近验证过身份。
+		do := h
 		if g == adminOnly && r.Method != http.MethodGet && r.Method != http.MethodHead {
-			h = s.sudo(h)
+			do = s.sudo(h)
 		}
-		if err := h(w, r, u); err != nil {
+		if err := do(w, r, u); err != nil {
 			s.fail(w, r, err)
 		}
 	}
