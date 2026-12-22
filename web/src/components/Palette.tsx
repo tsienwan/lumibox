@@ -10,6 +10,7 @@ import { FileIcon } from "../fileicon";
 import { useT } from "../i18n";
 import { join, parentOf, urlFromPath } from "../paths";
 import { settingsSections } from "../pages/Settings";
+import { noQuery, searchURL } from "../search";
 import { FavIcon, useFavLabel } from "./Favorites";
 import "../palette.css";
 
@@ -73,7 +74,7 @@ export default function Palette({ pages, admin, recent, onClose }: { pages: Pale
     if (!deep) return;
     let live = true;
     const id = window.setTimeout(() => {
-      api.search(word, "/").then((r) => { if (live) setFiles({ q: word, hits: r.hits ?? [] }); }, () => { if (live) setFiles({ q: word, hits: [] }); });
+      api.search({ q: word, scope: "/", limit: String(MAX_FILES + 5) }).then((r) => { if (live) setFiles({ q: word, hits: r.hits }); }, () => { if (live) setFiles({ q: word, hits: [] }); });
     }, 200);
     return () => { live = false; window.clearTimeout(id); };
   }, [word, deep]);
@@ -130,8 +131,9 @@ export default function Palette({ pages, admin, recent, onClose }: { pages: Pale
       if (have.has(g.to + JSON.stringify(g.state ?? "")) || out.length >= hits.length + MAX_FILES) continue;
       out.push({ id: "file:" + h.path, group: "file", label: h.name, sub: parentOf(h.path), ...g, icon: <FileIcon item={plain(h.name, h.is_dir)} />, words: "", base: 0 });
     }
+    out.push({ id: "search", group: "file", label: t("在全部文件里搜索“{q}”", { q: word }), to: searchURL("/", { ...noQuery, q: word }), icon: <Search />, words: "", base: 0 });
     return out;
-  }, [local, word, deep, files]);
+  }, [local, word, deep, files, t]);
 
   useEffect(() => { setActive(0); list.current?.scrollTo({ top: 0 }); }, [q]);
   useEffect(() => { list.current?.querySelector<HTMLElement>(`[data-i="${active}"]`)?.scrollIntoView({ block: "nearest" }); }, [active]);
@@ -177,7 +179,6 @@ export default function Palette({ pages, admin, recent, onClose }: { pages: Pale
               </div>
             );
           })}
-          {!!word && !shown.length && !searching && <div className="pal-none">{t("没有找到“{q}”", { q: word })}</div>}
         </div>
       </div>
     </div>,

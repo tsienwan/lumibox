@@ -20,7 +20,6 @@
 .pal-sub { flex: 1 1 0; min-width: 0; color: var(--text-3); font-size: 12.5px; }
 .pal-enter { width: 14px; height: 14px; margin-left: auto; flex: none; color: var(--text-3); opacity: 0; }
 .pal-item.on .pal-enter { opacity: 1; }
-.pal-none { padding: 34px 16px; text-align: center; color: var(--text-3); overflow-wrap: anywhere; }
 
 @media (max-width: 860px) {
   .pal-wrap { padding: 0; place-items: stretch; background: var(--popover); }

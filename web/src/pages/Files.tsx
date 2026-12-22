@@ -1,14 +1,13 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
-  ArrowDown, ArrowLeft, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, Folder, Plus, X, CircleAlert, ClipboardCopy, ClipboardPaste, Copy, CloudDownload, Download, Ellipsis, ExternalLink, Eye, FileArchive, FolderInput, FolderOpen, FolderDown,
+  ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, Folder, Plus, X, CircleAlert, ClipboardCopy, ClipboardPaste, Copy, CloudDownload, Download, Ellipsis, ExternalLink, Eye, FileArchive, FolderInput, FolderOpen, FolderDown,
   FolderPlus, FolderUp, House, LayoutGrid, Lock, Link as LinkIcon, List as ListIcon, LoaderCircle, LogIn, Pencil, PencilLine, RefreshCw, Search, Share2,
   ImagePlus, Inbox, Info, ListChecks, Scissors, Settings2, Star, StarOff, Trash2, Upload, UploadCloud,
 } from "lucide-react";
 import { DetailsDialog } from "./files/DetailsDialog";
-import { api, archiveURL, hasThumb, saveContent, signedURL, thumbURL, type ApiError, type Item, type ListReply, type SearchHit } from "../api";
+import { api, archiveURL, hasThumb, saveContent, signedURL, thumbURL, type ApiError, type Item, type ListReply } from "../api";
 import { useT } from "../i18n";
-import { FileIcon } from "../fileicon";
 import { isArchive, join, parentOf, pathFromURL, urlFromPath } from "../paths";
 import { ContextMenu, Empty, Md, Modal, Sheet, SheetItems, copyText, fmtSize, fmtTime, toast, toastErr, type CtxItem, Menu, useNarrow } from "../components/ui";
 import { GridView, ListView, parseSort, sortItems, type DragHandlers, type SortState } from "../components/FileList";
@@ -21,6 +20,8 @@ import { ArchiveView } from "./files/ArchiveView";
 import { FavStrip } from "../components/Favorites";
 import { favoritesOutdated, isFavorite, refreshFavorites, toggleFavorites, useFavorites } from "../favorites";
 import { noteOpened, openedAfter } from "../recent";
+import { noQuery, parseSearch, searchURL } from "../search";
+import { SearchView } from "./files/SearchView";
 import { canPickFolder, collectDrop, fromDirInput, useUploadsContext, type PendingFile } from "./files/uploads";
 
 export { pathFromURL, urlFromPath };
@@ -73,7 +74,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
   const [dragging, setDragging] = useState(false);
   const [focusName, setFocusName] = useState<string | undefined>();
   const [query, setQuery] = useState("");
-  const [search, setSearch] = useState<{ q: string; hits: SearchHit[] | null; indexed: boolean; error?: string } | null>(null);
+  const search = useMemo(() => parseSearch(loc.search), [loc.search]);
   // 手机布局：picking 是从“更多”里进入的多选（还没选任何一项时也保持多选状态），mSearch 是顶栏展开成搜索框，sheet 是底部弹出的菜单。
   const narrow = useNarrow();
   const [picking, setPicking] = useState(false);
@@ -104,12 +105,14 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
     } finally { if (seq === reqSeq.current) setLoading(false); }
   }, [path]);
 
-  useEffect(() => { setSel(new Set()); setPicking(false); anchor.current = -1; setData(null); setError(null); setSearch(null); setPreview(null); refresh(); }, [refresh]);
+  useEffect(() => { setSel(new Set()); setPicking(false); anchor.current = -1; setData(null); setError(null); setPreview(null); refresh(); }, [refresh]);
 
+  const leaveSearch = useRef(() => {});
+  leaveSearch.current = () => { if (search) nav(urlFromPath(path), { replace: true }); };
   // 加密库锁上了：收起所有能看到内容的东西（列表、预览、对话框、搜索结果），换成解锁框。
   const vaultLocked = useCallback(() => {
     reqSeq.current++;
-    setPreview(null); setArcPreview(null); setDialog(null); setCtx(null); setSearch(null); setSel(new Set());
+    setPreview(null); setArcPreview(null); setDialog(null); setCtx(null); setSel(new Set()); leaveSearch.current();
     setData(null); setError({ msg: "", code: "vault_locked", status: 403 });
     window.setTimeout(refreshFavorites, 300); // 等服务器也锁上，再把里面的收藏收起来
   }, []);
@@ -418,26 +421,14 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
   );
 
   // ---- 搜索 ----
-  const runSearch = async (q: string) => {
+  // 条件都在地址栏里（见 search.ts）；清空关键词又没有别的条件时，回到这个目录。
+  const runSearch = (q: string) => {
     q = q.trim();
-    if (!q) { setSearch(null); return; }
-    setSearch({ q, hits: null, indexed: true });
-    try {
-      const r = await api.search(q, path);
-      setSearch({ q, hits: r.hits ?? [], indexed: r.indexed });
-    } catch (e) { setSearch({ q, hits: [], indexed: true, error: (e as Error).message }); }
+    const next = { ...(search ?? noQuery), q };
+    nav(q || next.type || next.size || next.time ? searchURL(path, next) : urlFromPath(path));
   };
-  /** 搜索结果：跳到所在目录并选中它；openIt 为真时（双击、回车）文件夹直接进入，文件直接打开预览。 */
-  const goHit = (h: SearchHit, openIt = false) => {
-    setSearch(null); setQuery(""); setMSearch(false);
-    if (openIt && h.is_dir) { nav(urlFromPath(h.path)); return; }
-    const dir = parentOf(h.path);
-    if (dir === path) {
-      setSel(new Set([h.name])); setFocusName(h.name);
-      const it = data?.items.find((x) => x.name === h.name);
-      if (openIt && it) open(it);
-    } else nav(urlFromPath(dir), { state: { focus: h.name, open: openIt } });
-  };
+  const endSearch = () => { setQuery(""); setMSearch(false); if (search) nav(urlFromPath(path)); };
+  useEffect(() => { setQuery(search?.q ?? ""); if (!search) setMSearch(false); }, [search, path]);
 
   // ---- 键盘 ----
   const searchInput = useRef<HTMLInputElement>(null);
@@ -540,10 +531,10 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
         <header className="m-bar">
           <form className="searchbox m-search grow" role="search" onSubmit={(e) => { e.preventDefault(); (document.activeElement as HTMLElement | null)?.blur(); runSearch(query); }}>
             <Search aria-hidden="true" />
-            <input ref={searchInput} className="input" type="search" enterKeyHint="search" autoFocus value={query} onChange={(e) => { setQuery(e.target.value); if (!e.target.value) setSearch(null); }}
+            <input ref={searchInput} className="input" type="search" enterKeyHint="search" autoFocus={mSearch} value={query} onChange={(e) => { setQuery(e.target.value); if (!e.target.value && search?.q) runSearch(""); }}
               placeholder={t("搜索当前目录")} aria-label={t("搜索当前目录及子目录")} />
           </form>
-          <button className="btn sm bare m-txt" onClick={() => { setMSearch(false); setSearch(null); setQuery(""); }}>{t("取消")}</button>
+          <button className="btn sm bare m-txt" onClick={endSearch}>{t("取消")}</button>
         </header>
       ) : (
         // 手机顶栏：返回上一级、当前目录名（点开是上级目录列表）、搜索、更多
@@ -584,7 +575,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
         <div className="toolbar">
           <form className="searchbox" role="search" onSubmit={(e) => { e.preventDefault(); runSearch(query); }}>
             <Search aria-hidden="true" />
-            <input ref={searchInput} className="input" type="search" value={query} onChange={(e) => { setQuery(e.target.value); if (!e.target.value) setSearch(null); }}
+            <input ref={searchInput} className="input" type="search" value={query} onChange={(e) => { setQuery(e.target.value); if (!e.target.value && search?.q) runSearch(""); }}
               onKeyDown={(e) => { if (e.key === "Escape") { (e.target as HTMLInputElement).blur(); } }}
               placeholder={t("搜索当前目录")} aria-label={t("搜索当前目录及子目录")} title={t("在当前目录及子目录里搜索，按回车开始；在列表里按 / 跳到这里")} />
           </form>
@@ -648,7 +639,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
             </div>
           )}
           {search ? (
-            <SearchResults search={search} scope={path} onClose={() => { setSearch(null); setQuery(""); }} onOpen={(h) => goHit(h, true)} onReveal={(h) => goHit(h)} />
+            <SearchView query={search} path={path} guest={guest} admin={admin} goTasks={goTasks} onUndo={undoDelete} onTask={watchTasks} onStorage={(p, mode) => setDialog({ kind: "storage", path: p, mode })} />
           ) : error?.code === "vault_locked" ? (
             <VaultUnlockForm path={path} onUnlocked={() => refresh(true)} />
           ) : error?.code === "password_required" ? (
@@ -814,55 +805,6 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
           onClose={() => setDialog(null)} />
       )}
     </>
-  );
-}
-
-function SearchResults({ search, scope, onClose, onOpen, onReveal }: {
-  search: { q: string; hits: SearchHit[] | null; indexed: boolean; error?: string }; scope: string; onClose: () => void;
-  onOpen: (h: SearchHit) => void; onReveal: (h: SearchHit) => void;
-}) {
-  const t = useT();
-  const [cur, setCur] = useState("");
-  return (
-    <div className="search-results">
-      <div className="search-head">
-        <button className="icon-btn sm bare" onClick={onClose} aria-label={t("返回目录")} title={t("返回目录")}><ArrowLeft /></button>
-        <span className="grow ellipsis">
-          <b>{t("“{q}”的搜索结果", { q: search.q })}</b>
-          <span className="muted"> · {t("范围：{path}", { path: scope })}{search.hits ? " · " + t("{n} 项", { n: search.hits.length }) : ""}</span>
-        </span>
-        {!!search.hits?.length && <span className="muted hit-tip">{t("双击打开")}</span>}
-      </div>
-      {!search.indexed && <div className="note warn" style={{ margin: "0 14px 8px" }}><CircleAlert /><span>{t("这里还没有建立搜索索引，结果可能不全。")}</span></div>}
-      {search.error ? <Empty icon={<CircleAlert />} title={t("搜索失败")}>{search.error}</Empty>
-        : search.hits === null ? <Empty />
-          : search.hits.length === 0 ? <Empty icon={<Search />} title={t("没有找到匹配的文件")} />
-            : (
-              <ul className="lb-filelist hit-list" role="list" aria-label={t("搜索结果")}>
-                {search.hits.map((h) => (
-                  <li key={h.path} className={"hit-row" + (cur === h.path ? " selected" : "")}>
-                    <button className="hit" title={h.path} aria-label={h.name}
-                      onClick={() => setCur(h.path)} onDoubleClick={() => onOpen(h)}
-                      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onOpen(h); } }}>
-                      <FileIcon item={{ name: h.name, is_dir: h.is_dir, size: h.size, mtime: h.mtime }} />
-                      <span className="col grow" style={{ gap: 0, minWidth: 0 }}>
-                        <span className="ellipsis hit-name">{h.name}</span>
-                        <span className="ellipsis muted mono hit-path">{parentOf(h.path)}</span>
-                      </span>
-                      <span className="meta num">{h.is_dir ? "" : fmtSize(h.size)}</span>
-                      <span className="meta num c-time">{fmtTime(h.mtime)}</span>
-                    </button>
-                    <span className="hit-acts">
-                      <button className="icon-btn sm bare" onClick={() => onOpen(h)} aria-label={h.is_dir ? t("进入文件夹") : t("打开")} title={h.is_dir ? t("进入文件夹") : t("打开")}>
-                        {h.is_dir ? <FolderInput /> : <Eye />}
-                      </button>
-                      <button className="icon-btn sm bare" onClick={() => onReveal(h)} aria-label={t("打开所在目录")} title={t("打开所在目录")}><FolderOpen /></button>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-    </div>
   );
 }
 

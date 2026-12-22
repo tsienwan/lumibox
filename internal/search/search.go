@@ -6,7 +6,6 @@ package search
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"math"
 	"path"
 	"strings"
@@ -203,40 +202,10 @@ func (x *Index) diff(dir string, items []vfs.Item, complete bool, listed time.Ti
 	return out, rs.Err()
 }
 
-// Search 按名字搜索。scope 是全局路径前缀（只返回它下面的结果）；少于 3 个字的关键词退化成 LIKE。
+// Search 只按名字搜索，见 Find。
 func (x *Index) Search(ctx context.Context, q, scope string, limit int, visible func(p string) bool) ([]Hit, error) {
-	q = strings.TrimSpace(q)
-	if q == "" {
-		return nil, errors.New("请输入关键词")
-	}
-	scope = path.Clean("/" + scope)
-	lo, hi := below(scope)
-	var rs *sql.Rows
-	var err error
-	if len([]rune(q)) >= 3 {
-		rs, err = x.db.QueryContext(ctx, `SELECT n.path, n.name, n.is_dir, n.size, n.mtime FROM search_fts f JOIN search_nodes n ON n.id = f.rowid
-			WHERE search_fts MATCH ? AND (n.path = ? OR (n.path > ? AND n.path < ?)) ORDER BY n.is_dir DESC, length(n.name) LIMIT 5000`,
-			`"`+strings.ReplaceAll(q, `"`, `""`)+`"`, scope, lo, hi)
-	} else {
-		rs, err = x.db.QueryContext(ctx, `SELECT path, name, is_dir, size, mtime FROM search_nodes
-			WHERE name LIKE ? ESCAPE '\' AND (path = ? OR (path > ? AND path < ?)) ORDER BY is_dir DESC, length(name) LIMIT 5000`,
-			"%"+likeEscape(q)+"%", scope, lo, hi)
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer rs.Close()
-	out := []Hit{}
-	for rs.Next() && len(out) < limit {
-		var h Hit
-		var d int
-		rs.Scan(&h.Path, &h.Name, &d, &h.Size, &h.MTime)
-		h.IsDir = d != 0
-		if visible(h.Path) {
-			out = append(out, h)
-		}
-	}
-	return out, nil
+	hits, _, err := x.Find(ctx, Query{Text: q, Scope: scope, Limit: limit}, visible)
+	return hits, err
 }
 
 func likeEscape(s string) string {

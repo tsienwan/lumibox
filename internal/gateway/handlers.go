@@ -354,15 +354,23 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request, u *auth.User
 		}
 		out = append(out, li)
 	}
+	return writeJSON(w, map[string]any{"path": access.Strip(u, g), "items": out, "write": s.writable(u, g), "perms": s.permsAt(u, g), "meta": eff, "vault": s.vaultInfo(u, g),
+		"delete": s.FS.ChildDeleteMode(g), "trash_days": s.Settings.Trash().Days})
+}
+
+// permsAt 返回在目录 g 里能做哪些动作。
+func (s *Server) permsAt(u *auth.User, g string) []access.Action {
 	perms := []access.Action{}
 	for _, a := range dirActions {
 		if s.Access.Decide(u, g, a) == nil {
 			perms = append(perms, a)
 		}
 	}
-	writable := s.Access.Decide(u, g, access.Write) == nil && s.FS.Writable(g)
-	return writeJSON(w, map[string]any{"path": access.Strip(u, g), "items": out, "write": writable, "perms": perms, "meta": eff, "vault": s.vaultInfo(u, g),
-		"delete": s.FS.ChildDeleteMode(g), "trash_days": s.Settings.Trash().Days})
+	return perms
+}
+
+func (s *Server) writable(u *auth.User, g string) bool {
+	return s.Access.Decide(u, g, access.Write) == nil && s.FS.Writable(g)
 }
 
 func (s *Server) handleStat(w http.ResponseWriter, r *http.Request, u *auth.User) error {
@@ -805,27 +813,6 @@ func (s *Server) handleArchiveEntry(w http.ResponseWriter, r *http.Request, u *a
 	}
 	io.Copy(w, rc)
 	return nil
-}
-
-// ---- 搜索 ----
-
-func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, u *auth.User) error {
-	q := r.URL.Query()
-	scope, err := s.userPath(u, q.Get("scope"), access.List)
-	if err != nil {
-		return err
-	}
-	hits, err := s.Search.Search(r.Context(), q.Get("q"), scope, 200, func(p string) bool {
-		state, _ := s.look(r, u, p)
-		return state == seeOK
-	})
-	if err != nil {
-		return badRequest(err.Error())
-	}
-	for i := range hits {
-		hits[i].Path = access.Strip(u, hits[i].Path)
-	}
-	return writeJSON(w, map[string]any{"hits": hits, "indexed": s.Search.Count()})
 }
 
 // ---- 任务类操作 ----

@@ -82,7 +82,10 @@ export interface ActivityEvent { id: number; at: number; user_id: number; user: 
 export type SettingsSection = "guest" | "links" | "login" | "tasks" | "index" | "trash" | "activity";
 export type Conflict = "skip" | "overwrite" | "rename";
 export interface ArchiveEntry { path: string; size: number; mtime: string; is_dir: boolean }
-export interface SearchHit { path: string; name: string; is_dir: boolean; size: number; mtime: string }
+/** 一条搜索结果；mtime 是秒，0 表示不知道。mount 是存储的挂载点，不能改名、移动、删除。 */
+export interface SearchHit { path: string; name: string; is_dir: boolean; size: number; mtime: number; sign?: string; mount?: boolean }
+/** dirs 是结果所在的每个目录里能做什么；more 表示还有没列出来的。 */
+export interface SearchReply { hits: SearchHit[]; more: boolean; dirs: Record<string, { write: boolean; perms: string[]; delete?: DeleteMode }>; trash_days: number; indexed: number }
 export interface Tool { slug: string; name: string }
 
 export type TaskState = "waiting" | "running" | "succeeded" | "failed" | "canceled";
@@ -385,7 +388,7 @@ export const api = {
   zip: (paths: string[]) => call<{ url: string; name: string; files: number; size: number; skipped: number }>("POST", V + "/fs/zip", { paths }),
   archive: (path: string) => call<{ entries: ArchiveEntry[] | null }>("GET", V + "/fs/archive?" + q({ path })),
   decompress: (path: string, dst: string, new_dir: boolean, conflict: Conflict) => call<{ task: number }>("POST", V + "/fs/decompress", { path, dst, new_dir, conflict }),
-  search: (qs: string, scope: string) => call<{ hits: SearchHit[] | null; indexed: boolean }>("GET", V + "/fs/search?" + q({ q: qs, scope })),
+  search: (params: Record<string, string>) => call<SearchReply>("GET", V + "/fs/search?" + q(params)),
   offline: (urls: string[], dst: string, tool: string) => call<{ tasks: number[] }>("POST", V + "/fs/offline", { urls, dst, tool }),
   offlineTorrent: (file: File, dst: string, tool: string) => callRaw<{ task: number }>("PUT", V + "/fs/offline/torrent?" + q({ dst, tool, name: file.name }), file),
   offlineTools: () => call<Tool[] | null>("GET", V + "/fs/offline/tools"),

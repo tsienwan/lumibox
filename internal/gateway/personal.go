@@ -43,8 +43,11 @@ func (s *Server) look(r *http.Request, u *auth.User, g string) (state, where str
 	return seeOK, ""
 }
 
-// moved 在改名、移动之后让个人记录跟着走（见 vfs.Manager.OnMoved）。
+// moved 在改名、移动之后让个人记录和搜索索引跟着走（见 vfs.Manager.OnMoved）。
 func (s *Server) moved(from, to string, except []string) {
+	if err := s.Search.Moved(from, to, except); err != nil {
+		s.Log.Error("搜索索引没能跟着改名、移动", "err", err)
+	}
 	if err := s.Personal.Moved(from, to, except); err != nil {
 		s.Log.Error("收藏没能跟着改名、移动", "err", err)
 	}

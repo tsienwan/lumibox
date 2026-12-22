@@ -120,7 +120,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | GET | `/fs/video/seg?…` | 代取播放列表里的分片、密钥、子播放列表。地址由服务器生成并签名（绑定请求者、文件、清晰度、上游地址、有效期），不能自己拼；上游内容一律按音视频或二进制返回 |
 | GET | `/fs/archive?path=` | **令牌**。压缩包目录 → `{entries:[{path,size,mtime,is_dir}]}` |
 | POST | `/fs/decompress` | **令牌**。`{path, dst, new_dir, conflict}` → `{task}` |
-| GET | `/fs/search?q=&scope=/路径` | **令牌**。→ `{hits:[{path,name,is_dir,size,mtime}], indexed}` |
+| GET | `/fs/search?q=&scope=/路径` | **令牌**。可以加条件：`type`（逗号隔开的 image、video、audio、doc、archive、other、dir）、`min`（含）和 `max`（不含）是字节数、`after`（含）和 `before`（不含）是秒级时间戳、`sort`（time、size、name，不写是按相关度）、`limit`（最多 300）。`q` 和条件至少给一个。→ `{hits:[{path,name,is_dir,size,mtime,sign,mount}], more, dirs:{目录:{write,perms,delete}}, trash_days, indexed}`；`mtime` 是秒（0 表示不知道），`more` 表示没列完，`dirs` 是结果所在的每个目录里能做什么 |
 | POST | `/fs/offline` | **令牌**。`{urls:[…], dst, tool}` → `{tasks:[id]}`（磁力链、http(s) 地址） |
 | PUT | `/fs/offline/torrent?dst=&tool=&name=` | **令牌**。请求体是 .torrent 文件 → `{task}` |
 | GET | `/fs/offline/tools` | **令牌**。可用的离线下载工具 `[{slug,name}]` |
