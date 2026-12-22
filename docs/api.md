@@ -98,6 +98,8 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | GET | `/fs/trash?q=&before=` | **令牌**。登录用户。回收站，从新到旧每页 100 项：`{items:[{id,path,name,is_dir,size,mtime,deleted_at,by?,lost?}], next, locked, days}`。`path` 是原来的位置，目录的 `size` 是 -1，`by` 只给管理员；`next` 不为 0 时作为下一页的 `before`；`locked` 表示还有要先输入目录密码或解锁加密库才能看到的 |
 | POST | `/fs/trash/restore` | **令牌**。登录用户。`{ids}` → `{restored:[恢复后的路径], failed:[{id,name,error}]}` |
 | POST | `/fs/trash/purge`、`/fs/trash/empty` | 登录用户。彻底删除：`{ids}` → `{failed}`；清空自己看得到的全部，返回 `{task}` |
+| GET | `/fs/versions?path=` | 登录用户。一个文件的历史版本，从新到旧：`{items:[{id,size,mtime,at}], remove}`。`mtime` 是那份内容自己的修改时间，`at` 是被覆盖的时间，都是 Unix 秒；`remove` 表示能换回和删除。要有查看和写入权限 |
+| POST | `/fs/versions/restore`、`/fs/versions/remove` | 登录用户。`{path, id}`。换回一个版本（现在的内容也留成一个版本）；彻底删除一个版本。要有查看、写入和删除权限 |
 | PUT | `/fs/upload?dir=&name=&overwrite=1&mtime=毫秒` | **令牌**。请求体是文件内容（流式上传） |
 | POST | `/fs/upload/init` | **令牌**。分片上传：`{dir,name,size,mtime,overwrite}` → `{id, chunk_size, received:[分片序号]}`；同一目录同名同大小的未完成会话会被续上 |
 | PUT | `/fs/upload/{id}/{index}` | **令牌**。上传第 index 个分片（从 0 开始，除最后一片外大小等于 chunk_size） |
@@ -126,6 +128,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | `GET /t/<路径>?v=<大小>-<修改时间>` | **令牌**。图片的缩略图（JPEG，长边 320 像素），权限和 `/d/` 一样。不能生成缩略图的文件返回 415，`code` 为 `unsupported` |
 | `POST /api/v1/fs/zip` | **令牌**。打包下载的第一步：`{paths:[路径]}`（最多 1000 项）→ `{url, name, files, size, skipped}`。服务器按当前权限把要打包的内容走一遍：选中的项本身看不见、被隐藏、不能读，或者它所在的目录、它自己（目录时）设了密码没解锁，整个请求失败（403，没解锁时 `code` 为 `password_required`）；往下走时，隐藏的和看不见的项直接略过，没有下载权限的文件和没解锁的密码目录不打进包里，计入 `skipped`。超过 10000 个文件和目录，或者文件总大小超过 20 GiB 时返回 413，`code` 为 `too_large`。`url` 5 分钟内有效，只给同一个用户（或访客）用 |
 | `GET /api/v1/fs/zip/{id}` | **令牌**。打包下载的第二步：用同一个身份重新判定一遍，然后边读边写 zip（`application/zip`，作为附件下载）。目录在包里以 `/` 结尾；小于 16 MiB 且不是已压缩格式的文件用 Deflate 压缩，其余原样存入。个别文件打不开时跳过，并在包末尾附上 `未能打包的文件.txt`；读到一半出错或客户端断开时中断连接 |
+| `GET /vd/<路径>?v=<版本编号>` | 文件的一个历史版本，权限和 `/fs/versions` 一样，总是由服务器代理（支持 Range）。`?download=1` 强制下载 |
 | `GET /sd/<分享编号>/<分享内路径>` | 分享里的下载 |
 | `/dav/…` | WebDAV（用户名 + 应用密码）。和 API 令牌一样只能走 HTTPS：明文连接上一律返回 403，并且不要求认证（客户端不会弹框让人把密码填进明文连接） |
 
@@ -173,13 +176,14 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | DELETE | `/admin/metas?path=` | |
 | GET | `/admin/storages/usage?refresh=1` | 设了显示用量的存储的用量，按存储编号：`{used,total,objects,class_a,class_b,scope?,supported,error?,at}`，不知道的项为 -1。结果缓存 10 分钟，`refresh=1` 强制重新查 |
 | GET/POST/PUT/DELETE | `/admin/storages`、`/admin/drivers` | 见 v0.1。存储多了 `quota`（`{show,capacity,class_a,class_b}`，0 表示不设）；修改时不带 `quota` 表示不改。存储多了 `proxy`（出口代理的地址，例如 `socks5h://192.0.2.10:1080`，空表示直接连；只认 http、https、socks5、socks5h）；修改时不带 `proxy` 表示不改，传空串表示不用代理（用户名和密码一起清掉）。代理要认证时带 `proxy_user` 和 `proxy_password`：不带表示不改，`proxy_user` 传空串表示不用认证，`proxy_password` 传空串也表示不改；账号密码也可以直接写进地址（`socks5h://用户名:密码@主机:端口`，特殊字符按 URL 编码），保存时拆开存，地址里的优先。响应里只有 `proxy`（不含账号密码）、`proxy_user` 和 `proxy_password_set`，密码存在凭据库里，不回显。存储多了 `groups`（组编号列表）：非空时只有这些组的成员和管理员能访问这个存储，权限规则也放不开；空表示只看规则。被存储引用的组不能删除。`trash` 是回收站设置：空表示按存储类型的默认，`on` 打开，`off` 关掉，修改时不带表示不改；响应里的 `trash_kind` 说明删除方式（`native` 自带回收站，`move`、`copy` 可以由 Lumibox 放，`none` 不支持）。`icon` 是自定义图标：空表示按存储类型显示，否则写成“图标名”或“图标名/颜色名”（小写字母、数字和连字符，比如 `photo`、`folder/green`），图标名也可以是某个存储类型的短名；目录列表里的挂载点也带这个字段 |
-| GET/PUT | `/admin/settings/{section}` | **设置令牌**。`site`：`{title,welcome,custom_css}`；`guest`：`{enabled,root}`；`links`：`{ttl_hours}`；`tasks`：`{transfer_workers,offline_workers,decompress_workers}`；`index`：`{auto_sync}`；`trash`：`{days}`（回收站保留天数，0 表示不自动清理）；`activity`：`{days}`（操作记录保留天数，0 表示一直保留）；`login`：`{idle_minutes, max_minutes}`（登录有效期，闲置多久退出、从登录起最多多久必须重新登录，0 表示不限制；出厂是 7 天和 30 天） |
+| GET/PUT | `/admin/settings/{section}` | **设置令牌**。`site`：`{title,welcome,custom_css}`；`guest`：`{enabled,root}`；`links`：`{ttl_hours}`；`tasks`：`{transfer_workers,offline_workers,decompress_workers}`；`index`：`{auto_sync}`；`trash`：`{days}`（回收站保留天数，0 表示不自动清理）；`activity`：`{days}`（操作记录保留天数，0 表示一直保留）；`versions`：`{count, days}`（每个文件留几份历史版本、留多少天；`count` 为 0 表示不留，`days` 为 0 表示不按时间清理）；`login`：`{idle_minutes, max_minutes}`（登录有效期，闲置多久退出、从登录起最多多久必须重新登录，0 表示不限制；出厂是 7 天和 30 天） |
 | GET / POST | `/admin/schedules` | 定时任务。返回 `{items:[{id, kind, when, params, enabled, next, last_at, last_task, last_state, last_end, last_error, last_result, skipped_at}]}`。新建：`{kind, when, params, enabled, passphrase}`。`when`：`{every, tz}` 加上 `hours`（`hour`：1、2、3、4、6、8、12）、`at`（`day` / `week` / `month`，例如 `03:00`）、`weekday`（`week`，0 是星期日）、`day`（`month`）。`kind` 和 `params`：`index` `{paths, ignore}`；`backup` `{dst, keep}`，口令放在 `passphrase`，不返回；`sync` `{src, dst, mirror, max_delete}` |
 | PUT / DELETE | `/admin/schedules/{id}` | 修改（内容和新建一样，`passphrase` 为空表示不改）或删除 |
 | POST | `/admin/schedules/{id}/run` | 立即运行一次；上一次还没结束时返回 409 |
 | GET / PUT | `/admin/notify` | 通知设置：`{lang, off, events, channels}`。`lang` 是通知用的语言（`zh-CN` / `en`），`off` 是不要的事件；`events` 列出全部事件：`storage`、`task`、`offline`、`receive`、`login`。`channels` 按渠道名给出 `{enabled, saved, config, secrets_set, host, last}`，凭据不回显，`last` 是最近一次发送的时间和错误。PUT 只改 `lang` 和 `off` |
 | PUT / DELETE | `/admin/notify/{channel}` | 保存或移除一个渠道，`{enabled, config}`。`webhook`：`url`、`auth`；`telegram`：`token`、`chat_id`；`feishu`：`url`、`secret`；`email`：`host`、`port`、`security`（`tls` / `starttls` / `none`）、`user`、`password`、`from`、`to`。凭据留空表示不改，换了接收地址的要重新填 |
 | POST | `/admin/notify/{channel}/test` | 用给出的配置（留空的凭据用已保存的）立即发一条测试通知，不保存。Webhook 收到的是 `{event, title, text, site, link, time}`，填了 `auth` 时放在 `Authorization` 请求头里；返回 2xx 算送到 |
+| GET | `/admin/versions` | 历史版本的设置和占用：`{count, days, storages:[{mount,count,bytes}]}` |
 | GET | `/admin/activity?q=&group=&user=&before=` | 操作记录，从新到旧每页 100 条：`{items:[{id,at,user_id,user,via,client,ip,action,targets,n,detail}], next, days}`。`group` 是类别（`auth`、`file`、`share`、`user`、`storage`、`setting`、`task`），也就是 `action` 点号前面的部分；`user` 是用户编号，0 表示没有账号的；`q` 在路径、名字、说明、用户名和 IP 里找。`via`：`web` / `token` / `mcp` / `webdav` / `share` / `system`；`targets` 最多 50 个，`n` 是实际的个数。`next` 不为 0 时传给 `before` 取下一页 |
 | PUT | `/admin/site/logo` | 请求体是图片（PNG、JPEG、GIF，不超过 1 MiB）→ `{logo}`（更新时间）。服务器按比例缩放到 256×256 以内、居中放在透明底上，重新编码成 PNG |
 | DELETE | `/admin/site/logo` | 恢复默认标志 |

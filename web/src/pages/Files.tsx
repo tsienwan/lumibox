@@ -761,7 +761,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
           onSaved={() => { setDialog(null); refresh(true); }} />
       </Suspense>}
       {dialog?.kind === "details" && <DetailsDialog dir={path} item={dialog.item} admin={admin} onClose={() => setDialog(null)}
-        onEditStorage={editStorage} onChangeIcon={changeIcon} />}
+        onEditStorage={editStorage} onChangeIcon={changeIcon} onChanged={() => refresh(true)} />}
       {dialog?.kind === "mkdir" && <NameDialog title={t("新建文件夹")} initial="" action={t("新建")} onClose={() => setDialog(null)}
         onSubmit={async (name) => { await api.mkdir(path, name); toast(t("已新建文件夹")); refresh(true); }} />}
       {dialog?.kind === "rename" && <NameDialog title={t("重命名")} initial={dialog.item.name} action={t("保存")} onClose={() => setDialog(null)}

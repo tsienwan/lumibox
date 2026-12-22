@@ -1349,3 +1349,16 @@ body:has(.m-selbar) .lb-tabbar { visibility: hidden; }
   .rows-btn > .rows-side { grid-column: 2; }
   .rows-btn > .rows-acts, .rows-item.channel > .rows-acts { grid-column: 3; align-self: center; }
 }
+
+/* ---- 历史版本：详情里的列表，和设置里的占用统计 ---- */
+.versions h3 { margin: 0 0 4px; font-size: 13px; font-weight: 640; color: var(--text-2); }
+.versions ul, .space-list { list-style: none; margin: 0; padding: 0; }
+.versions li { display: flex; align-items: center; gap: 4px; padding: 7px 0; border-top: 1px solid var(--border); }
+.versions-main { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 13px; }
+.versions-main b { font-weight: 560; }
+.versions-main .muted { font-size: 12px; }
+@media (max-width: 860px) { .versions-at { display: none; } }
+.space-list { font-size: 13.5px; }
+.space-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto 84px; gap: 12px; align-items: baseline; padding: 7px 0; border-top: 1px solid var(--border); }
+.space-list li:first-child { border-top: 0; }
+.space-list b { text-align: right; font-weight: 600; }

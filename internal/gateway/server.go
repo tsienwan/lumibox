@@ -45,6 +45,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/transfer"
 	"github.com/tsienwan/lumibox/internal/trash"
 	"github.com/tsienwan/lumibox/internal/update"
+	"github.com/tsienwan/lumibox/internal/versions"
 	"github.com/tsienwan/lumibox/internal/vfs"
 )
 
@@ -77,6 +78,7 @@ type Deps struct {
 	Transfer *transfer.Service
 	Search   *search.Index
 	Trash    *trash.Store     // 为空时按数据库和存储自己建一个
+	Versions *versions.Store  // 为空时按数据库和存储自己建一个
 	Activity *activity.Store  // 为空时按数据库自己建一个
 	Notify   *notify.Notifier // 为空时自己建一个
 	Schedule *schedule.Store  // 为空时按数据库自己建一个
@@ -135,6 +137,12 @@ func New(cfg Config, d Deps) *Server {
 		s.Trash = trash.New(d.DB, d.FS, d.Log)
 	}
 	s.Trash.Days = func() int { return d.Settings.Trash().Days }
+	if s.Versions == nil {
+		s.Versions = versions.New(d.DB, d.FS, d.Log)
+	}
+	s.Versions.Policy = d.Settings.Versions
+	s.Trash.Purged = s.Versions.Purged
+	d.FS.Keeper = s.Versions
 	if s.Receive == nil {
 		s.Receive = receive.New(d.DB)
 	}
@@ -235,6 +243,9 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/fs/trash/restore", s.apiT(s.logged("file.restore", s.handleTrashRestore), loggedIn, withToken))
 	m.HandleFunc("POST /api/v1/fs/trash/purge", s.api(s.logged("file.purge", s.handleTrashPurge), loggedIn))
 	m.HandleFunc("POST /api/v1/fs/trash/empty", s.api(s.logged("file.empty", s.handleTrashEmpty), loggedIn))
+	m.HandleFunc("GET /api/v1/fs/versions", s.apiT(s.handleVersions, viewer, withToken))
+	m.HandleFunc("POST /api/v1/fs/versions/restore", s.apiT(s.logged("file.version_restore", s.handleVersionRestore), viewer, withToken))
+	m.HandleFunc("POST /api/v1/fs/versions/remove", s.api(s.logged("file.version_remove", s.handleVersionRemove), viewer))
 	m.HandleFunc("PUT /api/v1/fs/upload", s.apiT(s.logged("file.upload", s.handleUpload), viewer, withToken))
 	m.HandleFunc("POST /api/v1/fs/upload/init", s.apiT(s.handleUploadInit, viewer, withToken))
 	m.HandleFunc("PUT /api/v1/fs/upload/{id}/{index}", s.apiT(s.handleUploadChunk, viewer, withToken))
@@ -258,6 +269,7 @@ func (s *Server) routes() {
 		m.HandleFunc(method+" /d/{path...}", s.apiT(s.handleDownload(false), signedOrViewer, withToken))
 		m.HandleFunc(method+" /p/{path...}", s.apiT(s.handleDownload(true), signedOrViewer, withToken))
 		m.HandleFunc(method+" /ad/{path...}", s.apiT(s.handleArchiveEntry, signedOrViewer, withToken))
+		m.HandleFunc(method+" /vd/{path...}", s.apiT(s.handleVersionFile, viewer, withToken))
 		m.HandleFunc(method+" /t/{path...}", s.apiT(s.handleThumb, signedOrViewer, withToken))
 		m.HandleFunc(method+" /sd/{id}/{path...}", s.api(s.handleShareDownload, anyone))
 	}
@@ -317,6 +329,7 @@ func (s *Server) routes() {
 	m.HandleFunc("DELETE /api/v1/admin/storages/{id}", s.api(s.logged("storage.delete", s.handleDeleteStorage), adminOnly))
 	m.HandleFunc("GET /api/v1/admin/settings/{section}", s.apiT(s.handleGetSection, adminOnly, settingsToken))
 	m.HandleFunc("PUT /api/v1/admin/settings/{section}", s.apiT(s.logged("setting.save", s.handleSetSection), adminOnly, settingsToken))
+	m.HandleFunc("GET /api/v1/admin/versions", s.api(s.handleVersionUsage, adminOnly))
 	m.HandleFunc("GET /api/v1/admin/schedules", s.api(s.handleSchedules, adminOnly))
 	m.HandleFunc("POST /api/v1/admin/schedules", s.api(s.logged("setting.schedule", s.handleSaveSchedule), adminOnly))
 	m.HandleFunc("PUT /api/v1/admin/schedules/{id}", s.api(s.logged("setting.schedule", s.handleSaveSchedule), adminOnly))
@@ -378,7 +391,7 @@ func isFilePath(p string) bool {
 	if p == "/mcp" || p == "/healthz" {
 		return true
 	}
-	for _, pre := range []string{"/d/", "/p/", "/ad/", "/sd/", dav.Prefix + "/"} {
+	for _, pre := range []string{"/d/", "/p/", "/ad/", "/vd/", "/sd/", dav.Prefix + "/"} {
 		if strings.HasPrefix(p, pre) {
 			return true
 		}
@@ -628,7 +641,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeErr(w, http.StatusForbidden, "forbidden", "没有权限")
 	case errors.Is(err, linksign.ErrBadSignature):
 		writeErr(w, http.StatusForbidden, "bad_signature", err.Error())
-	case errors.Is(err, driver.ErrNotFound), errors.Is(err, share.ErrNotFound), errors.Is(err, receive.ErrNotFound), errors.Is(err, task.ErrNotFound):
+	case errors.Is(err, driver.ErrNotFound), errors.Is(err, share.ErrNotFound), errors.Is(err, receive.ErrNotFound), errors.Is(err, task.ErrNotFound), errors.Is(err, versions.ErrNotFound):
 		writeErr(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, driver.ErrExists), errors.Is(err, share.ErrIDTaken):
 		writeErr(w, http.StatusConflict, "exists", err.Error())

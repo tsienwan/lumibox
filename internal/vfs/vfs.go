@@ -57,6 +57,10 @@ type Manager struct {
 
 	cache *dirCache
 	sf    singleflight.Group
+
+	// Keeper 记下被覆盖的旧文件，为空时覆盖就是直接覆盖（见 replace.go）。启动时设好，之后不变。
+	Keeper    Keeper
+	replacing keyLocks // 正在替换的文件
 }
 
 // New 创建存储管理器（还没加载存储，调用 Reload）。
@@ -498,8 +502,12 @@ func (m *Manager) Rename(ctx context.Context, p, newName string) (Item, error) {
 	if !ok {
 		return Item{}, driver.ErrNotSupported
 	}
+	id, from, track := m.tracked(ctx, p)
 	e, err := rn.Rename(ctx, driver.Ref{Path: inner}, strings.TrimSpace(newName))
 	m.invalidate(mt, path.Dir(inner))
+	if err == nil && track {
+		m.moved(id, from, path.Join(path.Dir(Clean(p)), strings.TrimSpace(newName)))
+	}
 	return Item{Entry: e}, err
 }
 
@@ -517,8 +525,12 @@ func (m *Manager) Remove(ctx context.Context, p string) error {
 	if !ok {
 		return driver.ErrNotSupported
 	}
+	id, home, track := m.tracked(ctx, p)
 	err = rm.Remove(ctx, driver.Ref{Path: inner})
 	m.invalidate(mt, path.Dir(inner))
+	if err == nil && track {
+		m.Keeper.Gone(id, home)
+	}
 	return err
 }
 
@@ -534,6 +546,13 @@ func (m *Manager) Put(ctx context.Context, dir string, up driver.Upload) (Item, 
 	pt, ok := mt.Driver.(driver.Putter)
 	if !ok {
 		return Item{}, driver.ErrNotSupported
+	}
+	if hm, hin, keep := m.replaces(ctx, path.Join(Clean(dir), up.Name), up); keep {
+		it, ok, err := m.putKeeping(ctx, hm, hin, up)
+		if ok {
+			m.invalidate(mt, inner)
+			return it, err
+		}
 	}
 	e, err := pt.Put(ctx, driver.Ref{Path: inner}, up)
 	m.invalidate(mt, inner)

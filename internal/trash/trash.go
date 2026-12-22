@@ -53,6 +53,8 @@ type Store struct {
 	log *slog.Logger
 	// Days 返回保留天数，0 表示不自动清理。
 	Days func() int
+	// Purged 在彻底删除一项之后调用，p 是它原来的路径；为空时不用通知。
+	Purged func(ctx context.Context, p string)
 }
 
 // New 创建回收站。
@@ -62,13 +64,16 @@ func New(db *sql.DB, fs *vfs.Manager, log *slog.Logger) *Store {
 
 const tokenTime = "20060102T150405Z"
 
-// newToken 生成回收站子目录名：存储编号-删除时间-随机数。数据库丢了记录时，靠它还能知道是谁的、什么时候删的（见 adopt）。
-func newToken(loc int64) string {
+// VersionPrefix 是旧版本所在子目录的名字前缀，后面和删除的内容一样（见 internal/versions）。
+const VersionPrefix = "v-"
+
+// NewToken 生成回收站子目录名：存储编号-删除时间-随机数。数据库丢了记录时，靠它还能知道是谁的、什么时候删的（见 adopt）。
+func NewToken(loc int64) string {
 	return fmt.Sprintf("%d-%s-%s", loc, time.Now().UTC().Format(tokenTime), strings.ToLower(rand.Text()[:12]))
 }
 
 func parseToken(t string) (loc int64, at time.Time, ok bool) {
-	parts := strings.Split(t, "-")
+	parts := strings.Split(strings.TrimPrefix(t, VersionPrefix), "-")
 	if len(parts) != 3 {
 		return 0, at, false
 	}
@@ -102,7 +107,7 @@ func (s *Store) Delete(ctx context.Context, p string, userID int64, permanent bo
 	// 移到一半时客户端断开也要做完，不能留下一半在原处、一半在回收站。
 	ctx = context.WithoutCancel(ctx)
 	// 先记下来再移：中途被杀掉时，最多是记录里多一条，不会有文件躺在回收站里却没人知道。
-	token, name := newToken(loc), path.Base(p)
+	token, name := NewToken(loc), path.Base(p)
 	size := it.Size
 	if it.IsDir {
 		size = -1
@@ -245,6 +250,9 @@ func (s *Store) Purge(ctx context.Context, it Item) error {
 		return err
 	}
 	_, err := s.db.Exec(`DELETE FROM trash WHERE id = ?`, it.ID)
+	if err == nil && s.Purged != nil {
+		s.Purged(ctx, it.Path)
+	}
 	return err
 }
 
@@ -290,8 +298,15 @@ func (s *Store) Clean(ctx context.Context) {
 	}
 }
 
+// stale 报告是不是没传完就断掉的覆盖留下的临时子目录（进程被杀掉时才会剩下，见 vfs/replace.go）。
+func stale(d vfs.Item) bool {
+	ts, _, _ := strings.Cut(strings.TrimPrefix(d.Name, vfs.StagePrefix), "-")
+	at, err := time.Parse(tokenTime, ts)
+	return strings.HasPrefix(d.Name, vfs.StagePrefix) && err == nil && time.Since(at) > 7*24*time.Hour
+}
+
 // adopt 找出回收站目录里有、数据库里没有的内容，补一条记录，不然它们会一直占着空间、谁也看不见。
-// 会出现这种情况：把数据库还原成旧备份；删掉存储之后又重新添加（编号变了）。
+// 会出现这种情况：把数据库还原成旧备份；删掉存储之后又重新添加（编号变了）。没人认领的旧版本也一样补成回收站里的一项。
 // 名字里的编号是另一个还在的存储时不动：加密层不加密目录名时，它的回收站和底层存储的在同一个目录里。
 func (s *Store) adopt(ctx context.Context, days int) {
 	for _, loc := range s.fs.TrashStores() {
@@ -300,7 +315,7 @@ func (s *Store) adopt(ctx context.Context, days int) {
 			continue
 		}
 		known := map[string]bool{}
-		rs, err := s.db.Query(`SELECT token FROM trash`)
+		rs, err := s.db.Query(`SELECT token FROM trash UNION ALL SELECT token FROM versions`)
 		if err != nil {
 			return
 		}
@@ -311,6 +326,10 @@ func (s *Store) adopt(ctx context.Context, days int) {
 		}
 		rs.Close()
 		for _, d := range dirs {
+			if stale(d) {
+				s.fs.DropTrash(ctx, loc, d.Name)
+				continue
+			}
 			owner, at, ok := parseToken(d.Name)
 			if !ok || !d.IsDir || known[d.Name] || time.Since(at) < 10*time.Minute {
 				continue

@@ -150,9 +150,13 @@ func (m *Manager) MoveWithin(ctx context.Context, src, dstDir string) (Item, err
 	if !ok {
 		return Item{}, driver.ErrNotSupported
 	}
+	id, from, track := m.tracked(ctx, src)
 	e, err := mv.Move(ctx, driver.Ref{Path: inner}, driver.Ref{Path: dinner})
 	m.invalidate(mt, path.Dir(inner))
 	m.invalidate(mt, dinner)
+	if err == nil && track {
+		m.moved(id, from, path.Join(Clean(dstDir), path.Base(Clean(src))))
+	}
 	return Item{Entry: e}, err
 }
 

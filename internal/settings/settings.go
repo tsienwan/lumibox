@@ -58,6 +58,12 @@ type Trash struct {
 	Days int `json:"days"` // 删除多少天后自动清理，0 表示不自动清理
 }
 
+// Versions 是历史版本的设置：覆盖文件时旧的那份留几份、留多久。
+type Versions struct {
+	Count int `json:"count"` // 每个文件最多留几份，0 表示不留
+	Days  int `json:"days"`  // 被覆盖多少天后清理，0 表示不按时间清理
+}
+
 // Activity 是操作记录的设置。
 type Activity struct {
 	Days int `json:"days"` // 保留多少天，0 表示一直留着
@@ -299,6 +305,27 @@ func (s *Store) SetTrash(v Trash) error {
 		return errors.New("保留天数要在 0 到 3650 之间，0 表示不自动清理")
 	}
 	return s.set("trash", v)
+}
+
+// DefaultVersions 是出厂的历史版本设置。
+func DefaultVersions() Versions { return Versions{Count: 10, Days: 30} }
+
+// Versions 返回历史版本设置。
+func (s *Store) Versions() Versions {
+	v := DefaultVersions()
+	s.get("versions", &v)
+	return v
+}
+
+// SetVersions 保存历史版本设置。
+func (s *Store) SetVersions(v Versions) error {
+	if v.Count < 0 || v.Count > 100 {
+		return errors.New("每个文件留的份数要在 0 到 100 之间，0 表示不留")
+	}
+	if v.Days < 0 || v.Days > 3650 {
+		return errors.New("保留天数要在 0 到 3650 之间，0 表示不自动清理")
+	}
+	return s.set("versions", v)
 }
 
 // Activity 返回操作记录设置；出厂保留 180 天。

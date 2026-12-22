@@ -7,21 +7,23 @@ import { useT } from "../../i18n";
 import { join } from "../../paths";
 import { FileIcon, kindLabel } from "../../fileicon";
 import { Modal, copyText, fmtSize, fmtTime } from "../../components/ui";
+import { VersionList } from "./VersionList";
 
-export function DetailsDialog({ dir, item, admin, onClose, onEditStorage, onChangeIcon }: {
+export function DetailsDialog({ dir, item, admin, onClose, onEditStorage, onChangeIcon, onChanged }: {
   dir: string; item: Item; admin: boolean; onClose: () => void;
-  onEditStorage: (path: string) => void; onChangeIcon: (path: string) => void;
+  onEditStorage: (path: string) => void; onChangeIcon: (path: string) => void; onChanged: () => void;
 }) {
   const t = useT();
   const full = join(dir, item.name);
   const [info, setInfo] = useState<Item>(item);
+  const [rev, setRev] = useState(0); // 换回了旧版本，重新取一次信息
   // 列表里的项可能不带校验值，文件再问一次服务器；失败就用列表里的信息。
   useEffect(() => {
     if (item.is_dir) return;
     let live = true;
     api.stat(full).then((x) => { if (live) setInfo({ ...item, ...x }); }).catch(() => {});
     return () => { live = false; };
-  }, [full]);
+  }, [full, rev]);
   const hashes = Object.entries(info.hashes ?? {});
   const status = info.status === "ok" || !info.status ? t("正常") : info.status === "disabled" ? t("已停用") : t("出错");
   const rows: [string, ReactNode][] = [
@@ -52,6 +54,7 @@ export function DetailsDialog({ dir, item, admin, onClose, onEditStorage, onChan
           <button type="button" className="icon-btn sm" onClick={() => copyText(full)} aria-label={t("复制完整路径")} title={t("复制完整路径")}><Copy /></button>
         </dd></div>
       </dl>
+      {!info.is_dir && <VersionList path={full} item={info} onRestored={() => { setRev((n) => n + 1); onChanged(); }} />}
     </Modal>
   );
 }

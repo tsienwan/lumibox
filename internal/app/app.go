@@ -182,6 +182,7 @@ func Run(cfg Config, static fs.FS) error {
 		gateway.Deps{DB: db, Auth: au, Access: acc, FS: fsys, Settings: st, Meta: metas, Signer: signer, Shares: share.New(db),
 			Tasks: tasks, Transfer: xfer, Search: idx, Secrets: sec, Log: log, Static: static, Updater: updater, Notify: notes})
 	go srv.Trash.Run(ctx)
+	go srv.Versions.Run(ctx)
 	go srv.Activity.Run(ctx)
 	go srv.WatchStorages(ctx)
 	go srv.Schedule.Run(ctx)

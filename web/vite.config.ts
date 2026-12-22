@@ -20,6 +20,7 @@ export default defineConfig({
       "/p/": { target: api, changeOrigin: false },
       "/t/": { target: api, changeOrigin: false },
       "/ad/": { target: api, changeOrigin: false },
+      "/vd/": { target: api, changeOrigin: false },
       "/sd/": { target: api, changeOrigin: false },
       "/dav": { target: api, changeOrigin: false },
     },

@@ -69,7 +69,11 @@ export interface Me {
 /** 一条操作记录。targets 最多 50 个，n 是实际的个数；detail 按动作解释（新名字、目标目录、失败原因等）。 */
 export interface ActivityEvent { id: number; at: number; user_id: number; user: string; via: string; client: string; ip: string; action: string; targets: string[]; n: number; detail: string }
 
-export type SettingsSection = "guest" | "links" | "login" | "tasks" | "index" | "trash" | "activity";
+export type SettingsSection = "guest" | "links" | "login" | "tasks" | "index" | "trash" | "activity" | "versions";
+/** 一个历史版本。mtime 是这份内容自己的修改时间，at 是被覆盖的时间，都是秒。 */
+export interface FileVersion { id: number; size: number; mtime: number; at: number }
+/** 历史版本的设置，和每个存储占了多少空间。 */
+export interface VersionUsage { count: number; days: number; storages: { mount: string; count: number; bytes: number }[] }
 export type Conflict = "skip" | "overwrite" | "rename";
 export interface ArchiveEntry { path: string; size: number; mtime: string; is_dir: boolean }
 export interface SearchHit { path: string; name: string; is_dir: boolean; size: number; mtime: string }
@@ -269,6 +273,11 @@ export function archiveURL(archive: string, inner: string, attach = false): stri
   return "/ad/" + encPath(archive) + "?" + q({ inner, ...(attach ? { download: "1" } : {}) });
 }
 
+/** 文件的一个历史版本。 */
+export function versionURL(path: string, id: number, attach = false): string {
+  return "/vd/" + encPath(path) + "?" + q({ v: String(id), ...(attach ? { download: "1" } : {}) });
+}
+
 /** 分享里的文件。 */
 export function shareFileURL(id: string, path: string, attach = false): string {
   return "/sd/" + encodeURIComponent(id) + "/" + encPath(path) + (attach ? "?download=1" : "");
@@ -358,6 +367,10 @@ export const api = {
   restoreTrash: (ids: number[]) => call<{ restored: string[]; failed: { id: number; name: string; error: string }[] }>("POST", V + "/fs/trash/restore", { ids }),
   purgeTrash: (ids: number[]) => call<{ failed: { id: number; name: string; error: string }[] }>("POST", V + "/fs/trash/purge", { ids }),
   emptyTrash: () => call<{ task: number }>("POST", V + "/fs/trash/empty"),
+  versions: (path: string) => call<{ items: FileVersion[]; remove: boolean }>("GET", V + "/fs/versions?" + q({ path })),
+  restoreVersion: (path: string, id: number) => call<unknown>("POST", V + "/fs/versions/restore", { path, id }),
+  removeVersion: (path: string, id: number) => call<unknown>("POST", V + "/fs/versions/remove", { path, id }),
+  versionUsage: () => call<VersionUsage>("GET", V + "/admin/versions"),
   copy: (src: string[], dst: string, conflict: Conflict) => call<{ task: number }>("POST", V + "/fs/copy", { src, dst, conflict }),
   move: (src: string[], dst: string, conflict: Conflict) => call<{ task: number }>("POST", V + "/fs/move", { src, dst, conflict }),
   batchRename: (dir: string, pairs: { from: string; to: string }[]) => call<{ task: number }>("POST", V + "/fs/batch-rename", { dir, pairs }),
