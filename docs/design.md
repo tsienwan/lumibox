@@ -76,6 +76,7 @@ internal/
   dav/                    WebDAV 服务
   archive/                压缩包列目录和读取
   thumb/、imgthumb/       缩略图的生成和缓存
+  photo/                  照片和视频里的拍摄信息（只读开头一小段）
   backup/                 备份与还原
   update/                 检查更新、验签、自我升级
   httpsec/                判断请求是不是走加密连接
@@ -550,7 +551,7 @@ interface Previewer {
 | --- | --- |
 | 视频 | artplayer + hls.js：自动关联同名字幕（srt、vtt、ass）、续播（进度存服务端，换设备也能接着看）、上一集、下一集、倍速；外部播放器链接（PotPlayer、VLC、IINA、Infuse） |
 | 音频 | 自写播放器：目录即播放列表、同名 lrc 歌词、封面、MediaSession 媒体控制 |
-| 图片 | 自写查看器：缩放、旋转、左右切换、目录图集；HEIC 用 libheif wasm 在浏览器里解码 |
+| 图片 | 自写查看器：缩放、旋转、左右切换、目录图集、照片信息（见 13.1）；HEIC 用 libheif wasm 在浏览器里解码 |
 | PDF | pdfjs-dist |
 | Office | docx、xlsx 在浏览器里渲染；pptx 和 xls 只提供下载并说明原因 |
 | Markdown | react-markdown + GFM；相对路径的图片改写成本站链接 |
@@ -559,6 +560,14 @@ interface Previewer {
 | HTML | 放进 `sandbox` iframe，不允许脚本访问本站 |
 
 全部依赖自托管，不从任何 CDN 加载。
+
+### 13.1 照片信息
+
+看图时可以打开信息面板：拍摄时间、相机和镜头、光圈快门 ISO、尺寸、坐标。
+
+- **只读一小段**（`internal/photo`）：JPEG、HEIC / AVIF、PNG、WebP、TIFF 和 MP4 / MOV，先读文件开头 128 KB，EXIF 或视频索引在别处的再跳过去读一段，一个文件最多读 16 次、每次最多 1 MB。按内容识别格式，长度和位置都先核对。
+- **时间**按拍摄时当地的钟点原样显示，不换算成看的人的时区；视频里只有世界时的才换算。
+- **坐标**只显示数字和一个“在地图里打开”的链接（OpenStreetMap），点了才离开本站，页面上不加载外部地图。分享页和没登录的访客看不到坐标（接口里就没有），但原文件里仍然有。
 
 ## 14. 备份和还原
 

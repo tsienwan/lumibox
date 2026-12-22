@@ -1,6 +1,6 @@
 // 在线预览插件的契约：文件页把这些属性交给预览器，预览器只通过它们访问文件。
 import type { ComponentType } from "react";
-import type { Item, VideoQuality } from "../api";
+import type { Item, PhotoInfo, VideoQuality } from "../api";
 
 export interface PreviewProps {
   /** 用户看到的完整路径，如 /本地/视频/a.mp4 */
@@ -27,6 +27,8 @@ export interface PreviewProps {
   progress: { get(path: string): Promise<number | null>; set(path: string, seconds: number): void };
   /** 网盘转码好的其他清晰度（只有文件页提供；分享页、压缩包里的文件没有） */
   qualities?: () => Promise<VideoQuality[]>;
+  /** 读拍摄信息（压缩包里的文件没有） */
+  photo?: () => Promise<PhotoInfo>;
   /** 切到同目录另一个文件（上一集/下一集、图集切换） */
   open: (name: string) => void;
 }

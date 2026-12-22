@@ -112,6 +112,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | GET | `/fs/archive?path=` | **令牌**。压缩包目录 → `{entries:[{path,size,mtime,is_dir}]}` |
 | POST | `/fs/decompress` | **令牌**。`{path, dst, new_dir, conflict}` → `{task}` |
 | GET | `/fs/search?q=&scope=/路径` | **令牌**。→ `{hits:[{path,name,is_dir,size,mtime}], indexed}` |
+| GET | `/fs/photo?path=` | 一张照片或一段视频里记录的拍摄信息：`{taken, zone, make, model, lens, f_number, exposure, bias, iso, focal, focal_35, width, height, gps:{lat,lon,alt}}`，没有的项不出现，认不出格式时是 `{}`。`taken` 是当地的钟点（`2006-01-02T15:04:05`），`zone` 为 `Z` 时是世界时。权限和下载一样；访客拿不到 `gps` |
 | POST | `/fs/usage` | 登录用户。占用分析：`{path, fresh}` → `{task}`。`fresh` 为真时不用搜索索引，逐个目录重新读。同一个目录正在统计时返回那个任务 |
 | GET | `/fs/usage?path=&dir=` | 登录用户。上次的结果里 `dir`（不带就是 `path`）这一层：`{report, task}`。没有结果时 `report` 为 null，正在统计时 `task` 不为 0。`report`：`{path, dir, at, indexed, skipped, failed, size, files, own, own_files, dirs:[{name,size,files}], more, top:[{path,size,mtime,delete?}]}`；`own` 是直接放在这一层的文件，`more` 是没列出来的更小的子目录个数，`top` 是整个 `path` 里最大的 100 个文件，`delete` 是删除方式，不能删的没有 |
 | POST | `/fs/duplicates` | 登录用户。找重复文件：`{path, read}` → `{task}`。`read` 为真时，没有能比较的校验值的文件也从存储里读出来比 |
@@ -155,6 +156,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | GET | `/s/{id}` | 公开：`{id, has_password, unlocked, expires_at, allow_download, allow_preview, creator, title}`，失效时 404 |
 | POST | `/s/{id}/unlock` | 公开：`{password}` |
 | GET | `/s/{id}/list?path=` | 公开：`{path, items, readme}`，`items` 同文件列表，没有 `sign` |
+| GET | `/s/{id}/photo?path=` | 公开：分享里一张照片的拍摄信息，同 `/fs/photo`，没有坐标 |
 | GET | `/receive-links?all=1` | 自己的收文件链接（管理员加 `all=1` 看全部）：`{items:[{id, creator, path, title, has_password, expires_at, max_size, max_files, max_total, exts, files, bytes, last_at, disabled, created_at, valid, full}]}`。大小是字节数，0 表示不限；`files` 和 `bytes` 是一共收了多少 |
 | POST | `/receive-links` | `{path, title, password?, expires_at, max_size, max_files, max_total, exts, disabled}`；需要这个目录的分享和写入权限 |
 | PUT / DELETE | `/receive-links/{id}` | 修改（`password` 为 null 表示不改，空字符串表示去掉）或删除 |

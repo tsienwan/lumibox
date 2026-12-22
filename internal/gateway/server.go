@@ -254,6 +254,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/fs/video/seg", s.api(s.handleVideoSeg, viewer))
 	m.HandleFunc("POST /api/v1/fs/decompress", s.apiT(s.logged("file.extract", s.handleDecompress), loggedIn, withToken))
 	m.HandleFunc("GET /api/v1/fs/search", s.apiT(s.handleSearch, viewer, withToken))
+	m.HandleFunc("GET /api/v1/fs/photo", s.api(s.handlePhoto, viewer))
 	m.HandleFunc("GET /api/v1/fs/usage", s.api(s.handleUsage, loggedIn))
 	m.HandleFunc("POST /api/v1/fs/usage", s.api(s.handleUsageStart, loggedIn))
 	m.HandleFunc("GET /api/v1/fs/duplicates", s.api(s.handleDups, loggedIn))
@@ -286,6 +287,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/s/{id}", s.api(s.handleShareInfo, anyone))
 	m.HandleFunc("POST /api/v1/s/{id}/unlock", s.api(s.handleShareUnlock, anyone))
 	m.HandleFunc("GET /api/v1/s/{id}/list", s.api(s.handleShareList, anyone))
+	m.HandleFunc("GET /api/v1/s/{id}/photo", s.api(s.handleSharePhoto, anyone))
 
 	// 收文件链接
 	m.HandleFunc("GET /api/v1/receive-links", s.api(s.handleReceiveLinks, loggedIn))

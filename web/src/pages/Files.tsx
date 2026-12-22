@@ -747,6 +747,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
             thumbOf={(name) => { const it = byName.get(name); return it ? thumbOf(it) : undefined; }}
             canWrite={writable} save={writable ? async (blob) => { await saveContent(join(path, pvItem.name), blob); refresh(true); } : undefined}
             progress={progress} open={(name) => { const it = byName.get(name); if (it) open(it); }}
+            photo={() => api.photo(join(path, pvItem.name))}
             qualities={() => api.videoStreams(join(path, pvItem.name)).then((r) => r.streams ?? [], () => [])}
             onClose={() => setPreview(null)} />
         </Suspense>

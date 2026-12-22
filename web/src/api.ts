@@ -84,6 +84,12 @@ export interface DupsReport {
   path: string; at: number; indexed: boolean; skipped: number; failed: number; read: boolean; unsure: number; unsure_size: number; more: number;
   groups: { size: number; files: { path: string; mtime: number; delete?: DeleteMode }[] }[];
 }
+/** 照片或视频里记录的拍摄信息，没有的项不出现。zone 是 Z 时 taken 是世界时，否则是拍摄时当地的钟点。 */
+export interface PhotoInfo {
+  taken?: string; zone?: string; make?: string; model?: string; lens?: string;
+  f_number?: number; exposure?: number; bias?: number; iso?: number; focal?: number; focal_35?: number;
+  width?: number; height?: number; gps?: { lat: number; lon: number; alt?: number };
+}
 export interface SearchHit { path: string; name: string; is_dir: boolean; size: number; mtime: string }
 export interface Tool { slug: string; name: string }
 
@@ -381,6 +387,7 @@ export const api = {
   search: (qs: string, scope: string) => call<{ hits: SearchHit[] | null; indexed: boolean }>("GET", V + "/fs/search?" + q({ q: qs, scope })),
   usage: (path: string, dir: string) => call<{ report: SpaceReport | null; task: number }>("GET", V + "/fs/usage?" + q({ path, dir })),
   usageStart: (path: string, fresh: boolean) => call<{ task: number }>("POST", V + "/fs/usage", { path, fresh }),
+  photo: (path: string) => call<PhotoInfo>("GET", V + "/fs/photo?" + q({ path })),
   dups: (path: string) => call<{ report: DupsReport | null; task: number }>("GET", V + "/fs/duplicates?" + q({ path })),
   dupsStart: (path: string, read: boolean) => call<{ task: number }>("POST", V + "/fs/duplicates", { path, read }),
   dupsRemove: (path: string, paths: string[], permanent: boolean) => call<{ failed: { path: string; error: string; trash?: boolean }[]; trashed: number[] }>("POST", V + "/fs/duplicates/remove", { path, paths, permanent }),
@@ -408,6 +415,7 @@ export const api = {
   deleteShare: (id: string) => call<unknown>("DELETE", V + "/shares/" + encodeURIComponent(id)),
   publicShare: (id: string) => call<PublicShare>("GET", V + "/s/" + encodeURIComponent(id)),
   unlockShare: (id: string, password: string) => call<unknown>("POST", V + "/s/" + encodeURIComponent(id) + "/unlock", { password }),
+  sharePhoto: (id: string, path: string) => call<PhotoInfo>("GET", V + "/s/" + encodeURIComponent(id) + "/photo?" + q({ path })),
   shareList: (id: string, path: string) => call<ShareList>("GET", V + "/s/" + encodeURIComponent(id) + "/list?" + q({ path })),
 
   // ---- 管理：用户、组、规则 ----

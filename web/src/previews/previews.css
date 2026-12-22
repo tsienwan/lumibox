@@ -330,3 +330,26 @@ button.pv-zoom:hover { background: var(--hover); color: var(--text); }
 .vs-spark { display: inline-block; vertical-align: middle; margin-right: 8px; background: var(--hover); }
 .vs-spark polyline { stroke: var(--accent); stroke-width: 1.5; stroke-linejoin: round; }
 @media (max-width: 560px) { .vs-panel { left: 8px; top: 8px; width: calc(100% - 16px); font-size: 11px; } .vs-spark { display: none; } }
+
+/* ---------- 照片信息 ---------- */
+.pv-photo { position: absolute; top: 12px; right: 12px; z-index: 4; width: 292px; max-height: calc(100% - 24px); overflow: auto; padding: 10px 14px 14px; border-radius: 18px;
+  background: var(--glass-strong); border: 1px solid var(--glass-edge); box-shadow: var(--shadow); -webkit-backdrop-filter: blur(var(--blur)); backdrop-filter: blur(var(--blur)); font-size: 13.5px; }
+.pv-photo header { display: flex; align-items: center; margin-right: -6px; }
+.pv-photo dl { display: flex; flex-direction: column; gap: 14px; margin: 8px 0 0; }
+.pv-photo dl > p { margin: 0; font-size: 12.5px; }
+.pv-photo dt { display: flex; align-items: center; gap: 7px; margin-bottom: 3px; color: var(--text-3); font-size: 12.5px; }
+.pv-photo dt svg { width: 15px; height: 15px; }
+.pv-photo dd { display: flex; flex-direction: column; gap: 2px; margin: 0 0 0 22px; line-height: 1.5; overflow-wrap: anywhere; }
+.pv-photo dd .muted { font-size: 12.5px; }
+.pv-photo dd a { display: inline-flex; align-items: center; gap: 5px; width: fit-content; color: var(--accent); }
+.pv-photo dd a svg { width: 13px; height: 13px; }
+.pv-photo .pv-center { min-height: 140px; }
+@media (min-width: 761px) {
+  .pv-image.with-info .pv-stage, .pv-image.with-info .pv-image-tools { margin-right: 304px; }
+  .pv-image.with-info:has(.pv-strip) .pv-photo { max-height: calc(100% - 110px); }
+}
+@media (max-width: 760px) {
+  /* 手机上放在图片下面，图片缩到上半部分；缩略条先收起来 */
+  .pv-image.with-info .pv-strip, .pv-image.with-info .pv-image-tools { display: none; }
+  .pv-photo { position: relative; top: auto; right: auto; flex: none; width: auto; max-height: 62%; border-radius: 20px 20px 0 0; border-width: 1px 0 0; padding: 12px 16px calc(16px + env(safe-area-inset-bottom)); }
+}
