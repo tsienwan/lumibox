@@ -293,11 +293,11 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request, u *auth.User
 	if err := s.checkPassword(r, u, g); err != nil {
 		return err
 	}
-	items, err := s.FS.List(r.Context(), g, q.Get("refresh") == "1")
+	items, missing, err := s.FS.ListPartial(r.Context(), g, q.Get("refresh") == "1")
 	if err != nil {
 		return err
 	}
-	if s.Settings.Index().AutoSync {
+	if missing == nil && s.Settings.Index().AutoSync {
 		s.Search.SyncDir(g, items)
 	}
 	vfs.SortItems(items)

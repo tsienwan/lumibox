@@ -294,3 +294,35 @@ func (m *Manager) walk(ctx context.Context, p string, it Item, fn func(string, I
 	}
 	return nil
 }
+
+// WalkDirs 从目录 root 开始逐个目录往下走，给建索引这类“要尽量走完”的调用方用：某个目录列不出来时，
+// 把原因交给 fn，然后接着走别的目录，不会因为一个存储掉线就整个停下。
+// items 是这个目录的内容（按名字排序）；listErr 不为空时它是空的或者不完整的（见 ListPartial）。
+// fn 返回要继续往下走的子项（文件会跳过）；返回错误时停止遍历。
+func (m *Manager) WalkDirs(ctx context.Context, root string, fn func(dir string, items []Item, listErr error) ([]Item, error)) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	root = Clean(root)
+	items, missing, err := m.ListPartial(ctx, root, false)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err == nil {
+		err = missing
+	}
+	SortItems(items)
+	next, err := fn(root, items, err)
+	if err != nil {
+		return err
+	}
+	for _, it := range next {
+		if !it.IsDir {
+			continue
+		}
+		if err := m.WalkDirs(ctx, path.Join(root, it.Name), fn); err != nil {
+			return err
+		}
+	}
+	return nil
+}

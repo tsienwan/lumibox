@@ -241,6 +241,14 @@ func (m *Manager) usable(mt *Mount) error {
 
 // List 列出目录：存储里的内容加上挂载树上的虚拟目录，同名时挂载点优先。
 func (m *Manager) List(ctx context.Context, p string, refresh bool) ([]Item, error) {
+	items, _, err := m.ListPartial(ctx, p, refresh)
+	return items, err
+}
+
+// ListPartial 和 List 一样，另外报告结果是不是不完整：这个目录所在的存储列不出来，但下面还挂着别的存储时，
+// 目录照样能打开，只是少了存储自己的内容，missing 就是列不出来的原因。
+// 拿列表去对账（例如更新搜索索引）的调用方要看它，不能把没列出来的当成已经删掉的。
+func (m *Manager) ListPartial(ctx context.Context, p string, refresh bool) (items []Item, missing, err error) {
 	p = Clean(p)
 	m.mu.RLock()
 	virt, isNode := m.tree.virtualChildren(p)
@@ -263,20 +271,22 @@ func (m *Manager) List(ctx context.Context, p string, refresh bool) ([]Item, err
 	if mt != nil {
 		if err := m.usable(mt); err != nil {
 			if !isNode || len(virtItems) == 0 {
-				return nil, err
+				return nil, nil, err
 			}
+			missing = err
 		} else {
 			ents, err := m.listMount(ctx, mt, inner, refresh)
 			if err != nil {
 				if !isNode {
-					return nil, err
+					return nil, nil, err
 				}
 				m.log.Warn("列目录失败", "path", p, "err", err)
+				missing = err
 			}
 			real = ents
 		}
 	} else if !isNode {
-		return nil, ErrNotFound
+		return nil, nil, ErrNotFound
 	}
 	seen := map[string]bool{}
 	out := make([]Item, 0, len(real)+len(virtItems))
@@ -289,7 +299,7 @@ func (m *Manager) List(ctx context.Context, p string, refresh bool) ([]Item, err
 			out = append(out, Item{Entry: e})
 		}
 	}
-	return out, nil
+	return out, missing, nil
 }
 
 func (m *Manager) listMount(ctx context.Context, mt *Mount, inner string, refresh bool) ([]driver.Entry, error) {

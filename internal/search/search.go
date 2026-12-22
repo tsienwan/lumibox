@@ -1,5 +1,5 @@
 // Package search 用 SQLite FTS5（trigram 分词，中文按子串匹配）给文件名建索引。
-// 来源：后台定时或手动遍历；Lumibox 自己的写操作立即更新；浏览目录时顺带校正这一层。
+// 来源：管理员手动提交的遍历任务；Lumibox 自己的写操作立即更新；浏览目录时顺带校正这一层。
 // 查询结果由调用方用 access 过滤。
 package search
 
@@ -8,7 +8,6 @@ import (
 	"database/sql"
 	"errors"
 	"path"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -98,6 +97,11 @@ func (x *Index) SyncDir(dir string, items []vfs.Item) {
 	if dir == "/" && x.Count() == 0 {
 		return
 	}
+	x.replaceDir(dir, items)
+}
+
+// replaceDir 把目录 dir 这一层的条目换成 items：新的加上，变了的更新，不在里面的连同它下面的一起删掉。
+func (x *Index) replaceDir(dir string, items []vfs.Item) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	names := map[string]bool{}
@@ -163,6 +167,8 @@ func likeEscape(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
 
+// run 执行建索引任务：逐个目录和索引对账。某个存储或子目录列不出来时记进任务的失败项、接着走别的，
+// 它原来的条目留着不动——存储只是暂时连不上，不该让它的文件从搜索里消失。
 func (x *Index) run(ctx context.Context, h *task.Handle) error {
 	var p IndexParams
 	if err := h.Params(&p); err != nil {
@@ -172,39 +178,98 @@ func (x *Index) run(ctx context.Context, h *task.Handle) error {
 	if len(roots) == 0 {
 		roots = []string{"/"}
 	}
-	start := time.Now().Unix()
-	var n int64
+	for i, ig := range p.Ignore {
+		p.Ignore[i] = path.Clean("/" + ig)
+	}
 	for _, root := range roots {
 		root = path.Clean("/" + root)
-		err := x.fs.Walk(ctx, root, func(cur string, it vfs.Item) error {
+		skip := func(cur string) bool {
 			for _, ig := range p.Ignore {
-				ig = path.Clean("/" + ig)
-				if cur == ig || strings.HasPrefix(cur, ig+"/") {
-					return vfs.ErrSkipDir
+				if under(cur, ig) {
+					return true
 				}
 			}
-			if p.Depth > 0 && strings.Count(strings.TrimPrefix(cur, root), "/") > p.Depth {
-				return vfs.ErrSkipDir
-			}
-			x.Upsert(cur, it.IsDir, it.Size, it.ModTime)
-			n++
-			h.AddDone(1, 0)
-			if n%500 == 0 {
-				h.SaveCheckpoint(strconv.FormatInt(n, 10))
-			}
-			return nil
-		})
-		if err != nil && ctx.Err() != nil {
-			return err
+			return p.Depth > 0 && strings.Count(strings.TrimPrefix(cur, root), "/") > p.Depth
 		}
+		it, err := x.fs.Stat(ctx, root)
 		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			h.Fail(root, err)
 			continue
 		}
-		// 这次遍历没碰到的旧条目说明已经不存在了。
-		x.db.Exec(`DELETE FROM search_nodes WHERE (path = ? OR substr(path, 1, ?) = ?) AND indexed_at < ?`, root, len(root)+1, strings.TrimSuffix(root, "/")+"/", start)
+		if skip(root) {
+			continue
+		}
+		x.Upsert(root, it.IsDir, it.Size, it.ModTime)
+		h.AddDone(1, 0)
+		if !it.IsDir {
+			continue
+		}
+		var failed []string // 列不出来的目录：它们下面的旧条目不能清
+		err = x.fs.WalkDirs(ctx, root, func(dir string, items []vfs.Item, listErr error) ([]vfs.Item, error) {
+			kept := items[:0]
+			for _, it := range items {
+				if !skip(path.Join(dir, it.Name)) {
+					kept = append(kept, it)
+				}
+			}
+			if listErr != nil {
+				failed = append(failed, dir)
+				h.Fail(dir, listErr)
+				for _, it := range kept {
+					x.Upsert(path.Join(dir, it.Name), it.IsDir, it.Size, it.ModTime)
+				}
+			} else {
+				x.replaceDir(dir, kept)
+			}
+			h.AddDone(int64(len(kept)), 0)
+			return kept, nil
+		})
+		if err != nil {
+			return err
+		}
+		x.dropOrphans(root, failed)
 	}
 	return nil
+}
+
+// dropOrphans 清掉 root 下面上级目录不在索引里的条目。单独更新过的文件（上传、改名之后）可能没有上级目录的记录，
+// 上级目录后来没了的话，逐层对账碰不到它们。failed 里的目录下面不清。
+func (x *Index) dropOrphans(root string, failed []string) {
+	lo, hi := below(root)
+	rs, err := x.db.Query(`SELECT path FROM search_nodes n WHERE path > ? AND path < ? AND parent <> ? AND parent <> '/'
+		AND NOT EXISTS (SELECT 1 FROM search_nodes p WHERE p.path = n.parent)`, lo, hi, root)
+	if err != nil {
+		return
+	}
+	var gone []string
+	for rs.Next() {
+		var p string
+		rs.Scan(&p)
+		if !underAny(p, failed) {
+			gone = append(gone, p)
+		}
+	}
+	rs.Close()
+	for _, p := range gone {
+		x.Remove(p)
+	}
+}
+
+// under 报告 p 是不是 dir 或者在它里面。
+func under(p, dir string) bool {
+	return dir == "/" || p == dir || strings.HasPrefix(p, dir+"/")
+}
+
+func underAny(p string, dirs []string) bool {
+	for _, d := range dirs {
+		if under(p, d) {
+			return true
+		}
+	}
+	return false
 }
 
 func b2i(b bool) int {
