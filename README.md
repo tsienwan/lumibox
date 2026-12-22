@@ -8,7 +8,7 @@
 
 The name is lumi (light) + box: a box that glows.
 
-Current version: **v0.1.38** (see [CHANGELOG.en.md](CHANGELOG.en.md)). It is a young project: until it has had an external security review, run it behind HTTPS and keep regular backups of the data directory.
+Current version: **v0.2.0** (see [CHANGELOG.en.md](CHANGELOG.en.md)). It is a young project: until it has had an external security review, run it behind HTTPS and keep regular backups of the data directory.
 
 ## Features
 
@@ -41,7 +41,7 @@ Screenshots are taken from a demo instance.
 
 ## Quick start (Docker)
 
-Official images are published to GitHub Container Registry for linux/amd64 and linux/arm64: `ghcr.io/tsienwan/lumibox:0.1.38`. The tags `0` and `latest` always point to the newest release; pin an exact version in production if you prefer to update by hand.
+Official images are published to GitHub Container Registry for linux/amd64 and linux/arm64: `ghcr.io/tsienwan/lumibox:0.2.0`. The tags `0` and `latest` always point to the newest release; pin an exact version in production if you prefer to update by hand.
 
 ```bash
 mkdir -p ~/lumibox && cd ~/lumibox
@@ -106,7 +106,7 @@ chmod +x lumibox_linux_amd64
 
 An update downloads the program for this platform and its signature (`.sig`) from the release, verifies the signature with the release public key compiled into the build, and checks that the program reports the version shown on the release page. Only then is it placed under `update/` in the data directory, and the service stops gracefully and switches over in place. The original program file is never modified: on every start the original program re-verifies the new version and hands over to it, so a recreated container still runs the updated version. If the new version fails to start, it is discarded on the next start and the previous version keeps running. The data directory must allow executing programs (not mounted `noexec`).
 
-When a new version changes the database schema, it first saves a copy of the database under `snapshots/` in the data directory (the latest 3 are kept, also when you update by changing the image), and doesn't upgrade if the copy can't be written. If the new version changed the schema but never started successfully, going back to the previous version restores that copy automatically, and the database that didn't work is kept as `lumibox.db.failed-…`. Once a new version has been running, going back does not restore anything automatically, because the copy lacks everything since: stop the service, delete `lumibox.db`, `lumibox.db-wal` and `lumibox.db-shm` (save them elsewhere first), copy the snapshot taken before the upgrade to `lumibox.db`, and start again.
+When a new version changes the database schema, it first saves a copy of the database under `snapshots/` in the data directory (the latest 3 are kept, also when you update by changing the image), and doesn't upgrade if the copy can't be written. If the new version changed the schema but never started successfully, going back to the previous version (v0.2.0 or later) restores that copy automatically, and the database that didn't work is kept as `lumibox.db.failed-…`. Once a new version has been running, going back does not restore anything automatically, because the copy lacks everything since: stop the service, delete `lumibox.db`, `lumibox.db-wal` and `lumibox.db-shm` (save them elsewhere first), copy the snapshot taken before the upgrade to `lumibox.db`, and start again.
 
 Only official release builds update themselves (Linux and macOS). Self-built binaries, development builds and Windows can check for updates but must be replaced by hand. After an update, hard-refresh pages that are already open (`Ctrl+F5`).
 

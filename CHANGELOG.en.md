@@ -4,6 +4,42 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.2.0
+
+### New
+
+- **Trash**: deleting files on local folders, SFTP, FTP, SMB and WebDAV no longer removes them for good. They go to the trash first, where you can restore them, delete them permanently or empty everything; they are cleaned up after 30 days by default (configurable). If you delete something by mistake, undo it right from the message that follows. Object storage has to copy a file in full to move it, so its trash is off by default and can be turned on in the storage's settings; drives with their own trash keep using that. The confirmation says whether files go to the trash or can't be recovered, and if a file can't be moved to the trash you get an error and nothing is deleted.
+- **Upload links**: give someone a link and they can upload to a folder you choose, no account needed. Set a password, expiry, largest file size, total count and size, and accepted types. Uploaders can't see what's in the folder; files with the same name are renamed, never overwritten. Manage them under Share → Receive, or create one from a folder's menu.
+- **Schedules**: sync a folder one way to another storage, back up Lumibox to a storage (keeping the latest few), or rebuild the search index at set times, or run any of them by hand. Sync only adds and updates by default; if you also want extra files in the destination removed, they only go to the trash, a cap limits how many can be removed at once, and nothing is removed when the source is empty or offline.
+- **Activity**: admins can see who did what and when, and whether it came from the web, an API token, an AI client or WebDAV (sign-ins, file changes, shares, users and permissions, storages, settings). It can be filtered and is kept for 180 days by default. Passwords, tokens and links are never recorded.
+- **Notifications**: storage down or back, failed tasks, finished offline downloads, files received through a link, and repeated failed sign-ins can be sent to a webhook, Telegram, Feishu or email, each with its own switch. Set them up in Settings → Notifications.
+- **Alternate addresses**: open the same site from several addresses, for example through a relay for places with a poor connection. Register up to 10 with `-alt-urls` or the `LUMIBOX_ALT_URLS` environment variable; each must be https and use the public address's domain or a subdomain of it. You sign in once per address, and passkeys work on all of them.
+- **Snapshot before upgrades**: when a new version changes the database schema, a copy of the database is saved under `snapshots/` in the data directory first (the latest 3 are kept). If a future version changes the schema but fails to start, going back to this one restores the copy automatically.
+
+### Improved
+
+- Rebuilding the search index is about ten times faster: 20,000 files take 0.6 seconds instead of 6, or 0.1 when nothing changed. Browsing folders with many files is lighter too.
+- Storages that failed to load retry on their own; you no longer need to disable and enable them.
+
+### Security
+
+- **Locked vaults can no longer be bypassed**: with idle auto-lock on, an admin who knew a path could still copy, rename, delete or share files inside a locked encrypted storage, and copying a parent folder as a regular user skipped the check too. All of these now require unlocking first.
+
+### Fixed
+
+- One failing storage (an expired drive sign-in, for example) stopped indexing, so nothing after it could be found in search. It is now skipped and listed among the task's failures while the others are indexed, and its existing search results stay.
+- After deleting a folder with Chinese characters in its name, the files in it stayed in search results.
+- Searching inside a folder could miss files when there were too many matches elsewhere.
+- Resuming an upload after a refresh, or uploading the same file from two tabs, could crash the program; finishing twice wrote the file twice; and slow uploads of large files were cleaned up after a day.
+- Admin requests did more and more repeated identity checks the longer the program ran.
+- The single sign-on callback URL shown in Settings had an extra part, so sign-in failed if you registered it as shown.
+- A few error messages always appeared in Chinese in the English interface.
+
+### Before you upgrade
+
+- The first start upgrades the database automatically and your data keeps working. v0.1.38 and earlier don't recognize the new schema and don't restore the snapshot on their own: to go back, put the copy from `snapshots/` in place by hand as described under Updates in the README.
+- API change: `/api/v1/fs/remove` and the MCP `delete` tool now move files to the trash first; add `"permanent": true` to the API call to delete for good.
+
 ## v0.1.38
 
 - **Faster to open**: the page's scripts and styles are now compressed with Brotli, so the first visit (and the first one after each upgrade) downloads about 20% less. The components for HEIC images and PDF previews are smaller too; HEIC decoding is down by about a quarter. This applies over HTTPS; plain `http://` with an IP address still uses gzip.
