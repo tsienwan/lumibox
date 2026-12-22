@@ -38,13 +38,13 @@ export function worstMode(modes: (DeleteMode | "" | undefined)[]): DeleteMode {
 }
 
 /** 删除一批文件（一次最多 1000 个，分几次提交），返回真正删掉的。 */
-export async function removeFiles(paths: string[], permanent: boolean, goTrash: () => void): Promise<string[]> {
+export async function removeFiles(paths: string[], permanent: boolean, goTrash: () => void, remove = api.remove): Promise<string[]> {
   const gone: string[] = [], failed: { path: string; error: string }[] = [];
   let trashed = 0;
   try {
     for (let i = 0; i < paths.length; i += 1000) {
       const part = paths.slice(i, i + 1000);
-      const r = await api.remove(part, permanent);
+      const r = await remove(part, permanent);
       failed.push(...r.failed);
       trashed += r.trashed.length;
       const bad = new Set(r.failed.map((f) => f.path));
@@ -72,9 +72,9 @@ export function ReportState({ at, note, running, text }: { at: number; note?: Re
   );
 }
 
-export function RerunButton({ running, onRun, onCancel }: { running: boolean; onRun: () => void; onCancel: () => void }) {
+export function RerunButton({ running, onRun, onCancel, label }: { running: boolean; onRun: () => void; onCancel: () => void; label?: string }) {
   const t = useT();
   return running
-    ? <button className="btn" onClick={onCancel}>{t("停止统计")}</button>
-    : <button className="btn" onClick={onRun}><RefreshCw />{t("重新统计")}</button>;
+    ? <button className="btn" onClick={onCancel}>{t("停止")}</button>
+    : <button className="btn" onClick={onRun}><RefreshCw />{label ?? t("重新统计")}</button>;
 }

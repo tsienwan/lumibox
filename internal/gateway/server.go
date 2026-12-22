@@ -158,6 +158,7 @@ func New(cfg Config, d Deps) *Server {
 	d.Tasks.Register(kindTrash, 1, s.runEmptyTrash)
 	d.Tasks.Register(kindBackup, 1, s.runBackup)
 	d.Tasks.Register(kindUsage, 2, s.runUsage)
+	d.Tasks.Register(kindDups, 1, s.runDups)
 	if d.Transfer != nil {
 		d.Transfer.RegisterSync(d.Tasks, s.syncer())
 	}
@@ -255,6 +256,9 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/fs/search", s.apiT(s.handleSearch, viewer, withToken))
 	m.HandleFunc("GET /api/v1/fs/usage", s.api(s.handleUsage, loggedIn))
 	m.HandleFunc("POST /api/v1/fs/usage", s.api(s.handleUsageStart, loggedIn))
+	m.HandleFunc("GET /api/v1/fs/duplicates", s.api(s.handleDups, loggedIn))
+	m.HandleFunc("POST /api/v1/fs/duplicates", s.api(s.handleDupsStart, loggedIn))
+	m.HandleFunc("POST /api/v1/fs/duplicates/remove", s.api(s.logged("file.delete", s.handleDupsRemove), loggedIn))
 	m.HandleFunc("POST /api/v1/fs/offline", s.apiT(s.logged("file.offline", s.handleOffline), loggedIn, withToken))
 	m.HandleFunc("PUT /api/v1/fs/offline/torrent", s.apiT(s.logged("file.offline", s.handleOfflineTorrent), loggedIn, withToken))
 	m.HandleFunc("GET /api/v1/fs/offline/tools", s.apiT(s.handleOfflineTools, loggedIn, withToken))

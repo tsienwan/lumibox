@@ -91,6 +91,12 @@ func (a *Alias) real(p string) (string, error) {
 	return path.Join(t, rest), nil
 }
 
+// Target 实现 driver.Pointer。
+func (a *Alias) Target(obj driver.Ref) string {
+	r, _ := a.real(obj.Path)
+	return r
+}
+
 func (a *Alias) writable(p string) (string, error) {
 	if a.readOnly {
 		return "", errors.New("这个存储是只读的")

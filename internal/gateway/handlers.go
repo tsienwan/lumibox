@@ -457,19 +457,12 @@ func (s *Server) handleRemove(w http.ResponseWriter, r *http.Request, u *auth.Us
 		}
 		targets = append(targets, g)
 	}
-	type failure struct {
-		Path  string `json:"path"`
-		Error string `json:"error"`
-		// Trash 表示是没能移进回收站：原来的文件没有动，可以改成彻底删除。
-		Trash bool `json:"trash,omitempty"`
-	}
-	failed, trashed := []failure{}, []int64{}
+	failed, trashed := []removeFailure{}, []int64{}
 	e := note(r)
 	for _, g := range targets {
 		id, err := s.deletePath(r.Context(), u, g, in.Permanent)
 		if err != nil {
-			var me *trash.MoveError
-			failed = append(failed, failure{access.Strip(u, g), err.Error(), errors.As(err, &me)})
+			failed = append(failed, failureOf(u, g, err))
 			continue
 		}
 		e.Targets = append(e.Targets, g)
@@ -478,8 +471,21 @@ func (s *Server) handleRemove(w http.ResponseWriter, r *http.Request, u *auth.Us
 		}
 	}
 	noteDeleted(e, len(trashed))
-	s.usageDeleted(e.Targets)
+	s.reportsDeleted(e.Targets)
 	return writeJSON(w, map[string]any{"failed": failed, "trashed": trashed})
+}
+
+// removeFailure 是没有删掉的一项。
+type removeFailure struct {
+	Path  string `json:"path"`
+	Error string `json:"error"`
+	// Trash 表示是没能移进回收站：原来的文件没有动，可以改成彻底删除。
+	Trash bool `json:"trash,omitempty"`
+}
+
+func failureOf(u *auth.User, g string, err error) removeFailure {
+	var me *trash.MoveError
+	return removeFailure{access.Strip(u, g), err.Error(), errors.As(err, &me)}
 }
 
 func checkName(n string) error {

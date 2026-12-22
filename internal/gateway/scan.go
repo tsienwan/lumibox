@@ -27,6 +27,8 @@ type treeItem struct {
 	IsDir  bool
 	Size   int64 // 不知道大小时是 0
 	MTime  int64 // 秒
+	Live   bool  // 是刚从存储里列出来的，不是索引里的；下面两项这时才有
+	ID     string
 	Hashes map[string]string
 }
 
@@ -127,7 +129,7 @@ func (s *Server) scanLevel(ctx context.Context, sc *treeScan, d string) error {
 		if !s.sees(sc, d, it.Name) {
 			continue
 		}
-		if err := sc.each(treeItem{Dir: d, Name: it.Name, IsDir: it.IsDir, Size: max(0, it.Size), MTime: unixOf(it.ModTime), Hashes: it.Hashes}); err != nil {
+		if err := sc.each(treeItem{Dir: d, Name: it.Name, IsDir: it.IsDir, Size: max(0, it.Size), MTime: unixOf(it.ModTime), Live: true, ID: it.ID, Hashes: it.Hashes}); err != nil {
 			return err
 		}
 		if it.IsDir {

@@ -98,6 +98,9 @@ func toEntry(fi fs.FileInfo) driver.Entry {
 	return e
 }
 
+// OSInfo 实现 driver.OSFile（跟随符号链接）。
+func (l *Local) OSInfo(obj driver.Ref) (fs.FileInfo, error) { return l.root.Stat(rel(obj.Path)) }
+
 // List 列出目录。
 func (l *Local) List(_ context.Context, dir driver.Ref) ([]driver.Entry, error) {
 	f, err := l.root.Open(rel(dir.Path))

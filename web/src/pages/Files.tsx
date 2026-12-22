@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import {
   ArrowDown, ArrowLeft, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, Folder, Plus, X, CircleAlert, ClipboardCopy, ClipboardPaste, Copy, CloudDownload, Download, Ellipsis, ExternalLink, Eye, FileArchive, FolderInput, FolderOpen, FolderDown,
   FolderPlus, FolderUp, House, LayoutGrid, Lock, Link as LinkIcon, List as ListIcon, LoaderCircle, LogIn, Pencil, PencilLine, RefreshCw, Search, Share2,
-  ChartPie, ImagePlus, Inbox, Info, ListChecks, Scissors, Settings2, Trash2, Upload, UploadCloud,
+  ChartPie, CopyMinus, ImagePlus, Inbox, Info, ListChecks, Scissors, Settings2, Trash2, Upload, UploadCloud,
 } from "lucide-react";
 import { DetailsDialog } from "./files/DetailsDialog";
 import { api, archiveURL, hasThumb, saveContent, signedURL, thumbURL, type ApiError, type Item, type ListReply, type SearchHit } from "../api";
@@ -17,6 +17,7 @@ import { ShareDialog } from "../components/ShareDialog";
 import { BatchRenameDialog, CopyMoveDialog, DecompressDialog, DeleteDialog, NameDialog, OfflineDialog, TransferConfirm, UnlockForm, VaultUnlockForm } from "./files/dialogs";
 import { useVaultIdle } from "./files/vault";
 import { UsageDialog } from "./files/UsageDialog";
+import { DupsDialog } from "./files/DupsDialog";
 import { DRAG_TYPE, setClip, useClip } from "./files/clipboard";
 import { ArchiveView } from "./files/ArchiveView";
 import { canPickFolder, collectDrop, fromDirInput, useUploadsContext, type PendingFile } from "./files/uploads";
@@ -39,7 +40,7 @@ type Dialog =
   | { kind: "mkdir" } | { kind: "rename"; item: Item } | { kind: "delete"; names: string[] }
   | { kind: "copy" | "move" | "batch"; names: string[] } | { kind: "share"; names: string[]; self?: boolean } | { kind: "receive"; path: string } | { kind: "offline" }
   | { kind: "decompress"; name: string } | { kind: "archive"; item: Item } | { kind: "details"; item: Item } | { kind: "keys" } | { kind: "storage"; path: string; mode: "edit" | "icon" }
-  | { kind: "usage"; path: string }
+  | { kind: "usage" | "dups"; path: string }
   | { kind: "xfer"; mode: "copy" | "move"; from: string; names: string[]; to: string; fromClip?: boolean };
 
 interface ArchivePreview { archive: string; item: Item; inner: string; siblings: Item[]; innerDir: string }
@@ -304,9 +305,10 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
     e.preventDefault();
     setCtx({ x: e.clientX, y: e.clientY, names: [] });
   };
-  // 对一个目录的整理：看看什么占了空间。都是后台任务，访客没有。
+  // 对一个目录的整理：看看什么占了空间，找出重复的文件。都是后台任务，访客没有。
   const cleanupItems = (dir: string): CtxItem[] => (guest || !data ? [] : [
     { label: t("占用分析"), icon: <ChartPie />, onClick: () => setDialog({ kind: "usage", path: dir }) },
+    { label: t("找重复文件"), icon: <CopyMinus />, onClick: () => setDialog({ kind: "dups", path: dir }) },
   ]);
   const dirMenuItems = (): CtxItem[] => {
     const out: CtxItem[] = [];
@@ -795,6 +797,8 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
       {dialog?.kind === "receive" && <ReceiveDialog path={dialog.path} onClose={() => setDialog(null)} />}
       {dialog?.kind === "usage" && <UsageDialog path={dialog.path} days={data?.trash_days} onClose={() => setDialog(null)} onChanged={() => refresh(true)}
         goTrash={() => nav("/@trash")} onOpen={(dir, focus) => { setDialog(null); nav(urlFromPath(dir), focus ? { state: { focus } } : undefined); }} />}
+      {dialog?.kind === "dups" && <DupsDialog path={dialog.path} days={data?.trash_days} onClose={() => setDialog(null)} onChanged={() => refresh(true)}
+        goTrash={() => nav("/@trash")} onOpen={(dir, focus) => { setDialog(null); nav(urlFromPath(dir), { state: { focus } }); }} />}
       {dialog?.kind === "offline" && <OfflineDialog dir={path} goTasks={goTasks} onClose={() => { setDialog(null); watchTasks(); }} />}
       {dialog?.kind === "decompress" && <DecompressDialog path={join(path, dialog.name)} dir={path} goTasks={goTasks} onClose={() => { setDialog(null); watchTasks(); }} />}
       {dialog?.kind === "archive" && (

@@ -129,7 +129,7 @@ export function Select({ value, onChange, children, className = "", id, disabled
       </button>
       {open && pos && createPortal(
         <div ref={list} id={listId} role="listbox" className={"lb-select-pop" + (pos.up ? " up" : "")}
-          style={{ left: Math.max(8, Math.min(pos.left, innerWidth - Math.max(pos.width, 160) - 8)), top: pos.up ? undefined : pos.top, bottom: pos.up ? innerHeight - pos.top : undefined, minWidth: pos.width, maxHeight: pos.maxH }}
+          style={{ left: Math.max(8, Math.min(pos.left, innerWidth - Math.max(pos.width, 160) - 8)), top: pos.up ? undefined : pos.top, bottom: pos.up ? innerHeight - pos.top : undefined, minWidth: pos.width, maxWidth: Math.max(pos.width, innerWidth - pos.left - 8), maxHeight: pos.maxH }}
           onMouseDown={(e) => e.preventDefault()}>
           {opts.map((o, i) => (
             <div key={o.value + ":" + i} id={`${listId}-${i}`} data-i={i} role="option" aria-selected={o.value === cur} aria-disabled={o.disabled || undefined}

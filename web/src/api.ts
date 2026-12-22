@@ -79,6 +79,11 @@ export interface SpaceReport {
   dirs: { name: string; size: number; files: number }[];
   top: { path: string; size: number; mtime: number; delete?: DeleteMode }[];
 }
+/** 找重复文件的结果：每组内容一样；unsure 是大小和别的一样、但没有能比较的校验值的文件数。 */
+export interface DupsReport {
+  path: string; at: number; indexed: boolean; skipped: number; failed: number; read: boolean; unsure: number; unsure_size: number; more: number;
+  groups: { size: number; files: { path: string; mtime: number; delete?: DeleteMode }[] }[];
+}
 export interface SearchHit { path: string; name: string; is_dir: boolean; size: number; mtime: string }
 export interface Tool { slug: string; name: string }
 
@@ -376,6 +381,9 @@ export const api = {
   search: (qs: string, scope: string) => call<{ hits: SearchHit[] | null; indexed: boolean }>("GET", V + "/fs/search?" + q({ q: qs, scope })),
   usage: (path: string, dir: string) => call<{ report: SpaceReport | null; task: number }>("GET", V + "/fs/usage?" + q({ path, dir })),
   usageStart: (path: string, fresh: boolean) => call<{ task: number }>("POST", V + "/fs/usage", { path, fresh }),
+  dups: (path: string) => call<{ report: DupsReport | null; task: number }>("GET", V + "/fs/duplicates?" + q({ path })),
+  dupsStart: (path: string, read: boolean) => call<{ task: number }>("POST", V + "/fs/duplicates", { path, read }),
+  dupsRemove: (path: string, paths: string[], permanent: boolean) => call<{ failed: { path: string; error: string; trash?: boolean }[]; trashed: number[] }>("POST", V + "/fs/duplicates/remove", { path, paths, permanent }),
   offline: (urls: string[], dst: string, tool: string) => call<{ tasks: number[] }>("POST", V + "/fs/offline", { urls, dst, tool }),
   offlineTorrent: (file: File, dst: string, tool: string) => callRaw<{ task: number }>("PUT", V + "/fs/offline/torrent?" + q({ dst, tool, name: file.name }), file),
   offlineTools: () => call<Tool[] | null>("GET", V + "/fs/offline/tools"),
