@@ -77,7 +77,15 @@ func (x *Index) Upsert(p string, isDir bool, size int64, mtime time.Time) {
 // Remove 删除一项及其下所有条目（删除、改名、移动之后调用）。
 func (x *Index) Remove(p string) {
 	p = path.Clean("/" + p)
-	x.db.Exec(`DELETE FROM search_nodes WHERE path = ? OR substr(path, 1, ?) = ?`, p, len(p)+1, p+"/")
+	lo, hi := below(p)
+	x.db.Exec(`DELETE FROM search_nodes WHERE path = ? OR (path > ? AND path < ?)`, p, lo, hi)
+}
+
+// below 返回 p 下面所有路径所在的区间（不含两端）：以“p/”开头的字符串都排在“p/”和“p0”之间（0 紧跟在 / 后面）。
+// 用区间比较能走路径的索引；按前缀截取比较要扫全表，而且 SQLite 按字符截取，含中文的路径长度对不上。
+func below(p string) (lo, hi string) {
+	p = strings.TrimSuffix(p, "/")
+	return p + "/", p + "0"
 }
 
 // SyncDir 浏览目录时顺带校正：把这一层的条目替换成刚列出来的结果（只在索引里已有这个目录的记录时才做，避免把整棵树都塞进来）。
