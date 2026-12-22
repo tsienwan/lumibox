@@ -47,6 +47,11 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request, u *auth.Use
 			return err
 		}
 	}
+	return s.serveThumb(w, r, g)
+}
+
+// serveThumb 发出全局路径 g 的缩略图；调用方已经判定过能读。
+func (s *Server) serveThumb(w http.ResponseWriter, r *http.Request, g string) error {
 	it, err := s.FS.Stat(r.Context(), g)
 	if err != nil {
 		return err

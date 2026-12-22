@@ -97,6 +97,11 @@ export interface Task {
   creator?: string;
 }
 
+/** 一个分享的访问记录：items 新的在前，days 只有有人来过的日子；keep 是保留天数，0 表示不清理。 */
+export interface ShareVisits {
+  items: { at: number; ip: string; from: "self" | "lan" | "wan"; action: "open" | "view" | "download"; path?: string }[];
+  days: { day: string; visits: number; downloads: number }[]; today: string; keep: number;
+}
 export interface Share {
   id: string; creator?: string; paths: string[]; has_password: boolean; expires_at: number; max_access: number; accessed: number;
   allow_download: boolean; allow_preview: boolean; proxy: boolean; remark: string; disabled: boolean; created_at: number; valid: boolean;
@@ -405,6 +410,7 @@ export const api = {
   shares: (all = false) => call<Share[] | null>("GET", V + "/shares" + (all ? "?all=1" : "")),
   createShare: (s: ShareInput) => call<Share>("POST", V + "/shares", s),
   updateShare: (id: string, s: ShareInput) => call<Share>("PUT", V + "/shares/" + encodeURIComponent(id), s),
+  shareVisits: (id: string) => call<ShareVisits>("GET", V + "/shares/" + encodeURIComponent(id) + "/visits"),
   receiveLinks: (all = false) => call<{ items: ReceiveLink[] }>("GET", V + "/receive-links" + (all ? "?all=1" : "")),
   saveReceive: (id: string, v: ReceiveInput) => call<ReceiveLink>(id ? "PUT" : "POST", V + "/receive-links" + (id ? "/" + encodeURIComponent(id) : ""), v),
   deleteReceive: (id: string) => call<unknown>("DELETE", V + "/receive-links/" + encodeURIComponent(id)),

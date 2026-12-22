@@ -52,8 +52,11 @@ const mergeWithin = 10 * time.Minute
 // Store 读写操作记录。
 type Store struct {
 	Days func() int // 保留天数，0 表示不清理
-	db   *sql.DB
-	log  *slog.Logger
+	// Cleaned 在清理之后调用，让跟着同一个保留期的别的记录（分享的访问记录）也清掉 before 之前的。
+	Cleaned func(before time.Time)
+
+	db  *sql.DB
+	log *slog.Logger
 
 	mu     sync.Mutex
 	recent map[string]*recent
@@ -212,7 +215,11 @@ func (s *Store) Clean() {
 	if days <= 0 {
 		return
 	}
-	if _, err := s.db.Exec(`DELETE FROM events WHERE at < ?`, time.Now().AddDate(0, 0, -days).Unix()); err != nil {
+	before := time.Now().AddDate(0, 0, -days)
+	if _, err := s.db.Exec(`DELETE FROM events WHERE at < ?`, before.Unix()); err != nil {
 		s.log.Warn("清理过期的操作记录失败", "err", err)
+	}
+	if s.Cleaned != nil {
+		s.Cleaned(before)
 	}
 }

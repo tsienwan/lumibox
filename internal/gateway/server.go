@@ -144,6 +144,11 @@ func New(cfg Config, d Deps) *Server {
 		s.Activity = activity.New(d.DB, d.Log)
 	}
 	s.Activity.Days = func() int { return d.Settings.Activity().Days }
+	s.Activity.Cleaned = func(before time.Time) {
+		if err := s.Shares.CleanLog(before); err != nil {
+			s.Log.Warn("清理过期的分享访问记录失败", "err", err)
+		}
+	}
 	if s.Notify == nil {
 		s.Notify = notify.New(context.Background(), d.Settings, d.Secrets, cfg.PublicURL, d.Log)
 	}
@@ -289,6 +294,7 @@ func (s *Server) routes() {
 	// 分享
 	m.HandleFunc("GET /api/v1/shares", s.apiT(s.handleShares, loggedIn, withToken))
 	m.HandleFunc("POST /api/v1/shares", s.apiT(s.logged("share.create", s.handleShareCreate), loggedIn, withToken))
+	m.HandleFunc("GET /api/v1/shares/{id}/visits", s.apiT(s.handleShareVisits, loggedIn, withToken))
 	m.HandleFunc("PUT /api/v1/shares/{id}", s.apiT(s.logged("share.update", s.handleShareUpdate), loggedIn, withToken))
 	m.HandleFunc("DELETE /api/v1/shares/{id}", s.apiT(s.logged("share.delete", s.handleShareDelete), loggedIn, withToken))
 	m.HandleFunc("GET /api/v1/s/{id}", s.api(s.handleShareInfo, anyone))

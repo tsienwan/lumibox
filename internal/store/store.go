@@ -404,6 +404,26 @@ var migrations = []string{
 	UPDATE play_progress SET parent = rtrim(rtrim(path, replace(path, '/', '')), '/');
 	UPDATE play_progress SET parent = '/' WHERE parent = '';
 	CREATE INDEX play_progress_parent ON play_progress(parent);`,
+
+	// 19：分享的访问记录（每个分享只留最近的一些）和每天的合计，都按操作记录的保留期清理
+	`CREATE TABLE share_log (
+		id       INTEGER PRIMARY KEY,
+		share_id TEXT NOT NULL REFERENCES shares(id) ON DELETE CASCADE,
+		at       INTEGER NOT NULL,
+		ip       TEXT NOT NULL,
+		origin   TEXT NOT NULL,
+		action   TEXT NOT NULL,
+		path     TEXT NOT NULL
+	);
+	CREATE INDEX share_log_share ON share_log(share_id, id);
+	CREATE INDEX share_log_at ON share_log(at);
+	CREATE TABLE share_days (
+		share_id  TEXT NOT NULL REFERENCES shares(id) ON DELETE CASCADE,
+		day       TEXT NOT NULL,
+		visits    INTEGER NOT NULL DEFAULT 0,
+		downloads INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (share_id, day)
+	) WITHOUT ROWID;`,
 }
 
 // Open 打开（必要时创建）数据库并执行未执行过的迁移；要改结构时先留一份快照（见 snapshot.go）。

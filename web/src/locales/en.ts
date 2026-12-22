@@ -1,6 +1,31 @@
 // 英文词典：键是中文原文。带 {名字} 的是模板，服务端发来的已经填好值的句子也会按模板翻译。
 // 用 go run ./tools/i18n 检查有没有漏。
 export default {
+  // 分享的访问记录和二维码
+  "二维码": "QR code",
+  "{link} 的二维码": "QR code for {link}",
+  "用手机扫一下就能打开。": "Scan with a phone to open the link.",
+  "用手机扫一下就能打开，打开后还要输入密码。": "Scan with a phone to open the link. The password is still needed.",
+  "存成图片": "Save as image",
+  "图片没有存下来": "The image couldn't be saved",
+  "分享详情": "Share details",
+  "访问记录": "Visits",
+  "本机": "This server",
+  "局域网": "Local network",
+  "外网": "Internet",
+  "来过 {n} 人次": "{n} visits",
+  "来过 {n} 人次，最多 {max}": "{n} of {max} visits",
+  "访问": "Visits",
+  "还没有人来过": "No visits yet",
+  "打开了分享": "Opened the share",
+  "看了 {name}": "Viewed {name}",
+  "下载了 {name}": "Downloaded {name}",
+  "同一个地址半小时内反复看同一个文件只记一次。最多留最近 500 条，和操作记录一样保留 {n} 天。": "Repeated views of a file from one address within half an hour count once. The latest 500 entries are kept, for {n} days like the activity log.",
+  "同一个地址半小时内反复看同一个文件只记一次。最多留最近 500 条。": "Repeated views of a file from one address within half an hour count once. The latest 500 entries are kept.",
+  "{title}，最近 {days} 天共 {n} 次": "{title}: {n} in the last {days} days",
+  "{day}：{n} 次": "{day}: {n}",
+  "最近 {n} 天": "Last {n} days",
+  "{action}：{name}": "{action}: {name}",
   // 键盘
   "移到旁边一项（左右用在网格里）": "Next item (← → in grid view)",
   "到开头、结尾，翻一页": "Start, end, or a page at a time",

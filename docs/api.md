@@ -135,7 +135,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | `GET /t/<路径>?v=<大小>-<修改时间>` | **令牌**。图片的缩略图（JPEG，长边 320 像素），权限和 `/d/` 一样。不能生成缩略图的文件返回 415，`code` 为 `unsupported` |
 | `POST /api/v1/fs/zip` | **令牌**。打包下载的第一步：`{paths:[路径]}`（最多 1000 项）→ `{url, name, files, size, skipped}`。服务器按当前权限把要打包的内容走一遍：选中的项本身看不见、被隐藏、不能读，或者它所在的目录、它自己（目录时）设了密码没解锁，整个请求失败（403，没解锁时 `code` 为 `password_required`）；往下走时，隐藏的和看不见的项直接略过，没有下载权限的文件和没解锁的密码目录不打进包里，计入 `skipped`。超过 10000 个文件和目录，或者文件总大小超过 20 GiB 时返回 413，`code` 为 `too_large`。`url` 5 分钟内有效，只给同一个用户（或访客）用 |
 | `GET /api/v1/fs/zip/{id}` | **令牌**。打包下载的第二步：用同一个身份重新判定一遍，然后边读边写 zip（`application/zip`，作为附件下载）。目录在包里以 `/` 结尾；小于 16 MiB 且不是已压缩格式的文件用 Deflate 压缩，其余原样存入。个别文件打不开时跳过，并在包末尾附上 `未能打包的文件.txt`；读到一半出错或客户端断开时中断连接 |
-| `GET /sd/<分享编号>/<分享内路径>` | 分享里的下载 |
+| `GET /sd/<分享编号>/<分享内路径>` | 分享里的下载；`download=1` 当作附件，`thumb=1` 是图片的缩略图 |
 | `/dav/…` | WebDAV（用户名 + 应用密码）。和 API 令牌一样只能走 HTTPS：明文连接上一律返回 403，并且不要求认证（客户端不会弹框让人把密码填进明文连接） |
 
 ## 任务（登录）
@@ -154,6 +154,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | --- | --- | --- |
 | GET | `/shares?all=1` | **令牌**。自己的分享（管理员加 `all=1`）：`[{id,creator,paths,has_password,expires_at,max_access,accessed,allow_download,allow_preview,proxy,remark,disabled,created_at,valid}]` |
 | POST | `/shares` | **令牌**。`{id?, paths, password?, expires_at, max_access, allow_download, allow_preview, proxy, remark}` → 分享；`password` 不传或为 null 表示不设 |
+| GET | `/shares/{id}/visits` | **令牌**。访问记录，只有创建的人和管理员能看 → `{items:[{at,ip,from,action,path}], days:[{day,visits,downloads}], today, keep}`；`from` 是 self（本机）、lan（局域网）、wan（外网），`action` 是 open、view、download，`path` 是分享内的路径；`days` 只有有人来过的日子，`keep` 是保留天数（0 表示不清理） |
 | PUT | `/shares/{id}` | **令牌**。同上；`password` 为 null 表示不修改，空字符串表示去掉 |
 | DELETE | `/shares/{id}` | **令牌**。|
 | GET | `/s/{id}` | 公开：`{id, has_password, unlocked, expires_at, allow_download, allow_preview, creator, title}`，失效时 404 |

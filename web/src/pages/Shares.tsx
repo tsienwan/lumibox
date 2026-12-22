@@ -1,9 +1,13 @@
 // 我的分享（管理员可以看全部）：状态、访问次数、到期时间；可以修改、删除、复制链接。
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { CircleAlert, Link2, Lock, Pencil, Plus, Share2, Trash2 } from "lucide-react";
+import { CircleAlert, History, Link2, Lock, Pencil, Plus, QrCode, Share2, Trash2 } from "lucide-react";
 import { api, shareLink, type Share } from "../api";
 import { useT } from "../i18n";
+import { baseName } from "../paths";
+import { QRDialog } from "../components/QR";
+import { RowActions } from "../components/RowActions";
+import { ShareDetails } from "../components/ShareDetails";
 import { ShareDialog } from "../components/ShareDialog";
 import { ReceiveLinks } from "./ReceiveLinks";
 import { Confirm, Empty, PageHead, Pills, copyText, fmtUnix, toast } from "../components/ui";
@@ -38,6 +42,8 @@ function SentShares({ all }: { all: boolean }) {
   const [err, setErr] = useState("");
   const [editing, setEditing] = useState<Share | null>(null);
   const [deleting, setDeleting] = useState<Share | null>(null);
+  const [opened, setOpened] = useState<Share | null>(null);
+  const [qr, setQR] = useState<Share | null>(null);
   const reload = useCallback(() => {
     api.shares(all).then((l) => { setList(l ?? []); setErr(""); }, (e) => setErr((e as Error).message));
   }, [all]);
@@ -79,7 +85,7 @@ function SentShares({ all }: { all: boolean }) {
                       <div className="col" style={{ gap: 2, minWidth: 0 }}>
                         <span className="row" style={{ gap: 6, minWidth: 0 }}>
                           {s.has_password && <Lock className="ic-inline" aria-label={t("有密码")} />}
-                          <b className="ellipsis mono" title={s.paths.join("\n")}>{s.paths[0]}{s.paths.length > 1 ? " " + t("等 {n} 项", { n: s.paths.length }) : ""}</b>
+                          <button className="link ellipsis mono" title={s.paths.join("\n")} onClick={() => setOpened(s)}>{s.paths[0]}{s.paths.length > 1 ? " " + t("等 {n} 项", { n: s.paths.length }) : ""}</button>
                         </span>
                         <span className="muted mono ellipsis" style={{ fontSize: 12 }}>/@s/{s.id}{s.remark ? " · " + s.remark : ""}</span>
                       </div>
@@ -89,11 +95,13 @@ function SentShares({ all }: { all: boolean }) {
                     <td className="hide-sm num">{s.max_access ? `${s.accessed} / ${s.max_access}` : s.accessed}</td>
                     <td className="hide-sm num">{s.expires_at ? fmtUnix(s.expires_at) : t("不限")}</td>
                     <td className="right">
-                      <span className="row" style={{ gap: 4, justifyContent: "flex-end" }}>
-                        <button className="icon-btn sm" onClick={() => copyText(shareLink(s.id), t("已复制链接"))} aria-label={t("复制链接")} title={t("复制链接")}><Link2 /></button>
-                        <button className="icon-btn sm" onClick={() => setEditing(s)} aria-label={t("修改")} title={t("修改")}><Pencil /></button>
-                        <button className="icon-btn sm" onClick={() => setDeleting(s)} aria-label={t("删除")} title={t("删除")}><Trash2 /></button>
-                      </span>
+                      <RowActions name={s.paths[0]} items={[
+                        { label: t("复制链接"), icon: <Link2 />, onClick: () => copyText(shareLink(s.id), t("已复制链接")) },
+                        { label: t("二维码"), icon: <QrCode />, onClick: () => setQR(s) },
+                        { label: t("访问记录"), icon: <History />, onClick: () => setOpened(s) },
+                        { label: t("修改"), icon: <Pencil />, onClick: () => setEditing(s) },
+                        { label: t("删除"), icon: <Trash2 />, danger: true, onClick: () => setDeleting(s) },
+                      ]} />
                     </td>
                   </tr>
                 ))}
@@ -102,6 +110,8 @@ function SentShares({ all }: { all: boolean }) {
           </div>
         )}
       </section>
+      {opened && <ShareDetails share={opened} status={status(opened)} onClose={() => setOpened(null)} onEdit={() => { setEditing(opened); setOpened(null); }} />}
+      {qr && <QRDialog link={shareLink(qr.id)} name={baseName(qr.paths[0]) || qr.id} locked={qr.has_password} onClose={() => setQR(null)} />}
       {editing && <ShareDialog paths={editing.paths} share={editing} onClose={() => setEditing(null)} onSaved={() => { toast(t("已保存")); reload(); }} />}
       {deleting && (
         <Confirm title={t("删除分享")} action={t("删除")} danger onClose={() => setDeleting(null)}

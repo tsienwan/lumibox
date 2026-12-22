@@ -422,12 +422,13 @@ function PopMenu({ x, y, items, onClose, label }: { x: number; y: number; items:
 }
 
 /** 一段只读的可复制文字（链接、密码）。 */
-export function CopyField({ value, label, mono = true }: { value: string; label: string; mono?: boolean }) {
+export function CopyField({ value, label, mono = true, children }: { value: string; label: string; mono?: boolean; children?: ReactNode }) {
   const t = useT();
   return (
     <div className="copy-field">
       <input className={"input" + (mono ? " mono" : "")} readOnly value={value} aria-label={label} onFocus={(e) => e.target.select()} />
       <button type="button" className="icon-btn" onClick={() => copyText(value)} aria-label={t("复制")} title={t("复制")}><Copy /></button>
+      {children}
     </div>
   );
 }

@@ -2,7 +2,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { ChevronRight, CircleAlert, Clock, Download, FolderOpen, House, Link2Off, UserRound } from "lucide-react";
-import { api, shareFileURL, type ApiError, type Item, type PublicShare, type ShareList } from "../api";
+import { api, hasThumb, shareFileURL, type ApiError, type Item, type PublicShare, type ShareList } from "../api";
 import { useT } from "../i18n";
 import { join } from "../paths";
 import { LinkUnlock } from "../components/LinkUnlock";
@@ -100,6 +100,7 @@ export function ShareView() {
         <Suspense fallback={null}>
           <PreviewDialog path={join(path, pv.name)} item={pv} url={fileURL(pv.name)} downloadURL={info.allow_download ? fileURL(pv.name, true) : fileURL(pv.name)}
             siblings={sorted} dir={path} urlOf={(name) => fileURL(name)} canWrite={false}
+            thumbOf={(name) => { const it = sorted.find((x) => x.name === name); return it && hasThumb(it) ? fileURL(name) + "?thumb=1" : undefined; }}
             progress={{ get: async () => null, set: () => { /* 分享页不记进度 */ } }}
             open={(name) => { const it = byName.get(name); if (it && !it.is_dir) setPreview(name); }}
             onClose={() => setPreview(null)} />

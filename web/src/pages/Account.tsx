@@ -3,6 +3,7 @@ import { Select } from "../components/Select";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bot, Camera, CircleAlert, Download, ExternalLink, Fingerprint, History, ImageUp, KeyRound, Laptop, Link2, LogOut, Plus, ShieldCheck, ShieldOff, Smartphone, Trash2, Unlink, UserRound } from "lucide-react";
 import { api, saveBlob, type AppPassword, type MCPToken, type Me, type SessionItem, type User } from "../api";
+import { QR } from "../components/QR";
 import { languages, langMode, setLang, t, useT, type LangMode } from "../i18n";
 import { setTheme, useTheme, type ThemeMode } from "../theme";
 import { createCredential, passkeySupported } from "../webauthn";
@@ -156,33 +157,6 @@ function PasswordCard() {
   );
 }
 
-/** 用 qrcode-generator 在浏览器里画二维码（SVG），不请求任何外部服务。 */
-function QR({ text }: { text: string }) {
-  const t = useT();
-  const [cells, setCells] = useState<{ n: number; d: string } | null>(null);
-  useEffect(() => {
-    let live = true;
-    import("qrcode-generator").then((m) => {
-      const qr = m.default(0, "M");
-      qr.addData(text);
-      qr.make();
-      const n = qr.getModuleCount();
-      let d = "";
-      for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) d += `M${c} ${r}h1v1h-1z`;
-      if (live) setCells({ n, d });
-    });
-    return () => { live = false; };
-  }, [text]);
-  if (!cells) return <div className="qr" aria-hidden="true" />;
-  const q = 4;
-  return (
-    <svg className="qr" viewBox={`${-q} ${-q} ${cells.n + q * 2} ${cells.n + q * 2}`} role="img" aria-label={t("动态码二维码")} shapeRendering="crispEdges">
-      <rect x={-q} y={-q} width={cells.n + q * 2} height={cells.n + q * 2} fill="#fff" />
-      <path d={cells.d} fill="#000" />
-    </svg>
-  );
-}
-
 function RecoveryCodes({ codes, onClose }: { codes: string[]; onClose: () => void }) {
   const t = useT();
   const text = codes.join("\n");
@@ -246,7 +220,7 @@ function TotpCard({ me, reload }: { me: Me; reload: () => void }) {
           </>
         ) : setup ? (
           <div className="totp-setup">
-            <QR text={setup.uri} />
+            <QR text={setup.uri} label={t("动态码二维码")} />
             <div className="col" style={{ gap: 12, minWidth: 0, flex: 1 }}>
               <p>{t("1. 用身份验证器扫描二维码。扫不了时手动输入密钥：")}</p>
               <CopyField value={setup.secret} label={t("密钥")} />

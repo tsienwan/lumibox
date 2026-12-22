@@ -332,5 +332,49 @@ func (s *Server) handleShareDownload(w http.ResponseWriter, r *http.Request, _ *
 	if err != nil || g == "" {
 		return share.ErrNotFound
 	}
+	// 翻看图片时底下那一排小图：发缩略图，不发原图，也不算看过。
+	if !attach && r.URL.Query().Get("thumb") == "1" {
+		return s.serveThumb(w, r, g)
+	}
+	if r.Method == http.MethodGet {
+		action := share.Viewed
+		if attach {
+			action = share.Downloaded
+		}
+		w = &onServed{ResponseWriter: w, do: func() {
+			if err := s.Shares.Log(sh.ID, s.clientIP(r), action, vfs.Clean("/"+r.PathValue("path"))); err != nil {
+				s.Log.Warn("分享的访问记录没写进去", "err", err)
+			}
+		}}
+	}
 	return s.serveFile(w, r, g, sh.Proxy, attach)
+}
+
+// onServed 在真的开始发文件（或者跳转到直链）时调用一次 do；出错的不算。
+type onServed struct {
+	http.ResponseWriter
+	do func()
+}
+
+func (o *onServed) WriteHeader(code int) {
+	if do := o.do; do != nil && code < 400 {
+		o.do = nil
+		do()
+	}
+	o.ResponseWriter.WriteHeader(code)
+}
+
+func (o *onServed) Unwrap() http.ResponseWriter { return o.ResponseWriter }
+
+// handleShareVisits 返回一个分享的访问记录和每天的合计，只有创建的人和管理员能看。
+func (s *Server) handleShareVisits(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	sh, err := s.ownShare(u, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	list, days, err := s.Shares.Visits(sh.ID)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, map[string]any{"items": list, "days": days, "today": time.Now().Format(time.DateOnly), "keep": s.Settings.Activity().Days})
 }

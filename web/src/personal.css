@@ -110,3 +110,38 @@
 .keys dt { flex: none; display: flex; flex-wrap: wrap; gap: 4px; width: 186px; }
 .keys dd { margin: 0; min-width: 0; color: var(--text-2); }
 .keys kbd { display: inline-block; padding: 1px 7px; border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 6px; background: var(--hover); font: 600 12px/1.5 var(--mono); color: var(--text); white-space: nowrap; }
+
+/* 二维码 */
+.qr-box { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+.qr-box .qr { width: min(260px, 100%); height: auto; aspect-ratio: 1; }
+.qr-box .mono { font-size: 12px; overflow-wrap: anywhere; }
+
+/* 分享详情 */
+.table .badge { white-space: nowrap; }
+.row-acts { gap: 4px; justify-content: flex-end; flex-wrap: nowrap; }
+.table button.link { max-width: 100%; border: 0; background: none; padding: 0; color: var(--text); font-weight: 650; font-size: inherit; text-align: left; cursor: pointer; }
+.table button.link:hover { color: var(--accent); }
+.sd-head { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 13px; }
+.sd-head b { font-size: 15px; }
+.sd-days { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.sd-day { margin: 0; padding: 12px 14px 10px; border: 1px solid var(--border); border-radius: 14px; min-width: 0; }
+.sd-day figcaption { display: flex; align-items: baseline; gap: 6px; font-size: 13px; }
+.sd-day figcaption b { font-size: 18px; }
+.sd-day figcaption .muted { margin-left: auto; font-size: 12px; }
+.sd-bars { display: flex; align-items: flex-end; gap: 2px; height: 52px; margin-top: 8px; }
+.sd-bars > span { flex: 1; display: flex; align-items: flex-end; height: 100%; min-width: 0; }
+.sd-bars i { width: 100%; border-radius: 2px 2px 0 0; background: var(--accent); }
+.sd-bars i.none { height: 2px; border-radius: 1px; background: var(--border-strong); }
+.sd-axis { display: flex; justify-content: space-between; margin-top: 4px; font-size: 11px; }
+.sd-log { list-style: none; margin: 0; padding: 0; max-height: 300px; overflow-y: auto; border: 1px solid var(--border); border-radius: 14px; }
+.sd-log li { display: flex; align-items: center; gap: 12px; padding: 9px 14px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.sd-log li:last-child { border-bottom: 0; }
+.sd-log svg { width: 16px; height: 16px; flex: none; color: var(--text-3); }
+.sd-log time { flex: none; font-size: 12px; }
+.sd-what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; overflow-wrap: anywhere; }
+.sd-what .muted { font-size: 12px; }
+@media (max-width: 860px) {
+  .sd-log { max-height: none; }
+  .sd-day { padding: 10px 12px 8px; }
+  .sd-day figcaption .muted { display: none; }
+}
