@@ -72,7 +72,7 @@ export default function Comic({ item, path, dir, url, downloadURL, inFiles, prog
   const [zoom, setZoom] = useState(false);
   const [, redraw] = useState(0); // 知道了某一页的尺寸
   const start = useRef<number | null>(null); // 上次看到第几页，还没收到那么多页时先记着
-  const save = useSaved((v) => progress.set(path, v));
+  const save = useSaved((n) => progress.set(path, n <= 1 || (!busy && n >= pages.length) ? 0 : n, busy ? 0 : pages.length)); // 记页码，翻到最后算看完
   useOwnArrows();
   const rtl = set.rtl[dir] ?? auto;
   const mode: Mode = narrow && set.mode === "double" ? "single" : set.mode;
@@ -80,7 +80,7 @@ export default function Comic({ item, path, dir, url, downloadURL, inFiles, prog
   useEffect(() => {
     const ac = new AbortController();
     (async () => {
-      start.current = Math.floor((await progress.get(path)) ?? 0);
+      start.current = Math.max(0, Math.floor((await progress.get(path)) ?? 1) - 1);
       try {
         const z = await Zip.open(url, item.size, ac.signal);
         const list = z.entries.filter((e) => !junk(e.name) && imageType(e.name)).sort((a, b) => natural(a.name, b.name));
@@ -116,7 +116,6 @@ export default function Comic({ item, path, dir, url, downloadURL, inFiles, prog
     if (i >= 0) setCur(i);
   }, [pages, busy]);
   useEffect(() => { if (pages[cur]) at.current = pages[cur].name; }, [cur]);
-  useEffect(() => { if (pages.length && start.current === null) save(cur); }, [cur, pages.length > 0]);
 
   // ---- 图片：留着最近的二十来张，其余的放掉 ----
   const urls = useRef(new Map<string, Promise<string>>());
@@ -148,6 +147,8 @@ export default function Comic({ item, path, dir, url, downloadURL, inFiles, prog
   }
   const si = Math.max(0, spreads.findIndex((s) => s.includes(cur)));
   const shown = spreads[si] ?? [];
+  const ended = si === spreads.length - 1;
+  useEffect(() => { if (pages.length && start.current === null) save(ended ? pages.length : cur + 1); }, [cur, ended, busy, pages.length > 0]);
   const strip = useRef<HTMLDivElement>(null);
   const jump = useCallback((n: number) => {
     n = Math.min(pages.length - 1, Math.max(0, n));

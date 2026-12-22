@@ -76,7 +76,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | DELETE | `/me/sessions/{id}` | 让这个设备退出 |
 | POST | `/me/sessions/revoke-others` | 除当前设备外全部退出 → `{revoked}` |
 | GET | `/me/progress?path=` | → `{seconds}`（没有记录时 `seconds` 为 null） |
-| PUT | `/me/progress` | `{path, seconds, total?}`：看到哪里了。视频、音频是秒，分页的文档是页码；`seconds` 为 0 表示看完了，去掉记录 |
+| PUT | `/me/progress` | `{path, seconds, total?}`：看到哪里了。视频、音频是秒，分页的文档和漫画是页码；`seconds` 为 0 表示看完了，去掉记录 |
 | GET | `/me/recent` | 最近 → `{on, continue:[{path,name,pos,total,at}], opened:[{path,name,is_dir,at}], added:[{dir,at,from,n,items:[{path,name,is_dir,at}]}]}`。`added` 按目录合成一条，`n` 是几项，`items` 是最近的几个，`from`、`at` 是最早和最近一项的时间；`on` 为 false 表示本人关掉了 |
 | POST | `/me/recent` | `{path}` 记下打开了一个文件；关掉了“最近”时不记 |
 | POST | `/me/recent/remove` | `{kind:"continue"或"opened", paths:[…]}`，或 `{kind:"added", dir, from, at}` 去掉一条 → 同 GET |
@@ -124,7 +124,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | GET | `/fs/archive?path=` | **令牌**。压缩包目录 → `{entries:[{path,size,mtime,is_dir}]}` |
 | POST | `/fs/compress` | **令牌**。`{paths:[路径], dst, name}` → `{task}`。压缩成 zip 存到 `dst`；`name` 没有 `.zip` 时补上，同名的加编号 |
 | POST | `/fs/decompress` | **令牌**。`{path, dst, new_dir, conflict}` → `{task}` |
-| GET | `/fs/search?q=&scope=/路径` | **令牌**。可以加条件：`type`（逗号隔开的 image、video、audio、doc、archive、other、dir）、`min`（含）和 `max`（不含）是字节数、`after`（含）和 `before`（不含）是秒级时间戳、`sort`（time、size、name，不写是按相关度）、`limit`（最多 300）。`q` 和条件至少给一个。→ `{hits:[{path,name,is_dir,size,mtime,sign,mount}], more, dirs:{目录:{write,perms,delete}}, trash_days, indexed}`；`mtime` 是秒（0 表示不知道），`more` 表示没列完，`dirs` 是结果所在的每个目录里能做什么 |
+| GET | `/fs/search?q=&scope=/路径` | **令牌**。可以加条件：`type`（逗号隔开的 image、video、audio、doc、book、archive、other、dir）、`min`（含）和 `max`（不含）是字节数、`after`（含）和 `before`（不含）是秒级时间戳、`sort`（time、size、name，不写是按相关度）、`limit`（最多 300）。`q` 和条件至少给一个。→ `{hits:[{path,name,is_dir,size,mtime,sign,mount}], more, dirs:{目录:{write,perms,delete}}, trash_days, indexed}`；`mtime` 是秒（0 表示不知道），`more` 表示没列完，`dirs` 是结果所在的每个目录里能做什么 |
 | GET | `/fs/photo?path=` | 一张照片或一段视频里记录的拍摄信息：`{taken, zone, make, model, lens, f_number, exposure, bias, iso, focal, focal_35, width, height, gps:{lat,lon,alt}}`，没有的项不出现，认不出格式时是 `{}`。`taken` 是当地的钟点（`2006-01-02T15:04:05`），`zone` 为 `Z` 时是世界时。权限和下载一样；访客拿不到 `gps` |
 | GET | `/fs/photos?path=&refresh=` | 登录用户。照片视图：目录和它的子目录里的图片和视频，`{gen, seq, scanning, reading, at, failed, more, dirs, delete, items}`。`items` 每项是 `[目录序号, 文件名, 大小, 修改时间, 拍摄时间, 拍摄时间是不是当地的钟点]`（现在看不到的是 `0`），`delete` 是每个目录的删除方式，`reading` 是还有几个没读拍摄时间。内容还没出来时没有 `items`。`refresh=1` 重新列一遍 |
 | GET | `/fs/photos?path=&gen=&seq=` | 带着上次的 `gen` 和 `seq` 来问：内容没换时只给新读到的 `taken`：`[[第几项, 拍摄时间, 是不是当地的钟点]]` |

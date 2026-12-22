@@ -36,7 +36,8 @@ export default function Epub({ item, path, url, downloadURL, progress }: Preview
   const zip = useRef<Zip | null>(null);
   const images = useRef(new Map<string, Promise<string>>());
   const cache = useRef(new Map<number, Promise<Chapter>>());
-  const save = useSaved((v) => progress.set(path, v));
+  // 记的是第几章加章内的比例；总长按读到的百分比倒推，“继续看”里显示的就和这里一样。读完了记 0。
+  const save = useSaved((v) => progress.set(path, percent >= 100 ? 0 : v, percent > 0 ? (v / percent) * 100 : 0));
   useOwnArrows();
 
   // ---- 打开书 ----

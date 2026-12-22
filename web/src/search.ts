@@ -69,7 +69,7 @@ export interface Choice { v: string; label: string }
 
 export const typeChoices = (): Choice[] => [
   { v: "image", label: t("图片") }, { v: "video", label: t("视频") }, { v: "audio", label: t("音频") }, { v: "doc", label: t("文档") },
-  { v: "archive", label: t("压缩包") }, { v: "other", label: t("其他文件") }, { v: "dir", label: t("文件夹") },
+  { v: "book", label: t("书") }, { v: "archive", label: t("压缩包") }, { v: "other", label: t("其他文件") }, { v: "dir", label: t("文件夹") },
 ];
 export const sizeChoices = (): Choice[] => [
   { v: "-1m", label: t("小于 {n}", { n: "1 MB" }) }, { v: "1m-100m", label: "1 – 100 MB" }, { v: "100m-1g", label: "100 MB – 1 GB" }, { v: "1g-", label: t("大于 {n}", { n: "1 GB" }) },

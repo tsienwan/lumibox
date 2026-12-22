@@ -7,7 +7,8 @@ import { useT } from "../i18n";
 import { FileIcon, kindOf } from "../fileicon";
 import { parentOf, urlFromPath } from "../paths";
 import { isFavorite, toggleFavorites, useFavorites } from "../favorites";
-import { fmtDur } from "../previews/util";
+import { fmtDur, hasExt } from "../previews/util";
+import { comicExts } from "../previews";
 import { Confirm, ContextMenu, Empty, Menu, PageHead, Pills, fmtUnix, toast, toastErr, useNarrow, useVisibleInterval, type CtxItem } from "../components/ui";
 
 const CONT_MAX = 8; // “继续看”先列这么多，其余的点一下再展开
@@ -164,8 +165,10 @@ function Row({ x, icon, title, sub, go, menu }: {
   );
 }
 
-/** 看到哪里了：文档是页，视频和音频是时间。 */
+/** 看到哪里了：文档和漫画是页，电子书是百分比，视频和音频是时间。 */
 function posText(t: ReturnType<typeof useT>, x: ContinueItem) {
-  if (kindOf(file(x.name)) === "doc") return x.total ? t("第 {n} / {total} 页", { n: Math.round(x.pos), total: Math.round(x.total) }) : t("第 {n} 页", { n: Math.round(x.pos) });
+  const f = file(x.name), kind = kindOf(f);
+  if (kind === "book" && !hasExt(f, comicExts)) return Math.floor(x.total ? (x.pos / x.total) * 100 + 0.001 : 0) + "%";
+  if (kind === "doc" || kind === "book") return x.total ? t("第 {n} / {total} 页", { n: Math.round(x.pos), total: Math.round(x.total) }) : t("第 {n} 页", { n: Math.round(x.pos) });
   return x.total ? fmtDur(x.pos) + " / " + fmtDur(x.total) : t("看到 {time}", { time: fmtDur(x.pos) });
 }

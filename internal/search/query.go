@@ -15,7 +15,8 @@ var Exts = map[string][]string{
 	"image":   {"jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "heic", "heif", "avif", "tif", "tiff", "ico"},
 	"video":   {"mp4", "mkv", "mov", "avi", "webm", "flv", "m4v", "ts", "m2ts", "wmv", "m3u8", "rmvb"},
 	"audio":   {"mp3", "flac", "wav", "aac", "m4a", "ogg", "opus", "ape", "wma"},
-	"doc":     {"pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "rtf", "odt", "csv", "epub"},
+	"doc":     {"pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "rtf", "odt", "csv"},
+	"book":    {"epub", "cbz", "cbr", "cb7", "cbt", "mobi", "azw3"},
 	"archive": {"zip", "rar", "7z", "tar", "gz", "bz2", "xz", "zst", "iso", "tgz"},
 }
 
