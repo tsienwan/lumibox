@@ -115,6 +115,8 @@ type Server struct {
 	thumbOnce sync.Once    // 第一次要缩略图时才建缓存
 	thumbs    *thumb.Store // 缩略图缓存
 	vaults    vaultLocks   // 加密库的解锁状态
+	reports   reportStore  // 占用分析、查重、照片视图的结果
+	photos    photoJobs    // 正在看的照片视图
 }
 
 // New 创建 HTTP 服务。Static 为空表示前端还没构建。
@@ -156,6 +158,9 @@ func New(cfg Config, d Deps) *Server {
 	}
 	d.Tasks.Register(kindTrash, 1, s.runEmptyTrash)
 	d.Tasks.Register(kindBackup, 1, s.runBackup)
+	d.Tasks.Register(kindUsage, 2, s.runUsage)
+	d.Tasks.Register(kindDups, 1, s.runDups)
+	d.Tasks.Register(kindHash, 2, s.runHash)
 	if d.Transfer != nil {
 		d.Transfer.RegisterSync(d.Tasks, s.syncer())
 	}
@@ -251,6 +256,16 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/fs/video/seg", s.api(s.handleVideoSeg, viewer))
 	m.HandleFunc("POST /api/v1/fs/decompress", s.apiT(s.logged("file.extract", s.handleDecompress), loggedIn, withToken))
 	m.HandleFunc("GET /api/v1/fs/search", s.apiT(s.handleSearch, viewer, withToken))
+	m.HandleFunc("GET /api/v1/fs/photos", s.api(s.handlePhotos, loggedIn))
+	m.HandleFunc("GET /api/v1/fs/photo", s.api(s.handlePhoto, viewer))
+	m.HandleFunc("GET /api/v1/fs/usage", s.api(s.handleUsage, loggedIn))
+	m.HandleFunc("POST /api/v1/fs/usage", s.api(s.handleUsageStart, loggedIn))
+	m.HandleFunc("GET /api/v1/fs/hash", s.api(s.handleHashes, loggedIn))
+	m.HandleFunc("POST /api/v1/fs/hash", s.api(s.handleHashStart, loggedIn))
+	m.HandleFunc("POST /api/v1/fs/links", s.apiT(s.handleLinks, viewer, withToken))
+	m.HandleFunc("GET /api/v1/fs/duplicates", s.api(s.handleDups, loggedIn))
+	m.HandleFunc("POST /api/v1/fs/duplicates", s.api(s.handleDupsStart, loggedIn))
+	m.HandleFunc("POST /api/v1/fs/duplicates/remove", s.api(s.logged("file.delete", s.handleDupsRemove), loggedIn))
 	m.HandleFunc("POST /api/v1/fs/offline", s.apiT(s.logged("file.offline", s.handleOffline), loggedIn, withToken))
 	m.HandleFunc("PUT /api/v1/fs/offline/torrent", s.apiT(s.logged("file.offline", s.handleOfflineTorrent), loggedIn, withToken))
 	m.HandleFunc("GET /api/v1/fs/offline/tools", s.apiT(s.handleOfflineTools, loggedIn, withToken))
@@ -278,6 +293,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/s/{id}", s.api(s.handleShareInfo, anyone))
 	m.HandleFunc("POST /api/v1/s/{id}/unlock", s.api(s.handleShareUnlock, anyone))
 	m.HandleFunc("GET /api/v1/s/{id}/list", s.api(s.handleShareList, anyone))
+	m.HandleFunc("GET /api/v1/s/{id}/photo", s.api(s.handleSharePhoto, anyone))
 
 	// 收文件链接
 	m.HandleFunc("GET /api/v1/receive-links", s.api(s.handleReceiveLinks, loggedIn))
@@ -504,7 +520,7 @@ func (s *Server) tokenUser(r *http.Request, tok string, tk tokenUse) (u *auth.Us
 		return nil, http.StatusForbidden, "forbidden", "这个 API 令牌不能管理设置"
 	}
 	readMethod := r.Method == http.MethodGet || r.Method == http.MethodHead ||
-		(r.Method == http.MethodPost && (r.URL.Path == "/api/v1/fs/unlock" || r.URL.Path == "/api/v1/fs/zip"))
+		(r.Method == http.MethodPost && (r.URL.Path == "/api/v1/fs/unlock" || r.URL.Path == "/api/v1/fs/zip" || r.URL.Path == "/api/v1/fs/links"))
 	if cred.ReadOnly && !readMethod {
 		return nil, http.StatusForbidden, "forbidden", "这个 API 令牌是只读的"
 	}

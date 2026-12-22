@@ -72,10 +72,41 @@ export interface ActivityEvent { id: number; at: number; user_id: number; user: 
 export type SettingsSection = "guest" | "links" | "login" | "tasks" | "index" | "trash" | "activity";
 export type Conflict = "skip" | "overwrite" | "rename";
 export interface ArchiveEntry { path: string; size: number; mtime: string; is_dir: boolean }
+/** 占用分析里 dir 这一层：子目录从大到小；own 是直接放在这一层的文件；top 是整个目录里最大的文件。 */
+export interface SpaceReport {
+  path: string; dir: string; at: number; indexed: boolean; skipped: number; failed: number;
+  size: number; files: number; own: number; own_files: number; more: number;
+  dirs: { name: string; size: number; files: number }[];
+  top: { path: string; size: number; mtime: number; delete?: DeleteMode }[];
+}
+/** 找重复文件的结果：每组内容一样；unsure 是大小和别的一样、但没有能比较的校验值的文件数。 */
+export interface DupsReport {
+  path: string; at: number; indexed: boolean; skipped: number; failed: number; read: boolean; unsure: number; unsure_size: number; more: number;
+  groups: { size: number; files: { path: string; mtime: number; delete?: DeleteMode }[] }[];
+}
+/** 照片或视频里记录的拍摄信息，没有的项不出现。zone 是 Z 时 taken 是世界时，否则是拍摄时当地的钟点。 */
+export interface PhotoInfo {
+  taken?: string; zone?: string; make?: string; model?: string; lens?: string;
+  f_number?: number; exposure?: number; bias?: number; iso?: number; focal?: number; focal_35?: number;
+  width?: number; height?: number; gps?: { lat: number; lon: number; alt?: number };
+}
+/**
+ * 照片视图的内容。items 的每一项是 [目录序号, 文件名, 大小, 修改时间, 拍摄时间, 拍摄时间是不是当地的钟点]，看不到的是 0；
+ * 带着上次的 gen 去问时没有 items，只有新读到的 taken：[第几项, 拍摄时间, 是不是当地的钟点]。
+ */
+export interface PhotosReply {
+  gen: number; seq: number; scanning: boolean; reading: number; failed?: number; more?: number;
+  dirs?: string[]; delete?: (DeleteMode | "")[]; items?: ([number, string, number, number, number, number] | 0)[]; taken?: [number, number, number][];
+}
 export interface SearchHit { path: string; name: string; is_dir: boolean; size: number; mtime: string }
 export interface Tool { slug: string; name: string }
 
 export type TaskState = "waiting" | "running" | "succeeded" | "failed" | "canceled";
+/** 一个文件已经知道的校验值；task 不为 0 时正在算 */
+export interface FileHashes { hashes: Record<string, string>; task: number }
+export interface FileLink { name: string; url: string; size: number; hashes?: Record<string, string> }
+export interface FileLinks { files: FileLink[]; expires_at: number; skipped: number; name: string }
+
 export interface Task {
   id: number; kind: string; state: TaskState; title: string;
   done_items: number; total_items: number; done_bytes: number; total_bytes: number; speed?: number;
@@ -269,6 +300,11 @@ export function archiveURL(archive: string, inner: string, attach = false): stri
   return "/ad/" + encPath(archive) + "?" + q({ inner, ...(attach ? { download: "1" } : {}) });
 }
 
+/** 漫画压缩包里的图片，一遍依次发来（CBR 之类不能单独取某一页的格式）。 */
+export function comicURL(path: string): string {
+  return "/ad/" + encPath(path) + "?pages=1";
+}
+
 /** 分享里的文件。 */
 export function shareFileURL(id: string, path: string, attach = false): string {
   return "/sd/" + encodeURIComponent(id) + "/" + encPath(path) + (attach ? "?download=1" : "");
@@ -367,12 +403,22 @@ export const api = {
   archive: (path: string) => call<{ entries: ArchiveEntry[] | null }>("GET", V + "/fs/archive?" + q({ path })),
   decompress: (path: string, dst: string, new_dir: boolean, conflict: Conflict) => call<{ task: number }>("POST", V + "/fs/decompress", { path, dst, new_dir, conflict }),
   search: (qs: string, scope: string) => call<{ hits: SearchHit[] | null; indexed: boolean }>("GET", V + "/fs/search?" + q({ q: qs, scope })),
+  usage: (path: string, dir: string) => call<{ report: SpaceReport | null; task: number }>("GET", V + "/fs/usage?" + q({ path, dir })),
+  usageStart: (path: string, fresh: boolean) => call<{ task: number }>("POST", V + "/fs/usage", { path, fresh }),
+  photos: (path: string, o: { gen?: number; seq?: number; refresh?: boolean }) => call<PhotosReply>("GET", V + "/fs/photos?" + q({ path, ...(o.gen ? { gen: String(o.gen), seq: String(o.seq ?? 0) } : {}), ...(o.refresh ? { refresh: "1" } : {}) })),
+  photo: (path: string) => call<PhotoInfo>("GET", V + "/fs/photo?" + q({ path })),
+  dups: (path: string) => call<{ report: DupsReport | null; task: number }>("GET", V + "/fs/duplicates?" + q({ path })),
+  dupsStart: (path: string, read: boolean) => call<{ task: number }>("POST", V + "/fs/duplicates", { path, read }),
+  dupsRemove: (path: string, paths: string[], permanent: boolean) => call<{ failed: { path: string; error: string; trash?: boolean }[]; trashed: number[] }>("POST", V + "/fs/duplicates/remove", { path, paths, permanent }),
   offline: (urls: string[], dst: string, tool: string) => call<{ tasks: number[] }>("POST", V + "/fs/offline", { urls, dst, tool }),
   offlineTorrent: (file: File, dst: string, tool: string) => callRaw<{ task: number }>("PUT", V + "/fs/offline/torrent?" + q({ dst, tool, name: file.name }), file),
   offlineTools: () => call<Tool[] | null>("GET", V + "/fs/offline/tools"),
 
   // ---- 任务 ----
   tasks: (all = false) => call<Task[] | null>("GET", V + "/tasks" + (all ? "?all=1" : "")),
+  hashes: (path: string) => call<FileHashes>("GET", V + "/fs/hash?" + q({ path })),
+  hash: (path: string) => call<FileHashes>("POST", V + "/fs/hash", { path }),
+  links: (paths: string[]) => call<FileLinks>("POST", V + "/fs/links", { paths }),
   task: (id: number) => call<Task>("GET", V + "/tasks/" + id),
   cancelTask: (id: number) => call<unknown>("POST", V + "/tasks/" + id + "/cancel"),
   retryTask: (id: number) => call<unknown>("POST", V + "/tasks/" + id + "/retry"),
@@ -391,6 +437,7 @@ export const api = {
   deleteShare: (id: string) => call<unknown>("DELETE", V + "/shares/" + encodeURIComponent(id)),
   publicShare: (id: string) => call<PublicShare>("GET", V + "/s/" + encodeURIComponent(id)),
   unlockShare: (id: string, password: string) => call<unknown>("POST", V + "/s/" + encodeURIComponent(id) + "/unlock", { password }),
+  sharePhoto: (id: string, path: string) => call<PhotoInfo>("GET", V + "/s/" + encodeURIComponent(id) + "/photo?" + q({ path })),
   shareList: (id: string, path: string) => call<ShareList>("GET", V + "/s/" + encodeURIComponent(id) + "/list?" + q({ path })),
 
   // ---- 管理：用户、组、规则 ----

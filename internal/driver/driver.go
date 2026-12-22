@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"time"
@@ -150,6 +151,17 @@ type Layered interface {
 // 不允许修改（只读，或者是引用本身）时返回错误。删除时由上层到真正的存储里放进回收站。
 type Forwarder interface {
 	Forward(obj Ref) (string, error)
+}
+
+// Pointer 由内容其实在别的存储里的驱动（别名）实现：返回对象在别的存储里的全局路径，空表示没有。
+// 和 Forwarder 的区别：Forwarder 问的是能不能改，这里只读的也返回。
+type Pointer interface {
+	Target(obj Ref) string
+}
+
+// OSFile 由文件就在本机磁盘上的驱动实现：返回操作系统里的这个文件，用来认出从不同路径看到的同一个文件。
+type OSFile interface {
+	OSInfo(obj Ref) (fs.FileInfo, error)
 }
 
 // Usage 是存储服务报告的用量。不知道的项为 -1。

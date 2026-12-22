@@ -101,6 +101,7 @@ export function ShareView() {
           <PreviewDialog path={join(path, pv.name)} item={pv} url={fileURL(pv.name)} downloadURL={info.allow_download ? fileURL(pv.name, true) : fileURL(pv.name)}
             siblings={sorted} dir={path} urlOf={(name) => fileURL(name)} canWrite={false}
             progress={{ get: async () => null, set: () => { /* 分享页不记进度 */ } }}
+            photo={() => api.sharePhoto(id, join(path, pv.name))}
             open={(name) => { const it = byName.get(name); if (it && !it.is_dir) setPreview(name); }}
             onClose={() => setPreview(null)} />
         </Suspense>

@@ -151,6 +151,47 @@ func below(p string) (lo, hi string) {
 	return p + "/", p + "0"
 }
 
+// Has 报告索引里有没有这一项。
+func (x *Index) Has(p string) bool {
+	var one int
+	return x.db.QueryRow(`SELECT 1 FROM search_nodes WHERE path = ?`, path.Clean("/"+p)).Scan(&one) == nil
+}
+
+// Under 按路径顺序分批取出 root 下面的所有条目（不含 root 自己）。每批读完才交给 fn，fn 里可以再查数据库。
+func (x *Index) Under(ctx context.Context, root string, fn func([]Hit) error) error {
+	last, hi := below(path.Clean("/" + root))
+	for {
+		hits, err := x.page(ctx, last, hi)
+		if err != nil || len(hits) == 0 {
+			return err
+		}
+		last = hits[len(hits)-1].Path
+		if err := fn(hits); err != nil {
+			return err
+		}
+	}
+}
+
+func (x *Index) page(ctx context.Context, lo, hi string) ([]Hit, error) {
+	rs, err := x.db.QueryContext(ctx, `SELECT path, name, is_dir, size, mtime FROM search_nodes
+		WHERE path > ? AND path < ? ORDER BY path LIMIT 2000`, lo, hi)
+	if err != nil {
+		return nil, err
+	}
+	defer rs.Close()
+	var hits []Hit
+	for rs.Next() {
+		var h Hit
+		var d int
+		if err := rs.Scan(&h.Path, &h.Name, &d, &h.Size, &h.MTime); err != nil {
+			return nil, err
+		}
+		h.IsDir = d != 0
+		hits = append(hits, h)
+	}
+	return hits, rs.Err()
+}
+
 // SyncDir 浏览目录时顺带校正：把这一层的条目替换成刚列出来的结果（只在索引里已有这个目录的记录时才做，避免把整棵树都塞进来）。
 // listed 是开始列目录的时间：在那之后才写进索引的（刚传上来的文件）不会因为不在列表里就被删掉。
 func (x *Index) SyncDir(dir string, items []vfs.Item, listed time.Time) {

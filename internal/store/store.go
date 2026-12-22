@@ -361,6 +361,14 @@ var migrations = []string{
 		disabled   INTEGER NOT NULL DEFAULT 0,
 		created_at INTEGER NOT NULL
 	);`,
+
+	// 17：读到过的拍摄时间，照片视图用。key 是路径、大小、修改时间的摘要；只是缓存，丢了会重新读。
+	`CREATE TABLE photo_times (
+		key   BLOB    PRIMARY KEY,
+		taken INTEGER NOT NULL,
+		wall  INTEGER NOT NULL,
+		seen  INTEGER NOT NULL
+	) WITHOUT ROWID;`,
 }
 
 // Open 打开（必要时创建）数据库并执行未执行过的迁移；要改结构时先留一份快照（见 snapshot.go）。

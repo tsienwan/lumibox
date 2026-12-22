@@ -457,19 +457,12 @@ func (s *Server) handleRemove(w http.ResponseWriter, r *http.Request, u *auth.Us
 		}
 		targets = append(targets, g)
 	}
-	type failure struct {
-		Path  string `json:"path"`
-		Error string `json:"error"`
-		// Trash 表示是没能移进回收站：原来的文件没有动，可以改成彻底删除。
-		Trash bool `json:"trash,omitempty"`
-	}
-	failed, trashed := []failure{}, []int64{}
+	failed, trashed := []removeFailure{}, []int64{}
 	e := note(r)
 	for _, g := range targets {
 		id, err := s.deletePath(r.Context(), u, g, in.Permanent)
 		if err != nil {
-			var me *trash.MoveError
-			failed = append(failed, failure{access.Strip(u, g), err.Error(), errors.As(err, &me)})
+			failed = append(failed, failureOf(u, g, err))
 			continue
 		}
 		e.Targets = append(e.Targets, g)
@@ -478,7 +471,21 @@ func (s *Server) handleRemove(w http.ResponseWriter, r *http.Request, u *auth.Us
 		}
 	}
 	noteDeleted(e, len(trashed))
+	s.reportsDeleted(e.Targets)
 	return writeJSON(w, map[string]any{"failed": failed, "trashed": trashed})
+}
+
+// removeFailure 是没有删掉的一项。
+type removeFailure struct {
+	Path  string `json:"path"`
+	Error string `json:"error"`
+	// Trash 表示是没能移进回收站：原来的文件没有动，可以改成彻底删除。
+	Trash bool `json:"trash,omitempty"`
+}
+
+func failureOf(u *auth.User, g string, err error) removeFailure {
+	var me *trash.MoveError
+	return removeFailure{access.Strip(u, g), err.Error(), errors.As(err, &me)}
 }
 
 func checkName(n string) error {
@@ -782,6 +789,9 @@ func (s *Server) handleArchiveEntry(w http.ResponseWriter, r *http.Request, u *a
 		return err
 	}
 	defer done()
+	if r.URL.Query().Get("pages") == "1" {
+		return s.sendComic(w, r, rr, size, g)
+	}
 	rc, esize, err := archive.Open(r.Context(), rr, size, path.Base(g), inner)
 	if err != nil {
 		return err
@@ -798,6 +808,38 @@ func (s *Server) handleArchiveEntry(w http.ResponseWriter, r *http.Request, u *a
 	}
 	io.Copy(w, rc)
 	return nil
+}
+
+// sendComic 把只能从头顺序读的漫画压缩包一遍读完，图片依次发出去（格式见 archive.ComicPages）。
+func (s *Server) sendComic(w http.ResponseWriter, r *http.Request, rr driver.RangeReader, size int64, g string) error {
+	if !archive.IsComic(g) {
+		return archive.ErrUnsupported
+	}
+	h := w.Header()
+	h.Set("Content-Type", "application/octet-stream")
+	h.Set("Cache-Control", "no-store")
+	if r.Method == http.MethodHead {
+		return nil
+	}
+	cw := &countWriter{w: w}
+	err := archive.ComicPages(r.Context(), rr, size, cw)
+	if err != nil && cw.n > 0 {
+		// 已经发出去一部分，不能再换成错误回复；断开连接，对方就知道没有收全。
+		s.Log.Warn("读漫画中断", "path", g, "error", err)
+		panic(http.ErrAbortHandler)
+	}
+	return err
+}
+
+type countWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countWriter) Write(b []byte) (int, error) {
+	n, err := c.w.Write(b)
+	c.n += int64(n)
+	return n, err
 }
 
 // ---- 搜索 ----

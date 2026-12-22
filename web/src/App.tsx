@@ -7,6 +7,7 @@ import { api, logoURL, type Boot } from "./api";
 import { languages, langMode, setLang, useT, type LangMode } from "./i18n";
 import { setTheme, useTheme, type ThemeMode } from "./theme";
 import { Avatar, Backdrop, Empty, LangButton, Menu, Sheet, SiteLogo, ThemeButton, Toasts, toast, toastErr, useNarrow, useVisibleInterval } from "./components/ui";
+import { MiniPlayer } from "./components/MiniPlayer";
 import { ReauthHost } from "./components/Reauth";
 import { Login, Setup, redirectTarget } from "./pages/Login";
 import { Files } from "./pages/Files";
@@ -216,6 +217,7 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
           <Route path="/@admin/*" element={<Navigate to="/@admin/storages" replace />} />
           <Route path="*" element={<Files guest={!user} admin={user?.role === "admin"} />} />
         </Routes>
+        <MiniPlayer user={user?.id} />
       </main>
       {narrow && <>
         {/* 手机：底部只放四个标签；设置、管理、语言、主题和账号都收进“我的” */}

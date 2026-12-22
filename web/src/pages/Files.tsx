@@ -3,8 +3,9 @@ import { useLocation, useNavigate } from "react-router-dom";
 import {
   ArrowDown, ArrowLeft, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, Folder, Plus, X, CircleAlert, ClipboardCopy, ClipboardPaste, Copy, CloudDownload, Download, Ellipsis, ExternalLink, Eye, FileArchive, FolderInput, FolderOpen, FolderDown,
   FolderPlus, FolderUp, House, LayoutGrid, Lock, Link as LinkIcon, List as ListIcon, LoaderCircle, LogIn, Pencil, PencilLine, RefreshCw, Search, Share2,
-  ImagePlus, Inbox, Info, ListChecks, Scissors, Settings2, Trash2, Upload, UploadCloud,
+  ChartPie, CopyMinus, ImagePlus, Images, Inbox, Info, ListChecks, Scissors, Settings2, Terminal, Trash2, Upload, UploadCloud,
 } from "lucide-react";
+import { LinksDialog } from "./files/LinksDialog";
 import { DetailsDialog } from "./files/DetailsDialog";
 import { api, archiveURL, hasThumb, saveContent, signedURL, thumbURL, type ApiError, type Item, type ListReply, type SearchHit } from "../api";
 import { useT } from "../i18n";
@@ -16,6 +17,10 @@ import { ReceiveDialog } from "../components/ReceiveDialog";
 import { ShareDialog } from "../components/ShareDialog";
 import { BatchRenameDialog, CopyMoveDialog, DecompressDialog, DeleteDialog, NameDialog, OfflineDialog, TransferConfirm, UnlockForm, VaultUnlockForm } from "./files/dialogs";
 import { useVaultIdle } from "./files/vault";
+import { UsageDialog } from "./files/UsageDialog";
+import { DupsDialog } from "./files/DupsDialog";
+import { PhotosView } from "./files/PhotosView";
+import { stopIn } from "../player";
 import { DRAG_TYPE, setClip, useClip } from "./files/clipboard";
 import { ArchiveView } from "./files/ArchiveView";
 import { canPickFolder, collectDrop, fromDirInput, useUploadsContext, type PendingFile } from "./files/uploads";
@@ -38,12 +43,15 @@ type Dialog =
   | { kind: "mkdir" } | { kind: "rename"; item: Item } | { kind: "delete"; names: string[] }
   | { kind: "copy" | "move" | "batch"; names: string[] } | { kind: "share"; names: string[]; self?: boolean } | { kind: "receive"; path: string } | { kind: "offline" }
   | { kind: "decompress"; name: string } | { kind: "archive"; item: Item } | { kind: "details"; item: Item } | { kind: "keys" } | { kind: "storage"; path: string; mode: "edit" | "icon" }
+  | { kind: "usage" | "dups"; path: string } | { kind: "links"; names: string[] }
   | { kind: "xfer"; mode: "copy" | "move"; from: string; names: string[]; to: string; fromClip?: boolean };
 
 interface ArchivePreview { archive: string; item: Item; inner: string; siblings: Item[]; innerDir: string }
 
 /** 只有触屏、没有鼠标（手机、平板）：这时没有双击和悬停。 */
 const touchOnly = () => typeof matchMedia === "function" && matchMedia("(hover: none) and (pointer: coarse)").matches;
+
+const isMedia = (name: string) => /\.(jpe?g|jfif|png|gif|webp|bmp|heic|heif|avif|tiff?|mp4|mov|m4v|mkv|webm|avi|3gp|mts|m2ts|wmv|flv)$/i.test(name);
 
 /** 不能改名、移动、删除的条目：挂载点和虚拟目录。 */
 const fixed = (it: Item) => !!(it.mount || it.virtual);
@@ -102,7 +110,14 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
   useEffect(() => { setSel(new Set()); setPicking(false); anchor.current = -1; setData(null); setError(null); setSearch(null); setPreview(null); refresh(); }, [refresh]);
 
   // 加密库锁上了：收起所有能看到内容的东西（列表、预览、对话框、搜索结果），换成解锁框。
+  const vaultRoot = useRef<string | undefined>(undefined);
+  vaultRoot.current = data?.vault?.path ?? vaultRoot.current;
+  const quiet = useCallback(() => { if (vaultRoot.current) stopIn(vaultRoot.current); }, []);
+  // 库里的音乐只在库里放：离开之后没有页面盯着它什么时候锁上。
+  useEffect(() => { const v = vaultRoot.current; if (v && path !== v && !path.startsWith(v + "/")) quiet(); }, [path]);
+  useEffect(() => quiet, []);
   const vaultLocked = useCallback(() => {
+    quiet();
     reqSeq.current++;
     setPreview(null); setArcPreview(null); setDialog(null); setCtx(null); setSearch(null); setSel(new Set());
     setData(null); setError({ msg: "", code: "vault_locked", status: 403 });
@@ -130,7 +145,14 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
   const sort = userSort ?? parseSort(meta?.sort) ?? { key: "name", desc: false };
   const view: View = userView ?? (meta?.view === "grid" || meta?.view === "list" ? meta.view : "list");
   const setSort = (s: SortState) => { setUserSort(s); save("lumibox.sort", s); };
-  const setView = (v: View) => { setUserView(v); save("lumibox.view", v); };
+  // 照片视图写在地址里，只对这个目录有效：换个目录又是平常的列表，也不会一进大目录就到处找照片。
+  const [photoTick, setPhotoTick] = useState(0);
+  const photos = !guest && !!data && !search && new URLSearchParams(loc.search).get("view") === "photos";
+  const canPhotos = !guest && (photos || !!items?.some((x) => x.is_dir || isMedia(x.name)));
+  const setPhotos = (on: boolean) => { if (on !== photos) { setSel(new Set()); setPicking(false); nav(loc.pathname + (on ? "?view=photos" : ""), { replace: !on }); } };
+  const setView = (v: View) => { setPhotos(false); setUserView(v); save("lumibox.view", v); };
+  const refreshAll = () => { refresh(true); setPhotoTick((n) => n + 1); };
+  const shownView = photos ? "photos" : view;
 
   const sorted = useMemo(() => (items ? sortItems(items, sort) : []), [items, sort.key, sort.desc]);
   const byName = useMemo(() => new Map(sorted.map((x) => [x.name, x])), [sorted]);
@@ -302,6 +324,11 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
     e.preventDefault();
     setCtx({ x: e.clientX, y: e.clientY, names: [] });
   };
+  // 对一个目录的整理：看看什么占了空间，找出重复的文件。都是后台任务，访客没有。
+  const cleanupItems = (dir: string): CtxItem[] => (guest || !data ? [] : [
+    { label: t("占用分析"), icon: <ChartPie />, onClick: () => setDialog({ kind: "usage", path: dir }) },
+    { label: t("找重复文件"), icon: <CopyMinus />, onClick: () => setDialog({ kind: "dups", path: dir }) },
+  ]);
   const dirMenuItems = (): CtxItem[] => {
     const out: CtxItem[] = [];
     const sep = () => out.push({ label: "", sep: true });
@@ -318,11 +345,12 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
     out.push(view === "list"
       ? { label: t("网格视图"), icon: <LayoutGrid />, onClick: () => setView("grid") }
       : { label: t("列表视图"), icon: <ListIcon />, onClick: () => setView("list") });
-    out.push({ label: t("刷新"), icon: <RefreshCw />, onClick: () => refresh(true) });
+    out.push({ label: t("刷新"), icon: <RefreshCw />, onClick: refreshAll });
     sep();
     out.push({ label: t("复制这个目录的链接"), icon: <LinkIcon />, onClick: () => copyText(location.origin + urlFromPath(path), t("已复制链接")) });
     if (!guest && path !== "/" && can("share")) out.push({ label: t("分享这个目录"), icon: <Share2 />, onClick: () => setDialog({ kind: "share", names: [], self: true }) });
     if (canReceive && path !== "/") out.push({ label: t("收文件链接"), icon: <Inbox />, onClick: () => setDialog({ kind: "receive", path }) });
+    out.push(...cleanupItems(path));
     const items: CtxItem[] = [];
     for (const x of out) {
       if (x.sep && (items.length === 0 || items[items.length - 1].sep)) continue;
@@ -348,6 +376,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
     }
     if (its.length > 1 && its.every((x) => !x.is_dir)) out.push({ label: t("下载 {n} 个文件", { n: its.length }), icon: <Download />, onClick: () => downloadAll(its) });
     if ((one?.is_dir || its.length > 1) && canZip(its)) out.push({ label: t("打包下载"), icon: <FolderDown />, onClick: () => zipDownload(names) });
+    if (canZip(its)) out.push({ label: t("复制下载命令"), icon: <Terminal />, onClick: () => setDialog({ kind: "links", names }) });
     sep();
     if (one && can("rename") && !anyFixed) out.push({ label: t("重命名"), icon: <Pencil />, onClick: () => setDialog({ kind: "rename", item: one }) });
     if (its.length > 1 && can("rename") && !anyFixed) out.push({ label: t("批量重命名"), icon: <PencilLine />, onClick: () => setDialog({ kind: "batch", names }) });
@@ -358,6 +387,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
     if (one && !one.is_dir && isArchive(one.name) && can("archive")) out.push({ label: t("解压到…"), icon: <FileArchive />, onClick: () => setDialog({ kind: "decompress", name: one.name }) });
     if (!guest && can("share") && !anyFixed) out.push({ label: t("分享"), icon: <Share2 />, onClick: () => setDialog({ kind: "share", names }) });
     if (one?.is_dir && canReceive) out.push({ label: t("收文件链接"), icon: <Inbox />, onClick: () => setDialog({ kind: "receive", path: join(path, one.name) }) });
+    if (one?.is_dir) out.push(...cleanupItems(join(path, one.name)));
     sep();
     if (can("delete") && !anyFixed) out.push({ label: t("删除"), icon: <Trash2 />, danger: true, onClick: () => setDialog({ kind: "delete", names }) });
     sep();
@@ -458,6 +488,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
       if (dialog || preview || ctx || arcPreview || (e.target as HTMLElement).closest("input:not([type=checkbox]), textarea, select, [role=dialog]")) return;
       const bare = !e.ctrlKey && !e.metaKey && !e.altKey;
       if (e.key === "/" && bare) { e.preventDefault(); searchInput.current?.focus(); return; }
+      if (photos && !(e.key === "?" || e.key === "Backspace" || e.key === "ArrowUp" && e.altKey)) return; // 列表没有显示，选中、删除之类的快捷键不能用
       if (e.key === "?" && !e.ctrlKey && !e.metaKey) { e.preventDefault(); setDialog({ kind: "keys" }); return; }
       if ((e.key === "ArrowDown" || e.key === "ArrowUp" || (view === "grid" && (e.key === "ArrowLeft" || e.key === "ArrowRight"))) && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
@@ -570,11 +601,12 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
               placeholder={t("搜索当前目录")} aria-label={t("搜索当前目录及子目录")} title={t("在当前目录及子目录里搜索，按回车开始；在列表里按 / 跳到这里")} />
           </form>
           <div className="seg" role="radiogroup" aria-label={t("视图")}>
-            <button className={view === "list" ? "on" : ""} role="radio" aria-checked={view === "list"} onClick={() => setView("list")} aria-label={t("列表")} title={t("列表")}><ListIcon /></button>
-            <button className={view === "grid" ? "on" : ""} role="radio" aria-checked={view === "grid"} onClick={() => setView("grid")} aria-label={t("网格")} title={t("网格")}><LayoutGrid /></button>
+            <button className={shownView === "list" ? "on" : ""} role="radio" aria-checked={shownView === "list"} onClick={() => setView("list")} aria-label={t("列表")} title={t("列表")}><ListIcon /></button>
+            <button className={shownView === "grid" ? "on" : ""} role="radio" aria-checked={shownView === "grid"} onClick={() => setView("grid")} aria-label={t("网格")} title={t("网格")}><LayoutGrid /></button>
+            {canPhotos && <button className={photos ? "on" : ""} role="radio" aria-checked={photos} onClick={() => setPhotos(true)} aria-label={t("照片")} title={t("照片：连同子目录，按月份看")}><Images /></button>}
           </div>
           {data?.vault && <button className="icon-btn" onClick={lockVault} aria-label={t("锁定加密库")} title={t("锁定加密库")}><Lock /></button>}
-          <button className="icon-btn" onClick={() => refresh(true)} aria-label={t("刷新")} title={t("刷新")}>{loading ? <LoaderCircle className="spin" /> : <RefreshCw />}</button>
+          <button className="icon-btn" onClick={refreshAll} aria-label={t("刷新")} title={t("刷新")}>{loading ? <LoaderCircle className="spin" /> : <RefreshCw />}</button>
           {canPaste && clip && (
             <button className="btn sm paste-btn" onClick={paste} title={t("粘贴 {n} 项到这里（Ctrl+V）", { n: clip.names.length })}>
               <ClipboardPaste /><span className="lbl">{t("粘贴")}</span><span className="badge plain">{clip.names.length}</span>
@@ -643,6 +675,9 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
             </Empty>
           ) : items === null ? (
             <Empty />
+          ) : photos ? (
+            <PhotosView path={path} tick={photoTick} days={data?.trash_days} progress={progress} onRemoved={() => refresh(true)} goTrash={() => nav("/@trash")}
+              onReveal={(dir, name) => nav(urlFromPath(dir), { state: { focus: name } })} />
           ) : sorted.length === 0 ? (
             <Empty icon={<FolderOpen />} title={segs.length === 0 && !guest ? t("还没有挂载任何存储") : t("这个目录是空的")}>
               {segs.length === 0 && !guest ? t("到“存储”里添加本地目录或对象存储。") : writable ? t("把文件拖到这里，或者点右上角的上传。") : ""}
@@ -666,7 +701,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
         title={ctx.names.length === 1 ? ctx.names[0] : ctx.names.length ? t("已选 {n} 项", { n: ctx.names.length }) : segs[segs.length - 1] ?? t("全部文件")}
         sub={ctx.names.length === 1 ? (() => { const it = byName.get(ctx.names[0]); return it ? (it.is_dir ? fmtTime(it.mtime) : fmtSize(it.size) + " · " + fmtTime(it.mtime)) : undefined; })() : undefined} />}
 
-      {narrow && !selecting && !search && (writable || can("offline")) && (
+      {narrow && !selecting && !search && !photos && (writable || can("offline")) && (
         <button className="m-fab" onClick={() => setSheet("add")} aria-haspopup="dialog" aria-label={t("新建或上传")} title={t("新建或上传")}><Plus /></button>
       )}
       {narrow && selecting && !search && (
@@ -699,18 +734,20 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
           <SheetItems onClose={() => setSheet(null)} items={[
             ...(sorted.length ? [{ label: t("选择"), icon: <ListChecks />, onClick: () => setPicking(true) }] : []),
             ...(canPaste && clip ? [{ label: t("粘贴 {n} 项", { n: clip.names.length }), icon: <ClipboardPaste />, onClick: paste }] : []),
-            { label: t("刷新"), icon: <RefreshCw />, onClick: () => refresh(true) },
+            { label: t("刷新"), icon: <RefreshCw />, onClick: refreshAll },
             ...(data?.vault ? [{ label: t("锁定加密库"), icon: <Lock />, onClick: lockVault }] : []),
             { label: t("复制这个目录的链接"), icon: <LinkIcon />, onClick: () => copyText(location.origin + urlFromPath(path), t("已复制链接")) },
             ...(!guest && path !== "/" && can("share") ? [{ label: t("分享这个目录"), icon: <Share2 />, onClick: () => setDialog({ kind: "share", names: [], self: true }) }] : []),
             ...(canReceive && path !== "/" ? [{ label: t("收文件链接"), icon: <Inbox />, onClick: () => setDialog({ kind: "receive", path }) }] : []),
+            ...cleanupItems(path),
           ]} />
           <div className="menu-sep" role="separator" />
           <div className="pref-row">
             <span className="pref-label">{t("视图")}</span>
             <div className="seg pref-seg" role="radiogroup" aria-label={t("视图")}>
-              <button className={view === "list" ? "on" : ""} role="radio" aria-checked={view === "list"} onClick={() => setView("list")}><ListIcon /><span>{t("列表")}</span></button>
-              <button className={view === "grid" ? "on" : ""} role="radio" aria-checked={view === "grid"} onClick={() => setView("grid")}><LayoutGrid /><span>{t("网格")}</span></button>
+              <button className={shownView === "list" ? "on" : ""} role="radio" aria-checked={shownView === "list"} onClick={() => setView("list")}><ListIcon /><span>{t("列表")}</span></button>
+              <button className={shownView === "grid" ? "on" : ""} role="radio" aria-checked={shownView === "grid"} onClick={() => setView("grid")}><LayoutGrid /><span>{t("网格")}</span></button>
+              {canPhotos && <button className={photos ? "on" : ""} role="radio" aria-checked={photos} onClick={() => setPhotos(true)}><Images /><span>{t("照片")}</span></button>}
             </div>
           </div>
           <div className="pref-row">
@@ -736,6 +773,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
             thumbOf={(name) => { const it = byName.get(name); return it ? thumbOf(it) : undefined; }}
             canWrite={writable} save={writable ? async (blob) => { await saveContent(join(path, pvItem.name), blob); refresh(true); } : undefined}
             progress={progress} open={(name) => { const it = byName.get(name); if (it) open(it); }}
+            photo={() => api.photo(join(path, pvItem.name))} inFiles
             qualities={() => api.videoStreams(join(path, pvItem.name)).then((r) => r.streams ?? [], () => [])}
             onClose={() => setPreview(null)} />
         </Suspense>
@@ -760,7 +798,8 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
         <StorageQuickEdit path={dialog.path} mode={dialog.mode} onClose={() => setDialog(null)}
           onSaved={() => { setDialog(null); refresh(true); }} />
       </Suspense>}
-      {dialog?.kind === "details" && <DetailsDialog dir={path} item={dialog.item} admin={admin} onClose={() => setDialog(null)}
+      {dialog?.kind === "links" && <LinksDialog paths={dialog.names.map((n) => join(path, n))} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "details" && <DetailsDialog dir={path} item={dialog.item} admin={admin} guest={guest} onClose={() => setDialog(null)}
         onEditStorage={editStorage} onChangeIcon={changeIcon} />}
       {dialog?.kind === "mkdir" && <NameDialog title={t("新建文件夹")} initial="" action={t("新建")} onClose={() => setDialog(null)}
         onSubmit={async (name) => { await api.mkdir(path, name); toast(t("已新建文件夹")); refresh(true); }} />}
@@ -784,6 +823,10 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
       {dialog?.kind === "keys" && <KeysDialog onClose={() => setDialog(null)} />}
       {dialog?.kind === "share" && <ShareDialog paths={dialog.self ? [path] : dialog.names.map((n) => join(path, n))} onClose={() => setDialog(null)} />}
       {dialog?.kind === "receive" && <ReceiveDialog path={dialog.path} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "usage" && <UsageDialog path={dialog.path} days={data?.trash_days} onClose={() => setDialog(null)} onChanged={() => refresh(true)}
+        goTrash={() => nav("/@trash")} onOpen={(dir, focus) => { setDialog(null); nav(urlFromPath(dir), focus ? { state: { focus } } : undefined); }} />}
+      {dialog?.kind === "dups" && <DupsDialog path={dialog.path} days={data?.trash_days} onClose={() => setDialog(null)} onChanged={() => refresh(true)}
+        goTrash={() => nav("/@trash")} onOpen={(dir, focus) => { setDialog(null); nav(urlFromPath(dir), { state: { focus } }); }} />}
       {dialog?.kind === "offline" && <OfflineDialog dir={path} goTasks={goTasks} onClose={() => { setDialog(null); watchTasks(); }} />}
       {dialog?.kind === "decompress" && <DecompressDialog path={join(path, dialog.name)} dir={path} goTasks={goTasks} onClose={() => { setDialog(null); watchTasks(); }} />}
       {dialog?.kind === "archive" && (

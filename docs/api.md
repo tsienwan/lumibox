@@ -22,7 +22,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 - **只能走 HTTPS**：令牌只在加密连接上被接受——直接的 TLS 连接、反向代理用 `X-Forwarded-Proto: https`（或 `Forwarded` 里的 `proto=https`）说明客户端用的是 https，或者本机回环地址的直连（没有经过代理）。其余情况（包括代理说是 http、经过代理却没说明协议）一律返回 403，`code` 为 `insecure_transport`，令牌不会被校验。MCP 也一样。Caddy 默认会带上这个头；nginx 要加 `proxy_set_header X-Forwarded-Proto $scheme;`。令牌如果已经在明文连接上发出过，请吊销后重建。
 - 带令牌的响应都带 `Cache-Control: no-store`，中间的代理和缓存不会留副本。
 - 带了 `Authorization: Bearer` 的请求只按令牌认证：不看 cookie，也不做来源校验。令牌无效、过期或已吊销时返回 401，认证失败太多次会暂时返回 429。
-- 令牌的限制和用户自己的授权规则同时生效：只能访问令牌限定的目录（可以有多个；它们的上级目录只看得到通往它们的那几条路），只读令牌只能用 GET、HEAD、`POST /fs/unlock` 和 `POST /fs/zip`。管理员的令牌也受这些限制。
+- 令牌的限制和用户自己的授权规则同时生效：只能访问令牌限定的目录（可以有多个；它们的上级目录只看得到通往它们的那几条路），只读令牌只能用 GET、HEAD、`POST /fs/unlock`、`POST /fs/zip` 和 `POST /fs/links`。管理员的令牌也受这些限制。
 - **令牌** 标记之外的接口（登录、个人设置、两步验证、Passkey、令牌和应用密码管理、用户和组、授权规则、存储、备份还原、升级等）一律返回 403，`code` 为 `token_not_allowed`，只能在网页上操作。
 - 标了 **设置令牌** 的接口只接受管理员在创建时勾了“允许修改设置”的令牌。
 - 范围外的分享不会出现在列表里，也不能修改和删除。
@@ -112,6 +112,16 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | GET | `/fs/archive?path=` | **令牌**。压缩包目录 → `{entries:[{path,size,mtime,is_dir}]}` |
 | POST | `/fs/decompress` | **令牌**。`{path, dst, new_dir, conflict}` → `{task}` |
 | GET | `/fs/search?q=&scope=/路径` | **令牌**。→ `{hits:[{path,name,is_dir,size,mtime}], indexed}` |
+| GET | `/fs/photo?path=` | 一张照片或一段视频里记录的拍摄信息：`{taken, zone, make, model, lens, f_number, exposure, bias, iso, focal, focal_35, width, height, gps:{lat,lon,alt}}`，没有的项不出现，认不出格式时是 `{}`。`taken` 是当地的钟点（`2006-01-02T15:04:05`），`zone` 为 `Z` 时是世界时。权限和下载一样；访客拿不到 `gps` |
+| GET | `/fs/photos?path=&refresh=` | 登录用户。照片视图：目录和它的子目录里的图片和视频，`{gen, seq, scanning, reading, at, failed, more, dirs, delete, items}`。`items` 每项是 `[目录序号, 文件名, 大小, 修改时间, 拍摄时间, 拍摄时间是不是当地的钟点]`（现在看不到的是 `0`），`delete` 是每个目录的删除方式，`reading` 是还有几个没读拍摄时间。内容还没出来时没有 `items`。`refresh=1` 重新列一遍 |
+| GET | `/fs/photos?path=&gen=&seq=` | 带着上次的 `gen` 和 `seq` 来问：内容没换时只给新读到的 `taken`：`[[第几项, 拍摄时间, 是不是当地的钟点]]` |
+| POST | `/fs/usage` | 登录用户。占用分析：`{path, fresh}` → `{task}`。`fresh` 为真时不用搜索索引，逐个目录重新读。同一个目录正在统计时返回那个任务 |
+| GET | `/fs/usage?path=&dir=` | 登录用户。上次的结果里 `dir`（不带就是 `path`）这一层：`{report, task}`。没有结果时 `report` 为 null，正在统计时 `task` 不为 0。`report`：`{path, dir, at, indexed, skipped, failed, size, files, own, own_files, dirs:[{name,size,files}], more, top:[{path,size,mtime,delete?}]}`；`own` 是直接放在这一层的文件，`more` 是没列出来的更小的子目录个数，`top` 是整个 `path` 里最大的 100 个文件，`delete` 是删除方式，不能删的没有 |
+| GET | `/fs/hash?path=` | 登录用户。一个文件已经知道的校验值：`{hashes, task}`，`task` 不为 0 时正在算 |
+| POST | `/fs/hash` | 登录用户。算 SHA-256 和 MD5：`{path}` → 同上。小文件算完才返回，大文件返回任务编号 |
+| POST | `/fs/duplicates` | 登录用户。找重复文件：`{path, read}` → `{task}`。`read` 为真时，没有能比较的校验值的文件也从存储里读出来比 |
+| GET | `/fs/duplicates?path=` | 登录用户。上次的结果：`{report, task}`，没有结果时 `report` 为 null。`report`：`{path, at, indexed, skipped, failed, read, unsure, unsure_size, more, groups:[{size, files:[{path,mtime,delete?}]}]}`；`unsure` 是大小和别的一样、但没有能比较的校验值的文件数，`unsure_size` 是全读一遍最多要读多少，`more` 是没列出来的组数 |
+| POST | `/fs/duplicates/remove` | 登录用户。删除结果里多余的文件：`{path, paths, permanent?}`，返回和 `/fs/remove` 一样。每一组至少要留一个；要留下的那一份不在了，或者要删的在查找之后改过的，不删并记在 `failed` 里 |
 | POST | `/fs/offline` | **令牌**。`{urls:[…], dst, tool}` → `{tasks:[id]}`（磁力链、http(s) 地址） |
 | PUT | `/fs/offline/torrent?dst=&tool=&name=` | **令牌**。请求体是 .torrent 文件 → `{task}` |
 | GET | `/fs/offline/tools` | **令牌**。可用的离线下载工具 `[{slug,name}]` |
@@ -123,7 +133,9 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | `GET /d/<路径>` | **令牌**。用会话或签名（`?e=&k=&u=&s=`）访问；能跳转的 302 到直链，否则由服务器代理（支持 Range）。`?download=1` 强制下载 |
 | `GET /p/<路径>` | **令牌**。同上，但总是由服务器代理（预览文本时用） |
 | `GET /ad/<压缩包路径>?inner=<包内路径>` | **令牌**。读出压缩包里的一个文件 |
+| `GET /ad/<漫画路径>?pages=1` | **令牌**。漫画压缩包（`.cbz`、`.cbr`、`.cb7`、`.cbt`）里的图片和 `ComicInfo.xml` 依次发来，每一项是：名字的字节数（4 字节，大端）、名字、内容的字节数（8 字节，大端）、内容。中途读不下去时断开连接 |
 | `GET /t/<路径>?v=<大小>-<修改时间>` | **令牌**。图片的缩略图（JPEG，长边 320 像素），权限和 `/d/` 一样。不能生成缩略图的文件返回 415，`code` 为 `unsupported` |
+| `POST /api/v1/fs/links` | **令牌**。给选中的文件和文件夹里的每个文件签下载地址：`{paths:[路径]}`（最多 1000 项）→ `{files:[{name, url, size, hashes?}], expires_at, skipped, name}`。`files[].name` 是相对路径，`url` 到 `expires_at` 为止不用登录就能下载。核对规则和 `/fs/zip` 一样，没有总大小的上限 |
 | `POST /api/v1/fs/zip` | **令牌**。打包下载的第一步：`{paths:[路径]}`（最多 1000 项）→ `{url, name, files, size, skipped}`。服务器按当前权限把要打包的内容走一遍：选中的项本身看不见、被隐藏、不能读，或者它所在的目录、它自己（目录时）设了密码没解锁，整个请求失败（403，没解锁时 `code` 为 `password_required`）；往下走时，隐藏的和看不见的项直接略过，没有下载权限的文件和没解锁的密码目录不打进包里，计入 `skipped`。超过 10000 个文件和目录，或者文件总大小超过 20 GiB 时返回 413，`code` 为 `too_large`。`url` 5 分钟内有效，只给同一个用户（或访客）用 |
 | `GET /api/v1/fs/zip/{id}` | **令牌**。打包下载的第二步：用同一个身份重新判定一遍，然后边读边写 zip（`application/zip`，作为附件下载）。目录在包里以 `/` 结尾；小于 16 MiB 且不是已压缩格式的文件用 Deflate 压缩，其余原样存入。个别文件打不开时跳过，并在包末尾附上 `未能打包的文件.txt`；读到一半出错或客户端断开时中断连接 |
 | `GET /sd/<分享编号>/<分享内路径>` | 分享里的下载 |
@@ -133,7 +145,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/tasks?all=1` | **令牌**。自己的任务；管理员加 `all=1` 看全部。`[{id,kind,state,title,done_items,total_items,done_bytes,total_bytes,speed,error,created_at,started_at,finished_at}]`。`state`：waiting / running / succeeded / failed / canceled；`kind`：copy / move / rename / decompress / offline / index |
+| GET | `/tasks?all=1` | **令牌**。自己的任务；管理员加 `all=1` 看全部。`[{id,kind,state,title,done_items,total_items,done_bytes,total_bytes,speed,error,created_at,started_at,finished_at}]`。`state`：waiting / running / succeeded / failed / canceled；`kind`：copy / move / rename / decompress / offline / index / usage / duplicates / hash |
 | GET | `/tasks/{id}` | **令牌**。同上，多一个 `failures:[{path,error}]` |
 | POST | `/tasks/{id}/cancel` / `/tasks/{id}/retry` | **令牌**。|
 | DELETE | `/tasks/{id}` | **令牌**。删除已结束的任务 |
@@ -150,6 +162,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | GET | `/s/{id}` | 公开：`{id, has_password, unlocked, expires_at, allow_download, allow_preview, creator, title}`，失效时 404 |
 | POST | `/s/{id}/unlock` | 公开：`{password}` |
 | GET | `/s/{id}/list?path=` | 公开：`{path, items, readme}`，`items` 同文件列表，没有 `sign` |
+| GET | `/s/{id}/photo?path=` | 公开：分享里一张照片的拍摄信息，同 `/fs/photo`，没有坐标 |
 | GET | `/receive-links?all=1` | 自己的收文件链接（管理员加 `all=1` 看全部）：`{items:[{id, creator, path, title, has_password, expires_at, max_size, max_files, max_total, exts, files, bytes, last_at, disabled, created_at, valid, full}]}`。大小是字节数，0 表示不限；`files` 和 `bytes` 是一共收了多少 |
 | POST | `/receive-links` | `{path, title, password?, expires_at, max_size, max_files, max_total, exts, disabled}`；需要这个目录的分享和写入权限 |
 | PUT / DELETE | `/receive-links/{id}` | 修改（`password` 为 null 表示不改，空字符串表示去掉）或删除 |

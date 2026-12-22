@@ -1,0 +1,55 @@
+/* 电子书和漫画阅读器。工具条、面板沿用图片预览的（.pv-image-tools、.pv-pill、.pv-photo）。 */
+.pv-reader { position: relative; min-height: 0; overflow: hidden; transition: background 0.2s; }
+.pv-reader .pv-image-tools { transition: opacity 0.18s, transform 0.18s; }
+.pv-reader.bare .pv-image-tools { opacity: 0; transform: translateY(12px); }
+.pv-reader .pv-pill { border: 1px solid var(--border); }
+.pv-reader.bare .pv-pill { pointer-events: none; }
+.pv-late { animation: pv-late 0.2s 0.35s backwards; }
+@keyframes pv-late { from { opacity: 0; } }
+
+.pv-rstage { position: absolute; inset: 0; overflow: hidden; }
+.pv-rframe { position: relative; height: 100%; }
+.pv-rframe iframe { display: block; width: 100%; height: 100%; border: 0; }
+.pv-rcover { position: absolute; inset: 0; }
+.pv-rcover[hidden] { display: none; }
+.pv-rstage.flow { overflow: auto; overscroll-behavior: contain; padding-bottom: 84px; }
+.pv-rstage.flow .pv-rframe { height: auto; }
+.pv-rnext { display: flex; width: fit-content; margin: 18px auto; }
+.pv-rpos { min-width: 92px; padding: 0 4px; text-align: center; color: var(--text-2); font-size: 12.5px; white-space: nowrap; }
+
+.pv-rpanel { color: var(--text); }
+.pv-toc { left: 12px; right: auto; width: 320px; max-height: calc(100% - 92px); }
+.pv-toc nav { display: flex; flex-direction: column; margin: 6px -6px 0; }
+.pv-toc-item { padding: 8px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--text-2); font: inherit; font-size: 13.5px; line-height: 1.45; text-align: left; cursor: pointer; }
+.pv-toc-item:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.pv-toc-item.on { background: var(--selected); color: var(--text); font-weight: 560; }
+.pv-toc-item:disabled { color: var(--text-3); cursor: default; }
+.pv-rset { top: auto; bottom: 74px; right: 50%; transform: translateX(50%); width: 340px; }
+.pv-rrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
+.pv-rrow.col { flex-direction: column; align-items: stretch; gap: 7px; }
+.pv-rrow > span:first-child { color: var(--text-3); font-size: 12.5px; }
+.pv-rsize { display: inline-flex; align-items: center; gap: 10px; }
+.pv-rsize b { min-width: 46px; text-align: center; font-weight: 560; }
+.pv-rset .pref-seg button { flex: 1; justify-content: center; white-space: nowrap; padding: 0 6px; }
+
+.pv-spread { position: absolute; inset: 0; overflow: hidden; user-select: none; -webkit-user-select: none; }
+.pv-sheet2 { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; }
+.pv-sheet2 img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.pv-sheet2 img.half, .pv-rwait.half { max-width: 50%; }
+.pv-spread.zoom { overflow: auto; overscroll-behavior: contain; }
+.pv-spread.zoom .pv-sheet2 { width: 220%; height: 220%; }
+.pv-rwait { display: grid; place-items: center; width: 100%; color: var(--text-3); }
+.pv-rbad { padding: 20px; color: var(--text-3); font-size: 13px; }
+.pv-rbusy { width: 14px; height: 14px; color: var(--text-3); }
+.pv-rnote { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); padding: 6px 14px; border-radius: 999px; background: var(--glass-strong); color: var(--text); font-size: 12.5px; box-shadow: var(--shadow); }
+.pv-strips { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; padding-bottom: 80px; }
+.pv-strip-page { display: grid; place-items: center; width: min(100%, 860px); margin: 0 auto; }
+.pv-strip-page img { display: block; width: 100%; height: 100%; }
+
+@media (max-width: 760px) {
+  .pv-toc, .pv-rset { position: absolute; left: 0; right: 0; bottom: 0; top: auto; width: auto; transform: none; z-index: 5; }
+  .pv-toc { max-height: 70%; }
+  .pv-pill .pv-rpos { min-width: 104px; }
+}
+/* 左右滑是翻页，不能让浏览器当成“后退” */
+.pv-rstage, .pv-rcover, .pv-spread:not(.zoom) { touch-action: pan-y pinch-zoom; overscroll-behavior: none; }

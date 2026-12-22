@@ -1,19 +1,23 @@
 // 图片查看器：滚轮朝光标缩放、拖动、旋转、适应窗口、切换同目录图片、底部缩略条。HEIC/HEIF 在浏览器里解码。
 // 触屏上：两指捏合缩放，适应窗口时左右滑动切换上一张、下一张。
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type WheelEvent as RWheelEvent } from "react";
-import { ChevronLeft, ChevronRight, Expand, RotateCcw, RotateCw, ZoomIn, ZoomOut } from "lucide-react";
+import { ChevronLeft, ChevronRight, Expand, Info, RotateCcw, RotateCw, ZoomIn, ZoomOut } from "lucide-react";
 import { useT } from "../i18n";
 import { imageExts } from "./index";
 import { Failed, Loading } from "./common";
+import { PhotoPanel } from "./PhotoPanel";
 import type { PreviewProps } from "./types";
 import { extOf, fetchBytes, hasExt, sameKind } from "./util";
 
 const heicExts = ["heic", "heif"];
 const minScale = 0.02, maxScale = 40;
 
+// 换一张图会重新建这个组件，信息面板开着没有记在外面。
+let infoOpen = false;
+
 interface View { s: number; x: number; y: number; r: number }
 
-export default function Image({ item, url, downloadURL, siblings, urlOf, thumbOf, open }: PreviewProps) {
+export default function Image({ item, url, downloadURL, siblings, urlOf, thumbOf, photo, ordered, open }: PreviewProps) {
   const t = useT();
   const isHeic = heicExts.includes(extOf(item.name));
   const [src, setSrc] = useState<string | null>(isHeic ? null : url);
@@ -23,6 +27,8 @@ export default function Image({ item, url, downloadURL, siblings, urlOf, thumbOf
   const [fitted, setFitted] = useState(true);
   const stage = useRef<HTMLDivElement>(null);
   const placeholder = thumbOf?.(item.name);
+  const [info, setInfo] = useState(infoOpen);
+  const showInfo = (v: boolean) => { infoOpen = v; setInfo(v); };
   const drag = useRef<{ id: number; x: number; y: number; vx: number; vy: number; touch: boolean; fitted: boolean } | null>(null);
   // 屏幕上按着的手指；两根手指时是捏合缩放。
   const pts = useRef(new Map<number, { x: number; y: number }>());
@@ -95,9 +101,9 @@ export default function Image({ item, url, downloadURL, siblings, urlOf, thumbOf
     return () => el.removeEventListener("wheel", stop);
   }, []);
 
-  const peers = useMemo(() => sameKind(siblings, (it) => hasExt(it, imageExts)), [siblings]);
+  const peers = useMemo(() => sameKind(siblings, (it) => hasExt(it, imageExts), ordered), [siblings, ordered]);
   const idx = peers.findIndex((p) => p.name === item.name);
-  const go = (d: number) => { if (peers.length > 1 && idx >= 0) open(peers[(idx + d + peers.length) % peers.length].name); };
+  const go = (d: number) => { const next = ordered ? peers[idx + d] : peers[(idx + d + peers.length) % peers.length]; if (peers.length > 1 && idx >= 0 && next) open(next.name); };
 
   // 相对舞台中心的坐标。
   const local = (x: number, y: number) => {
@@ -155,7 +161,7 @@ export default function Image({ item, url, downloadURL, siblings, urlOf, thumbOf
   const actual = () => { setFitted(false); setView((v) => ({ ...v, s: 1, x: 0, y: 0 })); };
 
 
-  // 键盘：+ - 缩放，0 适应窗口，1 原始大小，R 旋转。左右方向键由浮层处理。
+  // 键盘：+ - 缩放，0 适应窗口，1 原始大小，R 旋转，I 照片信息。左右方向键由浮层处理。
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
@@ -165,6 +171,7 @@ export default function Image({ item, url, downloadURL, siblings, urlOf, thumbOf
       else if (e.key === "0") fit();
       else if (e.key === "1") actual();
       else if (e.key === "r" || e.key === "R") rotate(e.shiftKey ? -90 : 90);
+      else if ((e.key === "i" || e.key === "I") && photo) showInfo(!info);
       else return;
       e.preventDefault();
     };
@@ -179,7 +186,7 @@ export default function Image({ item, url, downloadURL, siblings, urlOf, thumbOf
   if (err) return <Failed error={err} downloadURL={downloadURL} name={item.name} />;
 
   return (
-    <div className="pv-image">
+    <div className={"pv-image" + (info && photo ? " with-info" : "")}>
       <div className="pv-stage" ref={stage} onWheel={onWheel} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
         onDoubleClick={() => (fitted ? actual() : fit())}>
         {/* 原图还没加载好时先铺一张缩略图（已经在网格里加载过，通常是现成的），看起来是“立刻打开、逐渐变清楚”。 */}
@@ -205,9 +212,11 @@ export default function Image({ item, url, downloadURL, siblings, urlOf, thumbOf
           <button className={"icon-btn sm bare" + (fitted ? " on" : "")} onClick={() => fit()} aria-label={t("适应窗口")} title={t("适应窗口")}><Expand /></button>
           <button className="icon-btn sm bare" onClick={() => rotate(-90)} aria-label={t("向左旋转")} title={t("向左旋转")}><RotateCcw /></button>
           <button className="icon-btn sm bare" onClick={() => rotate(90)} aria-label={t("向右旋转")} title={t("向右旋转")}><RotateCw /></button>
+          {photo && <button className={"icon-btn sm bare" + (info ? " on" : "")} aria-pressed={info} onClick={() => showInfo(!info)} aria-label={t("照片信息")} title={t("照片信息")}><Info /></button>}
           {nat && <span className="muted num pv-dim">{nat.w} × {nat.h}</span>}
         </div>
       </div>
+      {info && photo && <PhotoPanel item={item} load={photo} dim={nat} onClose={() => showInfo(false)} />}
       {peers.length > 1 && (
         <div className="pv-strip" ref={strip} role="listbox" aria-label={t("同目录的图片")}>
           {peers.map((p) => (

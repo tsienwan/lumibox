@@ -137,7 +137,7 @@ func clean(p string) string {
 // List 列出压缩包里的全部条目（补齐只隐含存在的目录）。
 func List(ctx context.Context, rr driver.RangeReader, size int64, name string) ([]Entry, error) {
 	var out []Entry
-	err := walk(ctx, rr, size, name, func(e Entry, _ func() (io.ReadCloser, error)) error {
+	err := walk(ctx, rr, size, kindOf(name), func(e Entry, _ func() (io.ReadCloser, error)) error {
 		out = append(out, e)
 		return nil
 	})
@@ -164,7 +164,7 @@ func Open(ctx context.Context, rr driver.RangeReader, size int64, name, inner st
 	var found io.ReadCloser
 	var fsize int64
 	errFound := errors.New("found")
-	err := walk(ctx, rr, size, name, func(e Entry, open func() (io.ReadCloser, error)) error {
+	err := walk(ctx, rr, size, kindOf(name), func(e Entry, open func() (io.ReadCloser, error)) error {
 		if e.IsDir || e.Path != inner {
 			return nil
 		}
@@ -186,11 +186,11 @@ func Open(ctx context.Context, rr driver.RangeReader, size int64, name, inner st
 
 // Walk 顺序访问每一项（解压用）。open 只在回调里有效。
 func Walk(ctx context.Context, rr driver.RangeReader, size int64, name string, fn func(e Entry, open func() (io.ReadCloser, error)) error) error {
-	return walk(ctx, rr, size, name, fn)
+	return walk(ctx, rr, size, kindOf(name), fn)
 }
 
-func walk(ctx context.Context, rr driver.RangeReader, size int64, name string, fn func(Entry, func() (io.ReadCloser, error)) error) error {
-	switch kindOf(name) {
+func walk(ctx context.Context, rr driver.RangeReader, size int64, k kind, fn func(Entry, func() (io.ReadCloser, error)) error) error {
+	switch k {
 	case kZip:
 		zr, err := zip.NewReader(&readerAt{ctx: ctx, rr: rr, size: size, cache: map[int64][]byte{}}, size)
 		if err != nil {
@@ -234,7 +234,7 @@ func walk(ctx context.Context, rr driver.RangeReader, size int64, name string, f
 		}
 		defer rc.Close()
 		var r io.Reader = rc
-		switch kindOf(name) {
+		switch k {
 		case kTarGz:
 			gz, err := gzip.NewReader(rc)
 			if err != nil {
