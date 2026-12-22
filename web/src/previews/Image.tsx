@@ -17,7 +17,7 @@ let infoOpen = false;
 
 interface View { s: number; x: number; y: number; r: number }
 
-export default function Image({ item, url, downloadURL, siblings, urlOf, thumbOf, photo, open }: PreviewProps) {
+export default function Image({ item, url, downloadURL, siblings, urlOf, thumbOf, photo, ordered, open }: PreviewProps) {
   const t = useT();
   const isHeic = heicExts.includes(extOf(item.name));
   const [src, setSrc] = useState<string | null>(isHeic ? null : url);
@@ -101,9 +101,9 @@ export default function Image({ item, url, downloadURL, siblings, urlOf, thumbOf
     return () => el.removeEventListener("wheel", stop);
   }, []);
 
-  const peers = useMemo(() => sameKind(siblings, (it) => hasExt(it, imageExts)), [siblings]);
+  const peers = useMemo(() => sameKind(siblings, (it) => hasExt(it, imageExts), ordered), [siblings, ordered]);
   const idx = peers.findIndex((p) => p.name === item.name);
-  const go = (d: number) => { if (peers.length > 1 && idx >= 0) open(peers[(idx + d + peers.length) % peers.length].name); };
+  const go = (d: number) => { const next = ordered ? peers[idx + d] : peers[(idx + d + peers.length) % peers.length]; if (peers.length > 1 && idx >= 0 && next) open(next.name); };
 
   // 相对舞台中心的坐标。
   const local = (x: number, y: number) => {

@@ -11,11 +11,23 @@ import (
 	"errors"
 	"io"
 	"math"
+	"path"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 )
+
+var kinds = map[string]string{
+	"jpg": "image", "jpeg": "image", "jfif": "image", "png": "image", "gif": "image", "webp": "image", "bmp": "image",
+	"heic": "image", "heif": "image", "avif": "image", "tif": "image", "tiff": "image",
+	"mp4": "video", "mov": "video", "m4v": "video", "mkv": "video", "webm": "video", "avi": "video", "3gp": "video", "mts": "video", "m2ts": "video", "wmv": "video", "flv": "video",
+}
+
+// Kind 按扩展名看 name 是图片（image）还是视频（video），都不是时返回空。
+func Kind(name string) string {
+	return kinds[strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))]
+}
 
 // Info 是一张照片或一段视频的拍摄信息。没有的项是零值。
 type Info struct {

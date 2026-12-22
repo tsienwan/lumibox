@@ -722,4 +722,5 @@ func (s *Server) reportsDeleted(paths []string) {
 	}
 	s.usageDeleted(paths)
 	s.dupsDeleted(paths)
+	s.photosDeleted(paths)
 }

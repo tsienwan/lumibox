@@ -1414,3 +1414,48 @@ button.rep-row { cursor: pointer; }
   .rep-keep > :last-child { flex: none; }
   .rep-keep ~ .rep-body { height: calc(100dvh - 440px); }
 }
+
+/* ---------- 照片视图 ---------- */
+.ph-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.ph-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: none; min-height: 44px; padding: 0 18px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.ph-bar b { font-weight: 600; white-space: nowrap; }
+.ph-bar .muted { display: inline-flex; align-items: center; gap: 7px; min-width: 0; font-size: 12.5px; text-align: right; }
+.ph-bar .muted svg { width: 14px; height: 14px; flex: none; }
+.ph-main { position: relative; display: flex; flex: 1; min-height: 0; }
+.ph-scroll { padding: 0 64px 0 16px; scrollbar-width: none; overflow-anchor: none; outline: none; }
+.ph-scroll::-webkit-scrollbar { display: none; }
+.ph-canvas { position: relative; }
+.ph-month { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 9px; margin: 0; font-size: 15px; font-weight: 620; }
+.ph-month .muted { font-size: 12.5px; font-weight: 450; }
+.ph-tile { position: absolute; padding: 0; border: 0; border-radius: 10px; overflow: hidden; background: var(--hover); color: inherit; font: inherit; cursor: pointer; -webkit-touch-callout: none; user-select: none; }
+.ph-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ph-tile .lb-tile-media { position: absolute; inset: 0; height: 100%; }
+.ph-tile .lb-tile-media .ficon { width: 46px; height: 46px; border-radius: 14px; }
+.ph-tile .lb-tile-media .ficon svg { width: 22px; height: 22px; }
+.ph-tile .lb-thumb { width: 100%; height: 100%; max-width: none; max-height: none; object-fit: cover; border-radius: 0; box-shadow: none; }
+@media (hover: hover) { .ph-tile:hover .lb-thumb { filter: brightness(1.06); } }
+.ph-name { position: absolute; left: 8px; right: 8px; bottom: 8px; font-size: 11.5px; color: var(--text-2); text-align: center; }
+.ph-play { position: absolute; right: 7px; top: 7px; width: 22px; height: 22px; padding: 5px 4px 5px 6px; border-radius: 50%; background: rgba(0, 0, 0, 0.5); color: #fff; fill: currentColor; }
+.ph-rail { position: absolute; right: 0; top: 0; bottom: 0; width: 60px; cursor: pointer; touch-action: none; user-select: none; }
+.ph-rail:focus-visible { outline: none; }
+.ph-year { position: absolute; right: 18px; transform: translateY(-50%); font-size: 11.5px; color: var(--text-3); }
+.ph-dot { position: absolute; right: 28px; width: 3px; height: 3px; margin-top: -1px; border-radius: 50%; background: var(--text-3); opacity: 0.55; }
+.ph-knob { position: absolute; right: 0; width: 12px; height: 3px; margin-top: -1px; border-radius: 2px; background: var(--accent); }
+.ph-rail:focus-visible .ph-knob { outline: 2px solid var(--accent); outline-offset: 3px; }
+.ph-knob b { position: absolute; right: calc(100% + 42px); top: 50%; transform: translateY(-50%); padding: 5px 12px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 12.5px; font-weight: 560; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity 0.12s; }
+.ph-rail.drag .ph-knob b, .ph-rail:focus-visible .ph-knob b { opacity: 1; }
+@media (hover: hover) { .ph-rail:hover .ph-knob b { opacity: 1; } }
+@media (max-width: 860px) {
+  .ph-bar { padding: 0 16px; min-height: 38px; border-bottom: 0; }
+  .ph-scroll { padding: 0 10px 88px; }
+  .ph-month { padding-left: 6px; }
+  .ph-tile { border-radius: 7px; }
+  /* 手机上只有把手能按，照片不会被挡住；拖的时候才显示年份 */
+  .ph-rail { pointer-events: none; bottom: 88px; width: 76px; }
+  .ph-rail:not(.drag) .ph-year, .ph-rail:not(.drag) .ph-dot { opacity: 0; }
+  .ph-rail .ph-year { right: 46px; padding: 1px 7px; border-radius: 999px; background: var(--glass-strong); color: var(--text-2); }
+  .ph-rail .ph-dot { display: none; }
+  .ph-knob { pointer-events: auto; right: 0; width: 30px; height: 46px; margin-top: -23px; border-radius: 23px 0 0 23px; background: var(--glass-strong); border: 1px solid var(--glass-edge); border-right: 0; box-shadow: var(--shadow); }
+  .ph-knob::before { content: ""; position: absolute; left: 11px; top: 15px; width: 10px; height: 14px; border: solid var(--text-3); border-width: 2px 0; }
+  .ph-rail.drag .ph-knob b { right: calc(100% + 58px); }
+}

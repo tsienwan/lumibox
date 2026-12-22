@@ -90,6 +90,14 @@ export interface PhotoInfo {
   f_number?: number; exposure?: number; bias?: number; iso?: number; focal?: number; focal_35?: number;
   width?: number; height?: number; gps?: { lat: number; lon: number; alt?: number };
 }
+/**
+ * 照片视图的内容。items 的每一项是 [目录序号, 文件名, 大小, 修改时间, 拍摄时间, 拍摄时间是不是当地的钟点]，看不到的是 0；
+ * 带着上次的 gen 去问时没有 items，只有新读到的 taken：[第几项, 拍摄时间, 是不是当地的钟点]。
+ */
+export interface PhotosReply {
+  gen: number; seq: number; scanning: boolean; reading: number; failed?: number; more?: number;
+  dirs?: string[]; delete?: (DeleteMode | "")[]; items?: ([number, string, number, number, number, number] | 0)[]; taken?: [number, number, number][];
+}
 export interface SearchHit { path: string; name: string; is_dir: boolean; size: number; mtime: string }
 export interface Tool { slug: string; name: string }
 
@@ -387,6 +395,7 @@ export const api = {
   search: (qs: string, scope: string) => call<{ hits: SearchHit[] | null; indexed: boolean }>("GET", V + "/fs/search?" + q({ q: qs, scope })),
   usage: (path: string, dir: string) => call<{ report: SpaceReport | null; task: number }>("GET", V + "/fs/usage?" + q({ path, dir })),
   usageStart: (path: string, fresh: boolean) => call<{ task: number }>("POST", V + "/fs/usage", { path, fresh }),
+  photos: (path: string, o: { gen?: number; seq?: number; refresh?: boolean }) => call<PhotosReply>("GET", V + "/fs/photos?" + q({ path, ...(o.gen ? { gen: String(o.gen), seq: String(o.seq ?? 0) } : {}), ...(o.refresh ? { refresh: "1" } : {}) })),
   photo: (path: string) => call<PhotoInfo>("GET", V + "/fs/photo?" + q({ path })),
   dups: (path: string) => call<{ report: DupsReport | null; task: number }>("GET", V + "/fs/duplicates?" + q({ path })),
   dupsStart: (path: string, read: boolean) => call<{ task: number }>("POST", V + "/fs/duplicates", { path, read }),

@@ -103,7 +103,7 @@ function useDnd(drag?: DragHandlers) {
  * 长按：按住 450 毫秒不动算长按，手指移动超过 10 像素（在滚动）就取消。
  * 长按之后松手不再算一次点击；安卓长按会触发右键菜单事件，这时也不弹菜单。
  */
-function useLongPress(press?: (idx: number) => void) {
+export function useLongPress(press?: (idx: number) => void) {
   const timer = useRef<number | undefined>(undefined);
   const fired = useRef(false);
   const touching = useRef(false);
@@ -252,7 +252,7 @@ export function ListView({ items, sel, click, toggle, allSelected, selectAll, op
 const loadedThumbs = new Set<string>();
 
 /** 格子里（或列表行里，small）的图：有缩略图时先显示文件图标，图加载好了淡入替换；加载失败就一直显示图标。 */
-function TileMedia({ item, src, small }: { item: Item; src?: string; small?: boolean }) {
+export function TileMedia({ item, src, small }: { item: Item; src?: string; small?: boolean }) {
   const [state, setState] = useState<"load" | "ok" | "err">(() => (!src ? "err" : loadedThumbs.has(src) ? "ok" : "load"));
   // 只给真正进了屏幕、并且停留了 120 毫秒的格子加载：虚拟滚动预先渲染的屏幕外的行、快速滚动时一闪而过的格子都不加载，
   // 免得它们占着请求，挡住停下来后眼前要看的。

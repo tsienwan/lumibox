@@ -113,6 +113,8 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | POST | `/fs/decompress` | **令牌**。`{path, dst, new_dir, conflict}` → `{task}` |
 | GET | `/fs/search?q=&scope=/路径` | **令牌**。→ `{hits:[{path,name,is_dir,size,mtime}], indexed}` |
 | GET | `/fs/photo?path=` | 一张照片或一段视频里记录的拍摄信息：`{taken, zone, make, model, lens, f_number, exposure, bias, iso, focal, focal_35, width, height, gps:{lat,lon,alt}}`，没有的项不出现，认不出格式时是 `{}`。`taken` 是当地的钟点（`2006-01-02T15:04:05`），`zone` 为 `Z` 时是世界时。权限和下载一样；访客拿不到 `gps` |
+| GET | `/fs/photos?path=&refresh=` | 登录用户。照片视图：目录和它的子目录里的图片和视频，`{gen, seq, scanning, reading, at, failed, more, dirs, delete, items}`。`items` 每项是 `[目录序号, 文件名, 大小, 修改时间, 拍摄时间, 拍摄时间是不是当地的钟点]`（现在看不到的是 `0`），`delete` 是每个目录的删除方式，`reading` 是还有几个没读拍摄时间。内容还没出来时没有 `items`。`refresh=1` 重新列一遍 |
+| GET | `/fs/photos?path=&gen=&seq=` | 带着上次的 `gen` 和 `seq` 来问：内容没换时只给新读到的 `taken`：`[[第几项, 拍摄时间, 是不是当地的钟点]]` |
 | POST | `/fs/usage` | 登录用户。占用分析：`{path, fresh}` → `{task}`。`fresh` 为真时不用搜索索引，逐个目录重新读。同一个目录正在统计时返回那个任务 |
 | GET | `/fs/usage?path=&dir=` | 登录用户。上次的结果里 `dir`（不带就是 `path`）这一层：`{report, task}`。没有结果时 `report` 为 null，正在统计时 `task` 不为 0。`report`：`{path, dir, at, indexed, skipped, failed, size, files, own, own_files, dirs:[{name,size,files}], more, top:[{path,size,mtime,delete?}]}`；`own` 是直接放在这一层的文件，`more` 是没列出来的更小的子目录个数，`top` 是整个 `path` 里最大的 100 个文件，`delete` 是删除方式，不能删的没有 |
 | POST | `/fs/duplicates` | 登录用户。找重复文件：`{path, read}` → `{task}`。`read` 为真时，没有能比较的校验值的文件也从存储里读出来比 |

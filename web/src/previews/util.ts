@@ -23,9 +23,10 @@ export function natural(a: string, b: string): number {
   return collator.compare(a, b);
 }
 
-/** 同目录里满足条件的文件，按自然顺序。 */
-export function sameKind(siblings: Item[], match: (it: Item) => boolean): Item[] {
-  return siblings.filter((it) => !it.is_dir && match(it)).sort((a, b) => natural(a.name, b.name));
+/** 同目录里满足条件的文件，按自然顺序；ordered 时保持原来的顺序。 */
+export function sameKind(siblings: Item[], match: (it: Item) => boolean, ordered = false): Item[] {
+  const out = siblings.filter((it) => !it.is_dir && match(it));
+  return ordered ? out : out.sort((a, b) => natural(a.name, b.name));
 }
 
 /** 相对地址换成本站的绝对地址。 */

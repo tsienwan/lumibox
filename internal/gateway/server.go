@@ -115,7 +115,8 @@ type Server struct {
 	thumbOnce sync.Once    // 第一次要缩略图时才建缓存
 	thumbs    *thumb.Store // 缩略图缓存
 	vaults    vaultLocks   // 加密库的解锁状态
-	reports   reportStore  // 占用分析、查重的结果
+	reports   reportStore  // 占用分析、查重、照片视图的结果
+	photos    photoJobs    // 正在看的照片视图
 }
 
 // New 创建 HTTP 服务。Static 为空表示前端还没构建。
@@ -254,6 +255,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/fs/video/seg", s.api(s.handleVideoSeg, viewer))
 	m.HandleFunc("POST /api/v1/fs/decompress", s.apiT(s.logged("file.extract", s.handleDecompress), loggedIn, withToken))
 	m.HandleFunc("GET /api/v1/fs/search", s.apiT(s.handleSearch, viewer, withToken))
+	m.HandleFunc("GET /api/v1/fs/photos", s.api(s.handlePhotos, loggedIn))
 	m.HandleFunc("GET /api/v1/fs/photo", s.api(s.handlePhoto, viewer))
 	m.HandleFunc("GET /api/v1/fs/usage", s.api(s.handleUsage, loggedIn))
 	m.HandleFunc("POST /api/v1/fs/usage", s.api(s.handleUsageStart, loggedIn))

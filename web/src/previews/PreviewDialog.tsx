@@ -14,7 +14,8 @@ import "./previews.css";
 
 export function PreviewDialog({ onClose, ...props }: PreviewProps & { onClose: () => void }) {
   const t = useT();
-  const { item, path, downloadURL, siblings, open } = props;
+  const { item, path, downloadURL, siblings, ordered, open } = props;
+  const title = item.name.slice(item.name.lastIndexOf("/") + 1); // 照片视图里 name 带着子目录
   const list = useMemo(() => pickPreviewers(item), [item]);
   const choices = useMemo(() => list.filter((p) => p.key !== "download"), [list]);
   const [key, setKey] = useState(list[0].key);
@@ -36,13 +37,13 @@ export function PreviewDialog({ onClose, ...props }: PreviewProps & { onClose: (
   const close = useCallback(() => { if (canLeave()) onClose(); }, [canLeave, onClose]);
 
   // 同类文件：和当前预览器匹配的同目录文件。
-  const peers = useMemo(() => sameKind(siblings, current.key === "download" ? () => false : current.match), [siblings, current]);
+  const peers = useMemo(() => sameKind(siblings, current.key === "download" ? () => false : current.match, ordered), [siblings, current, ordered]);
   const idx = peers.findIndex((p) => p.name === item.name);
   const go = useCallback((d: number) => {
     if (idx < 0 || !peers.length) return;
-    const next = peers[(idx + d + peers.length) % peers.length];
-    if (next.name !== item.name && canLeave()) open(next.name);
-  }, [idx, peers, item.name, canLeave, open]);
+    const next = ordered ? peers[idx + d] : peers[(idx + d + peers.length) % peers.length]; // 照片视图只带了前后几十张，不绕回去
+    if (next && next.name !== item.name && canLeave()) open(next.name);
+  }, [idx, peers, ordered, item.name, canLeave, open]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -85,12 +86,12 @@ export function PreviewDialog({ onClose, ...props }: PreviewProps & { onClose: (
   const switchTo = (k: string) => { if (k !== key && canLeave()) { dirty.current = null; setKey(k); } };
 
   return (
-    <div ref={wrap} className="pv-wrap" role="dialog" aria-modal="true" aria-label={item.name}>
+    <div ref={wrap} className="pv-wrap" role="dialog" aria-modal="true" aria-label={title}>
       <header className="pv-top">
         <FileIcon item={item} />
         <div className="pv-title">
-          <b className="ellipsis" title={path}>{item.name}</b>
-          <span className="muted num">{fmtSize(item.size)}{peers.length > 1 && idx >= 0 ? ` · ${idx + 1} / ${peers.length}` : ""}</span>
+          <b className="ellipsis" title={path}>{title}</b>
+          <span className="muted num">{fmtSize(item.size)}{!ordered && peers.length > 1 && idx >= 0 ? ` · ${idx + 1} / ${peers.length}` : ""}</span>
         </div>
         {peers.length > 1 && idx >= 0 && <>
           <button className="icon-btn sm" onClick={() => go(-1)} aria-label={t("上一个")} title={t("上一个")}><ChevronLeft /></button>
@@ -102,7 +103,7 @@ export function PreviewDialog({ onClose, ...props }: PreviewProps & { onClose: (
             {choices.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
           </Select>
         )}
-        <a className="btn sm pv-dl" href={downloadURL} download={item.name} aria-label={t("下载")} title={t("下载")}><Download /><span className="pv-dl-label">{t("下载")}</span></a>
+        <a className="btn sm pv-dl" href={downloadURL} download={title} aria-label={t("下载")} title={t("下载")}><Download /><span className="pv-dl-label">{t("下载")}</span></a>
         <button ref={closeBtn} className="icon-btn" onClick={close} aria-label={t("关闭")} title={t("关闭")}><X /></button>
       </header>
       <main className="pv-body">
