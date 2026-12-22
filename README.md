@@ -23,7 +23,7 @@ Current version: **v0.1.38** (see [CHANGELOG.en.md](CHANGELOG.en.md)). It is a y
 | Sign-in | Two-step verification (TOTP, recovery codes), passkeys, OIDC single sign-on; configurable session lifetimes, with sign-out on browser close unless **Keep me signed in** is ticked; session credentials rotate automatically; a list of signed-in devices you can sign out; re-verification for sensitive actions. WebDAV only accepts app passwords, so it can't bypass two-step verification, and only over HTTPS. |
 | AI and app integration | A built-in MCP server and HTTP API: with a separate API token, AI clients, scripts and other apps can browse, search, read, write and organize files and manage shares and tasks. Tokens and app passwords can be limited to several folders (picked from a folder tree), made read-only and given an expiry |
 | Downloads | Signed links (separate keys, expiring by default, revocable at once), redirect or proxy, a WebDAV server; download folders or several files as a zip; large files are fetched from online drives over several connections at once and resume where a connection drops |
-| Operations | Backup and restore (credentials re-encrypted with a backup passphrase), signed self-update (automatic or manual), custom site name and logo, custom CSS, gzip-compressed assets, dark and light themes, English and Simplified Chinese; a dedicated phone layout (bottom tab bar, two-column grid) |
+| Operations | Backup and restore (credentials re-encrypted with a backup passphrase), signed self-update (automatic or manual), custom site name and logo, custom CSS, web assets compressed at build time (Brotli over HTTPS, gzip otherwise), dark and light themes, English and Simplified Chinese; a dedicated phone layout (bottom tab bar, two-column grid) |
 
 ## Screenshots
 
@@ -143,7 +143,7 @@ Tools: browse, get info, search, read files (up to 1 MiB) and get download links
 | Document | Contents |
 | --- | --- |
 | [docs/api.md](docs/api.md) | HTTP API (Chinese) |
-| [docs/design.md](docs/design.md) | Design (Chinese): storage drivers, downloads and signed links, encryption, permissions, tasks, previews, and what differs from the design |
+| [docs/design.md](docs/design.md) | Design (Chinese): storage drivers, downloads and signed links, encryption, permissions, tasks, previews, and known limits |
 | [CHANGELOG.en.md](CHANGELOG.en.md) | Release history |
 | [SECURITY.en.md](SECURITY.en.md) | How to report security issues privately |
 | [AGENTS.md](AGENTS.md) | Project rules (Chinese) for people and AI coding assistants alike |

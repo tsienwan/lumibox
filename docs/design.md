@@ -4,7 +4,7 @@ Lumibox（lumi“光”+ box“盒子”，发光的盒子）是一个自托管�
 
 功能参照 OpenList（调研见 [research.md](research.md)），界面和代码风格参照 Hostower。许可证 AGPL-3.0。
 
-> 本文描述 Lumibox 的设计。和设计不一样、或者有限制的地方，见最后一节“实现状态”。
+> 本文描述 Lumibox 现在的做法。有限制的地方见最后一节“实现状态”。
 
 ---
 
@@ -28,7 +28,7 @@ Lumibox（lumi“光”+ box“盒子”，发光的盒子）是一个自托管�
 | 数据库 | `modernc.org/sqlite`（纯 Go，带 FTS5） | 不需要 CGO；FTS5 正好用于搜索 |
 | 密码学 | `golang.org/x/crypto`（argon2id、nacl/secretbox、scrypt） | 密码哈希和兼容 rclone 的加密层都需要它 |
 | S3 | `github.com/minio/minio-go/v7` | 兼容各家 S3 的细节（路径风格、签名 v2/v4、分片）很多，自己写签名风险大；备选是自己写 SigV4，少一个依赖 |
-| WebDAV 服务端 | `golang.org/x/net/webdav` | 成熟；锁改成存在数据库里 |
+| WebDAV 服务端 | `golang.org/x/net/webdav` | 成熟；锁用它自带的内存实现 |
 | SFTP 客户端 | `github.com/pkg/sftp` | Hostower 已在用 |
 | Passkey / OIDC | `go-webauthn/webauthn`、`coreos/go-oidc` + `x/oauth2` | Hostower 已在用 |
 | 前端 | React 19 + TypeScript + Vite + react-router 7 | 和 Hostower 一致 |
@@ -38,7 +38,7 @@ Lumibox（lumi“光”+ box“盒子”，发光的盒子）是一个自托管�
 | PDF | pdfjs-dist | Hostower 已在用 |
 | Markdown | react-markdown + remark-gfm；代码高亮按需加载语言 | 不进首屏 |
 | 文本编辑 | CodeMirror 6 | 比 Monaco 小一个数量级；Monaco 的功能对网盘来说过剩 |
-| Office | docx-preview、exceljs 自托管打包；PPT 可选接 Collabora / OnlyOffice | 不依赖第三方 CDN |
+| Office | docx-preview、exceljs 自托管打包 | 不依赖第三方 CDN |
 | HEIC | libheif-js（wasm，按需加载） | 浏览器原生不支持 HEIC |
 
 **不做**的东西：OpenList 近期塞进核心的媒体库、服务器自己转码、Emby 兼容，它们和网盘核心无关。网盘自带的转码清晰度可以播放（见“实现状态”）；给 AI 客户端用的 MCP 服务是单独的入口（同上）。
@@ -48,31 +48,33 @@ Lumibox（lumi“光”+ box“盒子”，发光的盒子）是一个自托管�
 ## 3. 模块划分
 
 ```
-cmd/lumibox/                 命令行入口：serve、admin（重置密码等）、crypt（离线加解密）、backup
+cmd/lumibox/                 命令行入口：serve、admin reset-password（重设密码）、healthcheck、version；启动参数和环境变量也在这里读
 internal/
   app/                    组装各服务（依赖注入的唯一位置）
-  config/                 启动参数和环境变量（只管监听地址、数据目录这类“启动前就要知道的”）
-  store/                  SQLite 连接、只追加的迁移
+  store/                  SQLite 连接、只追加的迁移、升级前的快照
   secrets/                加密的凭据库（信封加密，主密钥不进数据库）
   settings/               强类型设置：每个模块一个结构体，带版本号
   auth/                   密码（argon2id）、会话、TOTP、恢复码、Passkey、OIDC、应用密码
   access/                 授权规则和唯一的判定函数 Decide
   meta/                   路径元信息：访问控制（密码、隐藏）与展示信息（readme、header）分开存，逐级合并
-  vfs/                    挂载树（前缀树）、路径解析、虚拟目录、列表合并
+  vfs/                    挂载树（前缀树）、路径解析、虚拟目录、列表合并、目录缓存、用量和额度、出口代理
   driver/                 驱动接口、注册表、配置 schema
-  drivers/                local、s3、webdav、sftp、ftp、smb、crypt、alias……以及以后的网盘
-  cache/                  目录缓存、链接缓存、singleflight
-  link/                   签名、302 与代理的决策、Range 服务、限速
+  drivers/                local、s3、webdav、sftp、ftp、smb、crypt、alias 和各家网盘；cloud、cnbase 是网盘驱动共用的工具
+  crypt/                  兼容 rclone crypt 的文件名和内容加密
+  linksign/               签名链接的密钥、签名和校验
+  multiget/               几个连接同时取一个大文件，断了从断开处接着取
   task/                   任务队列（持久化、重试、取消、进度）
-  transfer/               跨存储复制和移动、上传任务、解压任务
+  transfer/               跨存储复制和移动、批量重命名、解压、离线下载转存
   offline/                离线下载工具（aria2、qBittorrent、Transmission、HTTP）
   search/                 FTS5 索引
   share/                  分享
   dav/                    WebDAV 服务
-  preview/                缩略图、压缩包列目录、文本编码检测
+  archive/                压缩包列目录和读取
+  thumb/、imgthumb/       缩略图的生成和缓存
   backup/                 备份与还原
-  gateway/                HTTP 路由、中间件、静态资源
-  i18n/                   服务端文案
+  update/                 检查更新、验签、自我升级
+  httpsec/                判断请求是不是走加密连接
+  gateway/                HTTP 路由、中间件、下载和 Range、上传、静态资源、MCP
 web/                      前端
 tools/                    hygiene（仓库卫生检查）、i18n（漏译检查）
 ```
@@ -138,15 +140,17 @@ type Copier    interface{ Copy(ctx, obj, dstDir Ref) (Entry, error) }    // 同�
 type Remover   interface{ Remove(ctx, obj Ref) error }
 type Putter    interface{ Put(ctx, dir Ref, up Upload) (Entry, error) }
 type Spacer    interface{ Space(ctx) (used, total int64, err error) }
-type Offliner  interface{ AddOffline(ctx, dir Ref, url string) (TaskHandle, error) } // 网盘自带的离线下载
-type Archiver  interface{ ListArchive(...); ExtractArchive(...) }                  // 网盘自带的在线解压
+type UsageReporter interface{ Usage(ctx) (Usage, error) }          // 比容量更细的用量（对象数、操作次数）
+type VideoStreamer interface{ VideoStreams(...); VideoSource(...) } // 网盘自带的转码播放
+type Health    interface{ Health() error }                         // 运行中发现自己出了问题（例如登录失效）
+type Locker    interface{ LockAfter() time.Duration }              // 要在网页上单独解锁的存储（加密层）
+type Backed    interface{ BackingDir() string }                    // 数据存在另一个存储里的存储（加密层），那个目录不在列表里出现
 ```
 
 约定：
 
-- 写操作都返回新对象，缓存据此就地更新，不整个失效。
 - 返回 `driver.ErrNotSupported` 表示“请上层兜底”：例如跨目录移动不支持时，上层改成“复制再删除”的任务。
-- `Put` 必须做到四件事：响应 `ctx` 取消；通过 `up.Progress` 上报进度；读取时用 `up.Reader`（已经套好限速）；分片并发不超过 `env.Limits.UploadConcurrency`。
+- `Put` 必须做到三件事：响应 `ctx` 取消；从 `up.Reader` 读取（上层已经套好进度统计）；分片并发不超过 `env.Limits().UploadConcurrency`。
 
 ### 4.2 静态能力声明
 
@@ -184,7 +188,7 @@ type S3Config struct {
 
 - 标了 `secret:"true"` 的字段不进配置表：保存时写进凭据库，配置里只留 `ref:storage/<存储编号>/<字段>`；接口返回时只给“已设置”或“未设置”。驱动在 `Init` 里调用 `env.Config(&cfg)` 时，凭据字段由运行环境从凭据库取出明文填进去，驱动只把它留在自己的内存里。
 - 网盘刷新了 token 时，调用 `env.SaveSecret(ref, value)` 写回；写失败会重试，因为很多网盘的旧 token 一旦换新就失效。
-- 配置表带 `schema_version`，配置结构变了用迁移升级，运行时代码只认识当前版本。
+- 配置结构变了用数据库迁移升级，运行时代码只认识当前版本。
 
 ### 4.4 驱动的运行环境（Env）
 
@@ -192,12 +196,13 @@ type S3Config struct {
 type Env interface {
 	Config(dst any) error                           // 反序列化本存储的配置（凭据字段自动从凭据库取出）
 	SaveSecret(field string, v string) error        // 写回刷新后的凭据
-	HTTP() *http.Client                             // 带 SSRF 防护、超时、UA 的出站客户端
-	Resolver() Resolver                             // 组合驱动访问别的存储（加密层、别名用）
+	HTTP() *http.Client                             // 出站客户端；存储设了出口代理时走代理
 	Logger() *slog.Logger                           // 自动带上存储编号；凭据不会出现在这里
 	Limits() Limits
 }
 ```
+
+组合驱动（加密层、别名）另外用类型断言取 `ResolverEnv.Resolver()`，经它访问别的存储；不能访问自己，避免循环。
 
 驱动 `Init` 的 panic 会被兜住，存储状态显示为“出错”并附上原因，不影响别的存储。
 
@@ -205,13 +210,13 @@ type Env interface {
 
 - 存储挂在挂载路径上（例如 `/本地`、`/对象存储/备份`），挂载点存成一棵前缀树，按路径段查找，复杂度和存储数量无关。
 - 没挂存储的中间层显示为虚拟目录。父路径也挂了存储时，两者的内容合并显示，同名时挂载点优先。
-- 同一路径挂多个后端（OpenList 的 `.balance`）第一版不做。以后要做的话，会带健康检查，写操作固定走主后端。
+- 同一路径只能挂一个存储。
 
 ### 4.6 缓存
 
-- **目录缓存**：键是“存储编号 + 路径”。TTL 按存储设置，也可以按 glob 给某些路径单独设置。并发的同一请求用 singleflight 合并。
-- **链接缓存**：有效期由驱动给出的 `Expires` 决定（提前一段时间过期）；`LinkBinding` 声明了绑定 IP 或 UA 的，缓存键会带上对应的值。只给 Reader 的链接不缓存。
-- 写操作后就地更新对应目录的缓存。管理页可以对某个存储或某个目录手动刷新。
+- **目录缓存**：键是“存储编号 + 路径”，TTL 按存储设置，0 表示不缓存。并发的同一请求用 singleflight 合并。
+- 写操作之后，对应目录和它下面的缓存失效。文件页上可以手动刷新当前目录（绕过缓存）。
+- 直链不在上层缓存，每次下载都向驱动要；要缓存直链的驱动自己做。
 
 ### 4.7 用量和额度
 
@@ -253,17 +258,15 @@ sig = base64url( HMAC-SHA256( key[kid], "v1\n" + 路径 + "\n" + 主体 + "\n" +
 URL = /d/<路径>?e=<过期时间>&k=<kid>&s=<sig>&u=<主体>
 ```
 
-- 签名密钥独立存在凭据库里，**不是**任何人的登录令牌。带密钥编号 `kid`，可以轮换：新签名用新密钥，旧密钥保留到它签过的链接全部过期。
-- 主体是用户编号或分享编号。删除用户、关闭分享，对应的链接立刻失效。
-- 默认有效期 4 小时，可调。需要长期有效的外链（比如给播放器的 `.strm`），由管理员显式生成。
+- 签名密钥独立存在凭据库里，**不是**任何人的登录令牌。带密钥编号 `kid`；“作废全部签名链接”会换新密钥并删掉旧的。
+- 主体是用户编号（或访客）。删除、停用用户，他的链接立刻失效；每次访问仍按他当前的权限判定。
+- 有效期默认 4 小时，管理员可以调到最长 1 年。
 - 校验使用常量时间比较。
 
 ### 5.3 302 还是代理
 
-- 默认 302，省服务器流量。下面几种情况改走代理：网页里的预览（浏览器在本站页面里加载图片、音视频或用 fetch 取内容时，页面的内容安全策略只允许从本站加载，跳到外站会被拦下；按 `Sec-Fetch-Dest` 和 `Sec-Fetch-Site` 判断，只认同源请求，下载和新标签打开照旧 302）；驱动只给 Reader（本地、SFTP、加密层）；存储设了“强制代理”；客户端是 WebDAV 并且存储的 WebDAV 策略是代理；扩展名在“强制代理”名单里（默认 m3u8）。
-- 可以给存储配置外部下载代理地址（例如部署在边缘节点上的转发服务）：302 到 `外部地址 + 路径 + 签名`，由外部服务回源校验。
-- 代理时统一走 RangeReader 和改写过的 `ServeContent`：支持条件请求和单段、多段 Range；去掉逐跳头；不转发上游的 `Set-Cookie`；302 时加 `Referrer-Policy: no-referrer`。
-- 限速分“对客户端”和“对上游网盘”两类，可以按用户和全站分别设置。
+- 默认 302，省服务器流量。下面几种情况改走代理：网页里的预览（浏览器在本站页面里加载图片、音视频或用 fetch 取内容时，页面的内容安全策略只允许从本站加载，跳到外站会被拦下；按 `Sec-Fetch-Dest` 和 `Sec-Fetch-Site` 判断，只认同源请求，下载和新标签打开照旧 302）；驱动只给 Reader（本地、SFTP、加密层），或者声明了 `ProxyOnly`；走 `/p/`；WebDAV；分享没有关掉“下载走服务器代理”。HLS 播放列表（.m3u8）由服务器改写分片地址后返回。
+- 代理时统一走 RangeReader 和标准库的 `ServeContent`：支持条件请求和单段、多段 Range；上游的响应头一律不转发；302 时加 `Referrer-Policy: no-referrer`。
 
 ### 5.4 打包下载
 
@@ -323,8 +326,8 @@ URL = /d/<路径>?e=<过期时间>&k=<kid>&s=<sig>&u=<主体>
 
 - 口令和盐存进凭据库，配置里只有 `ref:storage/<编号>/password`、`ref:storage/<编号>/salt`，管理页永远不回显。
 - 派生出的密钥只在加密层驱动的内存里，`Close` 时清零；日志、错误信息、审计都不会出现口令或密钥。
-- 命令行 `lumibox crypt decrypt --remote <目录> --out <目录>` 可以离线解密，口令从终端输入或从文件读取，不接受命令行参数（避免进 shell 历史）。
-- 凭据库的主密钥默认放在数据目录外的文件里（可以用环境变量指定），备份时会提醒用户单独保管。
+- 不想用 Lumibox 时，用同样的口令和盐配置 rclone crypt 就能解密整个目录。
+- 凭据库的主密钥默认自动生成在数据目录里；可以用 `LUMIBOX_MASTER_KEY_FILE` 放到别处，没有这样做时启动日志会提醒。
 
 ### 6.4 空闲自动锁定
 
@@ -405,12 +408,12 @@ URL = /d/<路径>?e=<过期时间>&k=<kid>&s=<sig>&u=<主体>
 
 ## 9. 任务系统
 
-- 一张 `tasks` 表，**一行一个任务**：类型、状态、创建者编号、参数、进度、检查点、错误、重试次数。状态有等待、运行、暂停、成功、失败、已取消。
+- 一张 `tasks` 表，**一行一个任务**：类型、状态、创建者编号、参数、进度、检查点、错误、重试次数。状态有等待、运行、成功、失败、已取消。
 - 每类任务一个 worker 池，并发数可以在设置里改，立即生效。
 - 任务执行时**按创建者当前的权限重新判定**，不保存权限快照。
 - 跨存储**复制目录是一个任务**，内部按游标遍历并定期写检查点，不会像 OpenList 那样展开成上万个任务。重启后从检查点继续。
-- 跨存储**移动** = 复制全部成功后再删源；有任何失败时保留源文件，并列出失败的条目。
-- 冲突策略：覆盖、跳过、重命名（`名字 (1).ext`）、按大小和时间判断是否相同。
+- 跨存储**移动**：逐个文件“复制成功后删源”，失败的留在原处并列出来，源目录只在全部搬完后才删。
+- 冲突策略：覆盖、跳过、重命名（`名字 (1).ext`）。
 - 批量重命名也是任务：前端先算出预览，后端逐条执行，失败的条目单独列出。
 
 ## 10. 离线下载
@@ -426,21 +429,21 @@ type Tool interface {
 ```
 
 - 内置 HTTP 下载（出站请求过 SSRF 防护）；外接 aria2（JSON-RPC）、qBittorrent（Web API）、Transmission（RPC）。种子和磁力链交给后两者或 aria2。
-- 流程：工具下载到临时目录 → 转存任务上传到目标存储 → 按“删除策略”清理临时文件。做种时长是工具自己的设置，转存不必等做种结束。
-- 网盘自带的离线下载（115、PikPak、迅雷等）走驱动的 `Offliner` 能力：目标就在该网盘时直接下到目标目录。
+- 流程：工具下载到临时目录 → 同一个任务接着上传到目标存储 → 从工具里移除并清理临时文件。
 
 ## 11. 搜索
 
 - 用 SQLite FTS5 建索引（文件名、路径、大小、修改时间、所属存储）。
-- 索引的来源：后台定时遍历（可以按存储设置开关、深度和忽略路径）；Lumibox 自己的写操作立即更新；浏览目录时顺带校正。
-- 查询结果按 `access.Decide` 过滤。判定前先按用户根目录和授权规则的前缀批量过滤，不逐条去查元信息。
+- 索引的来源：管理员在设置页提交的遍历任务（可以指定目录、跳过的路径和深度）；Lumibox 自己的写操作立即更新；浏览目录时顺带校正（可以关）。
+- 遍历时逐个目录和索引对账，只写有变化的，每 500 处一个事务。某个存储或子目录列不出来时记进任务的失败项、接着索引别的，它原来的条目留着不动。
+- 查询范围限定在用户的根目录或当前目录里，结果再逐条用 `access` 判定，并去掉隐藏的、在设了密码的目录里的和密文目录里的。
 
 ## 12. WebDAV 服务
 
 - 挂在 `/dav`，用应用密码认证，权限仍由 `access.Decide` 判定（动作 `webdav` 加对应的读写动作）。
 - 只在加密连接上提供（`httpsec.Encrypted`：TLS、代理说明是 https、或本机回环直连）。Basic 认证每个请求都带着密码，明文连接上会被截获；所以明文请求在要密码之前就拒绝，免得客户端弹框让人把密码填进明文连接。
-- 锁存进数据库，重启不丢。
-- 下载按存储的 WebDAV 策略决定 302 还是代理，默认代理（很多客户端不跟随跳转）。
+- 锁存在内存里，重启后会丢。
+- 下载总是由服务器代理（很多客户端不跟随跳转）。
 
 ## 13. 在线预览
 
@@ -456,7 +459,7 @@ interface Previewer {
 }
 ```
 
-多个预览器都匹配时，按优先级取第一个，用户可以切换，选择记在 URL 里。“下载”页永远兜底。管理员可以按扩展名加 iframe 预览和“用外部程序打开”（模板变量会做 URL 编码）。
+多个预览器都匹配时，按优先级取第一个，用户可以切换。“下载”页永远兜底。
 
 | 类型 | 做法 |
 | --- | --- |
@@ -464,8 +467,8 @@ interface Previewer {
 | 音频 | 自写播放器：目录即播放列表、同名 lrc 歌词、封面、MediaSession 媒体控制 |
 | 图片 | 自写查看器：缩放、旋转、左右切换、目录图集；HEIC 用 libheif wasm 在浏览器里解码 |
 | PDF | pdfjs-dist |
-| Office | docx、xlsx 在浏览器里渲染；pptx 和更高保真需要接 Collabora / OnlyOffice（可选） |
-| Markdown | react-markdown + GFM；公式、mermaid 按需加载；相对路径的图片改写成本站链接 |
+| Office | docx、xlsx 在浏览器里渲染；pptx 和 xls 只提供下载并说明原因 |
+| Markdown | react-markdown + GFM；相对路径的图片改写成本站链接 |
 | 代码、文本 | 自动检测编码（UTF-8、GBK、Big5……）并可手动切换；代码高亮按需加载语言；有写权限时可以在线编辑（CodeMirror） |
 | 压缩包 | 服务端列目录（zip、tar、7z、rar），包内文件可以继续预览；可以解压到存储（任务） |
 | HTML | 放进 `sandbox` iframe，不允许脚本访问本站 |
@@ -476,7 +479,7 @@ interface Previewer {
 
 - 备份文件是一个压缩包：`manifest.json`（格式版本、Lumibox 版本、时间）加一份数据库快照（`VACUUM INTO`）。
 - 凭据用备份时输入的口令重新加密后放进备份，所以换一台机器、换一个主密钥也能恢复。
-- 可以在网页上下载，也可以用 `lumibox backup` 命令定时备份到某个存储。
+- 在网页上下载（“设置 → 备份与还原”）。
 - 还原前先校验格式版本，再走正常的数据库迁移。
 
 ### 14.1 升级前的快照
@@ -493,7 +496,7 @@ interface Previewer {
 
 - 所有路由（登录、文件、管理、分享）返回**同一份** `index.html`。服务器在里面加上 `<link rel="stylesheet" href="/theme.css?v=<哈希>">`：主题和自定义样式由服务器拼好，首屏就生效，不会闪烁，直接打开设置页也一样。
 - **自定义样式的公开接口**是设计变量（`--bg`、`--glass`、`--accent`、`--radius`……）和一组稳定的语义 class（`.lb-file-row`、`.lb-sidebar` 等），写进文档。不使用哈希 class。
-- **自定义 CSS 和自定义 JS 是两个设置**：CSS 对所有页面生效，包括管理页；JS 默认关闭，开启后也只在文件页和分享页运行，不在管理页和登录页运行（防止自定义脚本拿到管理权限）。
+- 只能自定义 CSS，对所有页面生效，包括管理页；不支持自定义脚本（内容安全策略也不允许），免得它拿到管理权限。
 
 ### 15.2 视觉（参照 Hostower）
 
@@ -505,7 +508,7 @@ interface Previewer {
 
 ### 15.3 多语言
 
-和 Hostower 一样，“原文即键”：代码里写 `t("中文原文")`，词典放在 `web/src/locales/<语言>/`，并用 `tools/i18n` 检查漏译。目前支持简体中文和英文，机制上可以随时加语言。
+和 Hostower 一样，“原文即键”：代码里写 `t("中文原文")`，词典放在 `web/src/locales/<语言>.ts`，并用 `tools/i18n` 检查漏译。目前支持简体中文和英文，机制上可以随时加语言。
 
 ---
 
@@ -519,10 +522,9 @@ interface Previewer {
 
 ## 17. 实现状态
 
-和上文设计不一样、或者有限制的地方：
+有限制的地方，和上文没展开的细节：
 
-- **WebDAV 锁**存在内存里（设计写的是数据库），重启后锁会丢失。
-- **PPT 高保真预览**：没有接 Collabora / OnlyOffice，pptx 和 xls 只提供下载并说明原因。
+
 - **挂另一个 Lumibox**：还没有对应的远程挂载驱动，远程挂载目前只支持 OpenList / AList。
 - **压缩包**：有密码的压缩包暂不支持在线浏览和解压。
 - **网盘驱动**：OneDrive（含世纪互联、SharePoint）、Google Drive、Dropbox、OpenList / AList、阿里云盘开放平台、百度网盘、夸克网盘（开放平台和网页 Cookie 两种；Cookie 方式每半小时在后台访问一次夸克保活，续期后的 Cookie 写回凭据库；Cookie 失效时存储显示为出错（`driver.Health`），管理员打开面板时侧栏“存储”上显示出错个数并弹一次提示）、115 开放平台、123 云盘开放平台、天翼云盘。只对模拟服务器测试过，没有对真实账号验证；夸克开放平台的令牌刷新接口是推断的。各网盘的分享链接版、TV 版还没有做。
