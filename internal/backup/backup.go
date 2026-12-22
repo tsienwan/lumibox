@@ -248,13 +248,13 @@ func ApplyDB(dataDir string) ([]byte, error) {
 		return nil, err
 	}
 	cur := filepath.Join(dataDir, "lumibox.db")
-	for _, suffix := range []string{"-wal", "-shm"} {
-		os.Remove(cur + suffix)
-	}
 	if _, err := os.Stat(cur); err == nil {
-		os.Remove(cur + ".before-restore")
-		if err := os.Rename(cur, cur+".before-restore"); err != nil {
-			return nil, err
+		// 没合并进库的日志（上次被直接杀掉时会留下）跟着原来的库走，不能留在原处套到还原出来的库上。
+		for _, suffix := range []string{"-wal", "-shm", ""} {
+			os.Remove(cur + ".before-restore" + suffix)
+			if err := os.Rename(cur+suffix, cur+".before-restore"+suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
 		}
 	}
 	if err := os.Rename(staged, cur); err != nil {

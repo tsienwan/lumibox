@@ -279,32 +279,53 @@ var migrations = []string{
 	END;`,
 }
 
-// Open 打开（必要时创建）数据库并执行未执行过的迁移。
+// Open 打开（必要时创建）数据库并执行未执行过的迁移；要改结构时先留一份快照（见 snapshot.go）。
 func Open(path string) (*sql.DB, error) {
-	dsn := "file:" + path + "?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)"
-	db, err := sql.Open("sqlite", dsn)
+	db, done, err := open(path)
 	if err != nil {
 		return nil, err
 	}
-	// SQLite 只允许一个写者；一个连接最简单，也避免“database is locked”。
-	db.SetMaxOpenConns(1)
-	if err := migrate(db); err != nil {
+	if done > len(migrations) {
+		db.Close()
+		if err := recoverSnapshot(path, done); err != nil {
+			return nil, err
+		}
+		if db, done, err = open(path); err != nil {
+			return nil, err
+		}
+	}
+	if err := migrate(db, path, done); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return db, nil
 }
 
-func migrate(db *sql.DB) error {
-	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY)`); err != nil {
-		return err
+// open 打开数据库，返回它的结构版本（新建的是 0）。
+func open(path string) (*sql.DB, int, error) {
+	dsn := "file:" + path + "?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, 0, err
 	}
+	// SQLite 只允许一个写者；一个连接最简单，也避免“database is locked”。
+	db.SetMaxOpenConns(1)
 	var done int
-	if err := db.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&done); err != nil {
-		return err
+	if _, err = db.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY)`); err == nil {
+		err = db.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&done)
 	}
-	if done > len(migrations) {
-		return fmt.Errorf("数据库结构版本是 %d，比这个程序认识的 %d 新，请升级程序", done, len(migrations))
+	if err != nil {
+		db.Close()
+		return nil, 0, err
+	}
+	return db, done, nil
+}
+
+func migrate(db *sql.DB, path string, done int) error {
+	if done > 0 && done < len(migrations) {
+		if err := takeSnapshot(db, path, done, len(migrations)); err != nil {
+			return fmt.Errorf("升级前给数据库留快照失败（磁盘空间不够？），没有改动数据库：%w", err)
+		}
 	}
 	for i := done; i < len(migrations); i++ {
 		tx, err := db.Begin()

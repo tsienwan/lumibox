@@ -74,17 +74,20 @@ type Config struct {
 	ManagedBy string
 }
 
+func dbPath(dataDir string) string { return filepath.Join(dataDir, "lumibox.db") }
+
 // OpenDB 打开数据目录里的数据库。
 func OpenDB(dataDir string) (*sql.DB, error) {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("创建数据目录失败：%w", err)
 	}
-	return store.Open(filepath.Join(dataDir, "lumibox.db"))
+	return store.Open(dbPath(dataDir))
 }
 
 // Run 启动服务，直到收到退出信号。
 func Run(cfg Config, static fs.FS) error {
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	slog.SetDefault(log)
 	if cfg.Dev {
 		if err := loopbackOnly(cfg.Listen); err != nil {
 			return err
@@ -101,6 +104,9 @@ func Run(cfg Config, static fs.FS) error {
 	restored, err := backup.ApplyDB(cfg.DataDir)
 	if err != nil {
 		return fmt.Errorf("应用还原失败：%w", err)
+	}
+	if restored != nil {
+		store.ClearPending(dbPath(cfg.DataDir)) // 库已经换成还原的那份，之前没启动成功的升级和它无关
 	}
 	db, err := OpenDB(cfg.DataDir)
 	if err != nil {
@@ -195,8 +201,9 @@ func Run(cfg Config, static fs.FS) error {
 		tok := au.NewSetupToken()
 		fmt.Fprintf(os.Stderr, "\n  还没有管理员账号。打开网页，用下面的令牌创建管理员（只能用一次，重启后失效）：\n\n    初始化令牌：%s\n\n", tok)
 	}
-	// 能走到这里说明这个版本起得来：上一次切换算成功。
+	// 能走到这里说明这个版本起得来：上一次切换算成功，升级前的快照只是留着备用。
 	update.MarkHealthy(cfg.DataDir)
+	store.ClearPending(dbPath(cfg.DataDir))
 	log.Info("已启动", "addr", ln.Addr().String(), "version", cfg.Version, "dev", cfg.Dev)
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()
