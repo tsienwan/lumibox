@@ -200,7 +200,7 @@ func TestRecentRespectAccess(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got, _ := db.Recents(bobUser.ID, personal.Opened); len(got) > 110 {
-		t.Errorf("应该只留最近的 100 条左右：%d", len(got))
+	if got, _ := db.Recents(bobUser.ID, personal.Opened); len(got) != 100 {
+		t.Errorf("应该只留最近的 100 条：%d", len(got))
 	}
 }

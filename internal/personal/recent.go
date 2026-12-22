@@ -55,7 +55,7 @@ func (s *Store) Record(uid int64, kind, p string, isDir bool) error {
 		return nil
 	}
 	_, err = s.db.Exec(`DELETE FROM recent WHERE user_id = ?1 AND kind = ?2
-		AND at < (SELECT at FROM recent WHERE user_id = ?1 AND kind = ?2 ORDER BY at DESC LIMIT 1 OFFSET ?3)`, uid, kind, keep[kind]-1)
+		AND (at, path) < (SELECT at, path FROM recent WHERE user_id = ?1 AND kind = ?2 ORDER BY at DESC, path DESC LIMIT 1 OFFSET ?3)`, uid, kind, keep[kind]-1)
 	return err
 }
 
