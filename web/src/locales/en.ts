@@ -1607,4 +1607,8 @@ export default {
   "内容和文件名的密钥都由口令和盐算出来。建议用随机生成的长口令：短口令拿到密文就能离线猜": "The keys for contents and file names are derived from the passphrase and salt. Use a long random passphrase: a short one can be guessed offline by anyone holding the encrypted files",
   "相当于 rclone 的 password2。新建时留空会自动生成随机盐；和 rclone 互通时两边要一致": "Same as rclone's password2. Left empty on a new storage, a random salt is generated; it must match on both sides when sharing data with rclone",
   "（{n} 字节）": " ({n} bytes)",
+  "上传会话不存在或已过期": "The upload session doesn't exist or has expired",
+  "没有这个单点登录提供方": "No such single sign-on provider",
+  "这个分享不允许下载": "Downloads aren't allowed for this share",
+  "这个分享需要密码": "This share needs a password",
 } as Record<string, string>;

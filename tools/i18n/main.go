@@ -1,7 +1,7 @@
 // Command i18n 检查多语言有没有漏：
 //   - 前端代码里 t("…") 用到的每个原文，英文词典里都要有；
 //   - 驱动配置的显示名、说明（label、help 标签和 Name），英文词典里都要有；
-//   - 服务端会到达用户的固定中文错误信息（errors.New、badRequest、writeErr），英文词典里都要有；
+//   - 服务端会到达用户的固定中文错误信息（errors.New、badRequest、writeErr、apiError），英文词典里都要有；
 //   - 译文里的 {占位符} 要和原文一致。
 //
 // 提交前和 CI 都跑它。它报错时补齐译文，不要删用例或放宽检查。加 -v 会额外列出带格式化参数的服务端信息（需要人工确认）。
@@ -25,6 +25,7 @@ var (
 	nameRe    = regexp.MustCompile(`\bName:\s*"([^"]*)"`)
 	errNew    = regexp.MustCompile(`(?:errors\.New|badRequest)\("((?:[^"\\]|\\.)*)"\)`)
 	writeErrR = regexp.MustCompile(`writeErr\([^,]+,\s*[^,]+,\s*"[^"]*",\s*"((?:[^"\\]|\\.)*)"\)`)
+	apiErr    = regexp.MustCompile(`apiError\{[^,]+,\s*"[^"]*",\s*"((?:[^"\\]|\\.)*)"\}`)
 	errorf    = regexp.MustCompile(`fmt\.Errorf\("((?:[^"\\]|\\.)*)"`)
 	placeRe   = regexp.MustCompile(`\{(\w+)\}`)
 	cjk       = regexp.MustCompile(`\p{Han}`)
@@ -75,6 +76,9 @@ func main() {
 			add(m[1], path)
 		}
 		for _, m := range writeErrR.FindAllStringSubmatch(src, -1) {
+			add(m[1], path)
+		}
+		for _, m := range apiErr.FindAllStringSubmatch(src, -1) {
 			add(m[1], path)
 		}
 		for _, m := range errorf.FindAllStringSubmatch(src, -1) {
