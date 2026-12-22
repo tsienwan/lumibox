@@ -292,6 +292,8 @@ func (s *Server) handleGetSection(w http.ResponseWriter, r *http.Request, _ *aut
 		return writeJSON(w, s.Settings.Versions())
 	case "limits":
 		return writeJSON(w, s.Settings.Limits())
+	case "traffic":
+		return writeJSON(w, s.Settings.Traffic())
 	}
 	return &apiError{http.StatusNotFound, "not_found", "没有这个设置分区"}
 }
@@ -351,6 +353,14 @@ func (s *Server) handleSetSection(w http.ResponseWriter, r *http.Request, _ *aut
 		if err = readJSON(r, &v); err == nil {
 			if err = s.Settings.SetLimits(v); err == nil {
 				s.applyLimits()
+			}
+		}
+	case "traffic":
+		var v settings.Traffic
+		if err = readJSON(r, &v); err == nil {
+			if err = s.Settings.SetTraffic(v); err == nil {
+				s.applyTrafficZone()
+				go s.checkTraffic()
 			}
 		}
 	case "login":

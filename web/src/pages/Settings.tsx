@@ -14,7 +14,7 @@ import { taskToast } from "./files/dialogs";
 import { AccountPane, type AccountSec } from "./Account";
 import { NotifySection } from "./Notify";
 import { VersionsSection } from "./Versions";
-import { LimitsCard } from "./Traffic";
+import { TrafficSection } from "./Traffic";
 import { Card, SaveBtn } from "../components/SettingsCard";
 import type { Boot } from "../api";
 
@@ -44,7 +44,7 @@ export function Settings({ boot, onSaved }: { boot: Boot; onSaved: () => void })
     { v: "notify", label: t("通知"), icon: <Bell /> },
     { v: "index", label: t("搜索索引"), icon: <Search /> },
     { v: "versions", label: t("历史版本"), icon: <History /> },
-    { v: "traffic", label: t("限速"), icon: <Gauge /> },
+    { v: "traffic", label: t("流量和限速"), icon: <Gauge /> },
     { v: "backup", label: t("备份与还原"), icon: <ArchiveRestore /> },
     { v: "update", label: t("更新"), icon: <CircleArrowUp /> },
   ] : [];
@@ -80,7 +80,7 @@ export function Settings({ boot, onSaved }: { boot: Boot; onSaved: () => void })
             {cur === "notify" && <NotifySection />}
             {cur === "index" && <IndexSection />}
             {cur === "versions" && <VersionsSection />}
-            {cur === "traffic" && <LimitsCard />}
+            {cur === "traffic" && <TrafficSection />}
             {cur === "backup" && <BackupSection />}
             {cur === "update" && <UpdateSection />}
           </div>

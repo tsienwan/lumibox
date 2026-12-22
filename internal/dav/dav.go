@@ -357,8 +357,8 @@ func (d *dir) Readdir(count int) ([]os.FileInfo, error) {
 }
 
 // carry 给要传的内容写上来历（见 internal/flow）。
-func (f *fsys) carry(ctx context.Context) context.Context {
-	return flow.With(ctx, flow.Tag{User: f.cred.User.ID, Source: flow.WebDAV})
+func (f *fsys) carry(ctx context.Context, g string) context.Context {
+	return flow.With(ctx, flow.Tag{User: f.cred.User.ID, Source: flow.WebDAV, Loc: f.s.FS.Bottom(g)})
 }
 
 func (f *fsys) toClient(ctx context.Context, r io.Reader) io.Reader {
@@ -398,7 +398,7 @@ func (r *file) Read(p []byte) (int, error) {
 		return 0, io.EOF
 	}
 	if r.rr == nil {
-		r.ctx = r.f.carry(r.ctx)
+		r.ctx = r.f.carry(r.ctx, r.g)
 		rr, _, done, err := r.f.s.FS.RangeReaderFor(r.ctx, r.g)
 		if err != nil {
 			return 0, mapErr(err)
@@ -460,7 +460,7 @@ type writer struct {
 }
 
 func newWriter(ctx context.Context, f *fsys, g string) *writer {
-	return &writer{f: f, g: g, ctx: f.carry(ctx)}
+	return &writer{f: f, g: g, ctx: f.carry(ctx, g)}
 }
 
 func (w *writer) start() {

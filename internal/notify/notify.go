@@ -23,10 +23,11 @@ const (
 	Offline = "offline" // 离线下载完成
 	Receive = "receive" // 有人用收文件链接传来了文件
 	Login   = "login"   // 同一个地址连着没通过验证
+	Traffic = "traffic" // 每月流量用到提醒线
 )
 
 // Kinds 是全部事件，按页面上的顺序。
-var Kinds = []string{Storage, Task, Offline, Receive, Login}
+var Kinds = []string{Storage, Task, Offline, Receive, Login, Traffic}
 
 // Message 是要发出去的一条通知。
 type Message struct {

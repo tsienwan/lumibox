@@ -257,7 +257,7 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request, u *au
 	if err != nil {
 		return err
 	}
-	return s.takeChunk(w, carry(r, u), ses)
+	return s.takeChunk(w, s.carry(r, u, path.Join(ses.dir, ses.name)), ses)
 }
 
 // takeChunk 收下路径里 index 指的那一片。r 要先标上来历（见 carry）。
@@ -342,7 +342,7 @@ func (s *Server) handleUploadComplete(w http.ResponseWriter, r *http.Request, u 
 	if err != nil {
 		return err
 	}
-	it, err := s.saveUpload(carry(r, u).Context(), ses, func(over bool) (string, error) {
+	it, err := s.saveUpload(s.carry(r, u, path.Join(ses.dir, ses.name)).Context(), ses, func(over bool) (string, error) {
 		// 权限可能在上传期间变了：再判定一次。
 		if err := s.Access.Decide(u, ses.dir, access.Write); err != nil {
 			return "", err

@@ -206,7 +206,7 @@ func (s *Server) handleVideoSeg(w http.ResponseWriter, r *http.Request, u *auth.
 	if e < time.Now().Unix() || !httpURL(up) || !s.Signer.CheckMAC(q.Get("s"), "video-seg", subjectOf(u), g, key, up, exp) {
 		return &apiError{status: http.StatusForbidden, code: "forbidden", msg: "播放地址无效或已过期，请重新打开视频"}
 	}
-	r = carry(r, u)
+	r = s.carry(r, u, g)
 	src, err := s.videoSource(r, g, key)
 	if err != nil {
 		return err

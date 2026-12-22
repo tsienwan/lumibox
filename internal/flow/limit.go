@@ -65,6 +65,9 @@ func (l *limits) rate(class int, now time.Time) int64 {
 }
 
 func (l lane) rate() int64 {
+	if l.tag.Source == "" {
+		return 0
+	}
 	cur := l.m.limits.Load()
 	if cur == nil {
 		return 0

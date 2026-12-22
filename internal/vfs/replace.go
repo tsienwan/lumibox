@@ -44,6 +44,30 @@ func (m *Manager) Home(p string) (id int64, inner string, err error) {
 	return mt.ID, inner, nil
 }
 
+// Bottom 返回 p 的内容最后存在哪个存储：别名和加密层一直往下找。找不到时是 0。
+func (m *Manager) Bottom(p string) (id int64) {
+	for range 5 {
+		mt, inner := m.resolve(Clean(p))
+		if mt == nil {
+			return id
+		}
+		id = mt.ID
+		switch d := mt.Driver.(type) {
+		case driver.Forwarder:
+			next, err := d.Forward(driver.Ref{Path: inner})
+			if err != nil {
+				return id
+			}
+			p = next
+		case driver.Layered:
+			p = path.Join(d.Under(), "*")
+		default:
+			return id
+		}
+	}
+	return id
+}
+
 // tracked 返回 p 现在真正的位置，给改名、移动、删除之后通知 Keeper 用；不用通知时 ok 为假。
 func (m *Manager) tracked(ctx context.Context, p string) (id int64, inner string, ok bool) {
 	if m.Keeper == nil || isTrusted(ctx) {

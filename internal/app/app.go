@@ -183,6 +183,7 @@ func Run(cfg Config, static fs.FS) error {
 			Tasks: tasks, Transfer: xfer, Search: idx, Secrets: sec, Log: log, Static: static, Updater: updater, Notify: notes})
 	go srv.Trash.Run(ctx)
 	go srv.Versions.Run(ctx)
+	defer srv.Traffic.Flush() // 比关数据库早
 	go srv.Activity.Run(ctx)
 	go srv.WatchStorages(ctx)
 	go srv.Schedule.Run(ctx)
@@ -233,6 +234,7 @@ func Run(cfg Config, static fs.FS) error {
 	select {
 	case path := <-restartTo:
 		log.Info("新版本就位，切换过去")
+		srv.Traffic.Flush()
 		db.Close()
 		if err := update.MarkPending(cfg.DataDir); err != nil {
 			return err

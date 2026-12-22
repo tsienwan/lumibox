@@ -144,7 +144,7 @@ func (s *Server) handleZipDownload(w http.ResponseWriter, r *http.Request, u *au
 	h.Set("Content-Type", "application/zip")
 	h.Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(plan.name))
 	h.Set("Cache-Control", "no-store")
-	s.writeZip(w, carry(r, u), plan)
+	s.writeZip(w, s.carry(r, u, ""), plan)
 	return nil
 }
 
@@ -287,7 +287,8 @@ func (s *Server) zipPlan(r *http.Request, u *auth.User, paths []string) (*zipPla
 // 打开失败的文件跳过，最后在包里列出来；读到一半出错就中断连接，让浏览器知道下载失败，而不是留下一个缺了内容的包。
 func (s *Server) writeZip(w http.ResponseWriter, r *http.Request, p *zipPlan) {
 	ctx := r.Context()
-	zw := zip.NewWriter(s.FS.Flow.Writer(ctx, w))
+	out := s.FS.Flow.Writer(ctx, w)
+	zw := zip.NewWriter(out)
 	var failed []string
 	for _, e := range p.entries {
 		if ctx.Err() != nil {
@@ -309,6 +310,7 @@ func (s *Server) writeZip(w http.ResponseWriter, r *http.Request, p *zipPlan) {
 		}
 		fw, err := zw.CreateHeader(&zip.FileHeader{Name: e.name, Modified: e.mtime, Method: zipMethod(e.name, e.size)})
 		if err == nil {
+			out.At(s.FS.Bottom(e.g)) // 开始新的一个时，上一个还压着没写的才写出去
 			_, err = io.Copy(fw, rc)
 		}
 		rc.Close()

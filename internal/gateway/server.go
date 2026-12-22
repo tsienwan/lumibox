@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/tsienwan/lumibox/internal/access"
@@ -42,6 +43,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/share"
 	"github.com/tsienwan/lumibox/internal/task"
 	"github.com/tsienwan/lumibox/internal/thumb"
+	"github.com/tsienwan/lumibox/internal/traffic"
 	"github.com/tsienwan/lumibox/internal/transfer"
 	"github.com/tsienwan/lumibox/internal/trash"
 	"github.com/tsienwan/lumibox/internal/update"
@@ -80,6 +82,7 @@ type Deps struct {
 	Trash    *trash.Store     // 为空时按数据库和存储自己建一个
 	Versions *versions.Store  // 为空时按数据库和存储自己建一个
 	Activity *activity.Store  // 为空时按数据库自己建一个
+	Traffic  *traffic.Store   // 为空时按数据库自己建一个
 	Notify   *notify.Notifier // 为空时自己建一个
 	Schedule *schedule.Store  // 为空时按数据库自己建一个
 	Secrets  *secrets.Store
@@ -117,6 +120,8 @@ type Server struct {
 	thumbOnce sync.Once    // 第一次要缩略图时才建缓存
 	thumbs    *thumb.Store // 缩略图缓存
 	vaults    vaultLocks   // 加密库的解锁状态
+
+	trafficZone atomic.Pointer[time.Location] // 按哪个时区算一天的流量
 }
 
 // New 创建 HTTP 服务。Static 为空表示前端还没构建。
@@ -150,6 +155,13 @@ func New(cfg Config, d Deps) *Server {
 		s.Activity = activity.New(d.DB, d.Log)
 	}
 	s.Activity.Days = func() int { return d.Settings.Activity().Days }
+	if s.Traffic == nil {
+		s.Traffic = traffic.New(d.DB, d.Log)
+	}
+	s.applyTrafficZone()
+	s.Traffic.Zone = s.trafficZone.Load
+	s.Traffic.Flushed = s.checkTraffic
+	d.FS.Flow.Count = s.Traffic.Add
 	if s.Notify == nil {
 		s.Notify = notify.New(context.Background(), d.Settings, d.Secrets, cfg.PublicURL, d.Log)
 	}
@@ -330,6 +342,7 @@ func (s *Server) routes() {
 	m.HandleFunc("DELETE /api/v1/admin/storages/{id}", s.api(s.logged("storage.delete", s.handleDeleteStorage), adminOnly))
 	m.HandleFunc("GET /api/v1/admin/settings/{section}", s.apiT(s.handleGetSection, adminOnly, settingsToken))
 	m.HandleFunc("PUT /api/v1/admin/settings/{section}", s.apiT(s.logged("setting.save", s.handleSetSection), adminOnly, settingsToken))
+	m.HandleFunc("GET /api/v1/admin/traffic", s.api(s.handleTraffic, adminOnly))
 	m.HandleFunc("GET /api/v1/admin/versions", s.api(s.handleVersionUsage, adminOnly))
 	m.HandleFunc("GET /api/v1/admin/schedules", s.api(s.handleSchedules, adminOnly))
 	m.HandleFunc("POST /api/v1/admin/schedules", s.api(s.logged("setting.schedule", s.handleSaveSchedule), adminOnly))

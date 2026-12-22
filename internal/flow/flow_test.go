@@ -137,7 +137,7 @@ func TestTransport(t *testing.T) {
 	defer srv.Close()
 	var m Meter
 	m.SetLimits(Limits{Download: 1 << 20, Upload: 1 << 20})
-	c := &http.Client{Transport: m.Transport(http.DefaultTransport)}
+	c := &http.Client{Transport: m.Transport(http.DefaultTransport, 7)}
 	do := func(ctx context.Context) time.Duration {
 		start := time.Now()
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPut, srv.URL, bytes.NewReader(make([]byte, 300<<10)))

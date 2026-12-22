@@ -480,7 +480,7 @@ var mcpTools = map[string]mcpTool{
 				a.Length = mcpMaxRead
 			}
 			a.Length = min(a.Length, it.Size-a.Offset)
-			r = carryAPI(r, c.User)
+			r = s.carryAPI(r, c.User, g)
 			rr, _, done, err := s.FS.RangeReaderFor(r.Context(), g)
 			if err != nil {
 				return nil, err
@@ -607,7 +607,7 @@ var mcpTools = map[string]mcpTool{
 					}
 				}
 			}
-			r = carryAPI(r, c.User)
+			r = s.carryAPI(r, c.User, target)
 			it, err := s.FS.Put(r.Context(), g, driver.Upload{Name: a.Name, Size: int64(len(data)), Reader: s.FS.Flow.FromClient(r.Context(), bytes.NewReader(data)), Overwrite: a.Overwrite, ModTime: time.Now()})
 			if err != nil {
 				return nil, err

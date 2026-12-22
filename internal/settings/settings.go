@@ -59,6 +59,26 @@ type Limits struct {
 	TZ   string `json:"tz"`
 }
 
+// Traffic 是流量统计的设置。
+type Traffic struct {
+	QuotaGB int64  `json:"quota_gb"` // 每月额度，0 表示没有
+	Count   string `json:"count"`    // 额度怎么算：只算发出去的（out），还是收发都算（both）
+	Alert   int    `json:"alert"`    // 用到百分之几时提醒
+	TZ      string `json:"tz"`       // 按哪个时区算一天，空表示服务器的时区
+}
+
+// 流量额度的算法。
+const (
+	CountOut  = "out"
+	CountBoth = "both"
+)
+
+// TrafficNotice 记着这个月的流量提醒发到哪一步了，免得重启之后又发一遍。
+type TrafficNotice struct {
+	Month string `json:"month"`
+	Level int    `json:"level"` // 提醒过的百分比
+}
+
 // Window 把时段换成从 0 点算起的分钟数和时区；全天时两个分钟数相等。
 func (l Limits) Window() (from, to int, zone *time.Location) {
 	a, err1 := time.Parse("15:04", l.From)
@@ -310,6 +330,39 @@ func (s *Store) Limits() Limits {
 	s.get("limits", &v)
 	return v
 }
+
+// Traffic 返回流量统计的设置；出厂没有额度。
+func (s *Store) Traffic() Traffic {
+	v := Traffic{Count: CountOut, Alert: 80}
+	s.get("traffic", &v)
+	return v
+}
+
+// SetTraffic 保存流量统计的设置。
+func (s *Store) SetTraffic(v Traffic) error {
+	if v.QuotaGB < 0 || v.QuotaGB > 1<<20 {
+		return errors.New("每月额度要在 0 到 1048576 GB 之间，0 表示没有额度")
+	}
+	if v.Count != CountOut && v.Count != CountBoth {
+		return errors.New("不认识的额度算法")
+	}
+	if v.Alert < 1 || v.Alert > 100 {
+		return errors.New("提醒线要在 1% 到 100% 之间")
+	}
+	if _, err := time.LoadLocation(v.TZ); err != nil || v.TZ == "Local" {
+		return errors.New("不认识的时区")
+	}
+	return s.set("traffic", v)
+}
+
+// TrafficNotice 返回流量提醒发到哪一步了。
+func (s *Store) TrafficNotice() (v TrafficNotice) {
+	s.get("traffic_notice", &v)
+	return v
+}
+
+// SetTrafficNotice 记下流量提醒发到哪一步了。
+func (s *Store) SetTrafficNotice(v TrafficNotice) error { return s.set("traffic_notice", v) }
 
 // 限速的范围：太小了连一段视频的开头都传不完，网盘也会当成断线。
 const (

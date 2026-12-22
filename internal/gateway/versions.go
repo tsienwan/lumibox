@@ -107,7 +107,7 @@ func (s *Server) handleVersionFile(w http.ResponseWriter, r *http.Request, u *au
 	if err != nil {
 		return err
 	}
-	r = carry(r, u)
+	r = s.carry(r, u, g)
 	rr, done, err := s.Versions.Open(r.Context(), v)
 	if err != nil {
 		return err

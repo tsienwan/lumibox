@@ -374,6 +374,16 @@ var migrations = []string{
 		state  INTEGER NOT NULL DEFAULT 0
 	);
 	CREATE INDEX idx_versions_path ON versions(loc_id, path, id);`,
+	// 经过服务器的流量，按天累计，见 internal/traffic。
+	`CREATE TABLE traffic (
+		day       TEXT    NOT NULL,
+		loc_id    INTEGER NOT NULL,
+		user_id   INTEGER NOT NULL,
+		source    TEXT    NOT NULL,
+		bytes_in  INTEGER NOT NULL,
+		bytes_out INTEGER NOT NULL,
+		PRIMARY KEY (day, loc_id, user_id, source)
+	) WITHOUT ROWID;`,
 }
 
 // Open 打开（必要时创建）数据库并执行未执行过的迁移；要改结构时先留一份快照（见 snapshot.go）。

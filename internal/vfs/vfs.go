@@ -60,7 +60,7 @@ type Manager struct {
 	cache *dirCache
 	sf    singleflight.Group
 
-	// Flow 给经过服务器的文件内容限速。
+	// Flow 给经过服务器的文件内容限速、计数。
 	Flow *flow.Meter
 	// Keeper 记下被覆盖的旧文件，为空时覆盖就是直接覆盖（见 replace.go）。启动时设好，之后不变。
 	Keeper    Keeper
@@ -128,7 +128,7 @@ func (m *Manager) initMount(ctx context.Context, mt *Mount, r storageRow) {
 		}
 		mt.Proxy, mt.HTTP = u, newHTTPClient(u)
 	}
-	mt.HTTP = &http.Client{Transport: m.Flow.Transport(mt.HTTP.Transport)}
+	mt.HTTP = &http.Client{Transport: m.Flow.Transport(mt.HTTP.Transport, mt.ID)}
 	e.http = mt.HTTP
 	err := func() (err error) {
 		defer func() {
@@ -446,13 +446,13 @@ func (m *Manager) Open(ctx context.Context, p string, opt driver.OpenOptions) (*
 		return nil, errors.New("驱动没有返回可用的链接")
 	}
 	if l.Reader != nil && mt.Info.Direct {
-		l.Reader = m.fromRemote(l.Reader)
+		l.Reader = m.fromRemote(mt.ID, l.Reader)
 	}
 	return &Opened{Link: l, ProxyOnly: mt.Info.ProxyOnly || l.URL == "", Name: path.Base(p)}, nil
 }
 
-// fromRemote 给自己建连接的存储（driver.Info.Direct）读出来的内容限速；走 HTTP 的在出站客户端里限。
-func (m *Manager) fromRemote(rr driver.RangeReader) driver.RangeReader {
+// fromRemote 给自己建连接的存储（driver.Info.Direct）读出来的内容限速、计数；走 HTTP 的在出站客户端里限。
+func (m *Manager) fromRemote(loc int64, rr driver.RangeReader) driver.RangeReader {
 	return driver.RangeReaderFunc(func(ctx context.Context, off, length int64) (io.ReadCloser, error) {
 		rc, err := rr.ReadRange(ctx, off, length)
 		if err != nil || rc == nil {
@@ -461,7 +461,7 @@ func (m *Manager) fromRemote(rr driver.RangeReader) driver.RangeReader {
 		return struct {
 			io.Reader
 			io.Closer
-		}{m.Flow.FromRemote(ctx, rc), rc}, nil
+		}{m.Flow.FromRemote(flow.At(ctx, loc), rc), rc}, nil
 	})
 }
 
@@ -578,7 +578,7 @@ func (m *Manager) Put(ctx context.Context, dir string, up driver.Upload) (Item, 
 		}
 	}
 	if mt.Info.Direct {
-		up.Reader = m.Flow.ToRemote(ctx, up.Reader)
+		up.Reader = m.Flow.ToRemote(flow.At(ctx, mt.ID), up.Reader)
 	}
 	e, err := pt.Put(ctx, driver.Ref{Path: inner}, up)
 	m.invalidate(mt, inner)

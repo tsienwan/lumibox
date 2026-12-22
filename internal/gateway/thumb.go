@@ -53,7 +53,7 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request, u *auth.Use
 		return err
 	}
 	// 网盘自己给了缩略图的，从它那里取（又小又快）；否则从原图生成，只认常见的图片格式。
-	r = carry(r, ru)
+	r = s.carry(r, ru, g)
 	src := func(ctx context.Context) (io.ReadCloser, error) {
 		ctx = flow.Copy(ctx, r.Context()) // 几个人等同一张图时，算在先来的那个人头上
 		if it.Thumb != "" {

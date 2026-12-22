@@ -518,7 +518,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request, u *auth.Us
 	if ms, err := strconv.ParseInt(q.Get("mtime"), 10, 64); err == nil && ms > 0 {
 		up.ModTime = time.UnixMilli(ms)
 	}
-	r = carry(r, u)
+	r = s.carry(r, u, path.Join(g, up.Name))
 	up.Reader = s.FS.Flow.FromClient(r.Context(), r.Body)
 	it, err := s.FS.Put(r.Context(), g, up)
 	if err != nil {
@@ -610,7 +610,7 @@ func (s *Server) handleDownload(forceProxy bool) handler {
 		if isPlaylist(g) && !attach && r.Method == http.MethodGet {
 			return s.servePlaylist(w, r, ru, g)
 		}
-		return s.serveFile(w, carry(r, ru), g, forceProxy, attach)
+		return s.serveFile(w, s.carry(r, ru, g), g, forceProxy, attach)
 	}
 }
 
@@ -783,7 +783,7 @@ func (s *Server) handleArchiveEntry(w http.ResponseWriter, r *http.Request, u *a
 		}
 	}
 	inner := r.URL.Query().Get("inner")
-	r = carry(r, ru)
+	r = s.carry(r, ru, g)
 	rr, size, done, err := s.FS.RangeReaderFor(r.Context(), g)
 	if err != nil {
 		return err
