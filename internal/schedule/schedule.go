@@ -170,13 +170,16 @@ func (s *Store) SetState(id int64, v any) error {
 	return err
 }
 
-// RunNow 立即跑一次。
-func (s *Store) RunNow(id int64) (int64, error) {
+// RunNow 立即跑一次。edit 可以只为这一次改参数，不会存下来，可以为空。
+func (s *Store) RunNow(id int64, edit func(*Schedule)) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sc, err := s.Get(id)
 	if err != nil {
 		return 0, err
+	}
+	if edit != nil {
+		edit(&sc)
 	}
 	return s.fire(sc)
 }

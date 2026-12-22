@@ -41,6 +41,15 @@ func (s *Server) notifyTask(d task.Done) {
 	if u, err := s.Auth.UserByID(d.CreatorID); err == nil {
 		user = u.Name
 	}
+	if d.State == task.Failed && d.Kind == transfer.KindSync {
+		var p transfer.SyncParams
+		json.Unmarshal(d.Params, &p)
+		if n := s.syncHeld(p.Schedule); n > 0 {
+			s.Notify.Send(notify.Task, "", 0, "/@admin/schedules", "同步停下来等你确认", "{title}\n要从目标里删 {n} 个文件，比平常多，先一个都没删。在“定时任务”里看过是哪些再决定。",
+				"title", d.Title, "n", strconv.Itoa(n))
+			return
+		}
+	}
 	if d.State == task.Failed {
 		s.Notify.Send(notify.Task, "", 0, "/@tasks", "{kind}失败", "{title}\n提交的人：{user}\n原因：{err}",
 			"kind", s.Notify.Tr(taskNames[d.Kind]), "title", d.Title, "user", user, "err", d.Error)

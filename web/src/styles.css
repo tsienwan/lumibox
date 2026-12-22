@@ -1303,7 +1303,7 @@ body:has(.m-selbar) .lb-tabbar { visibility: hidden; }
 .rows-main, .rows-side { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .rows-main { flex: 1; }
 .rows-main b { font-weight: 560; }
-.rows-main .muted, .rows-main .crit-text, .rows-side { font-size: 12.5px; }
+.rows-main .muted, .rows-main .crit-text, .rows-main .warn-text, .rows-side { font-size: 12.5px; }
 .rows-side { flex: none; align-items: flex-end; text-align: right; color: var(--text-2); white-space: nowrap; }
 .rows-acts { display: flex; gap: 4px; flex: none; }
 .rows-ic.line svg { width: 18px; height: 18px; color: var(--text-3); }
@@ -1314,6 +1314,7 @@ body:has(.m-selbar) .lb-tabbar { visibility: hidden; }
 .rows-item.sched .rows-main { gap: 2px; }
 .rows-item.sched .rows-acts { align-items: center; gap: 8px; }
 .crit-text { color: var(--crit); }
+.warn-text { color: var(--warn); }
 .rows-ic.line.crit svg { color: var(--crit); }
 .rows > li:first-child > .rows-item { border-top: 0; }
 .rows-btn { width: 100%; border-width: 1px 0 0; background: transparent; color: inherit; font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
@@ -1364,6 +1365,18 @@ body:has(.m-selbar) .lb-tabbar { visibility: hidden; }
 .space-list b { text-align: right; font-weight: 600; }
 
 /* ---- 限速 ---- */
+.sp-wait { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 140px; color: var(--text-2); }
+.sp-sum { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.sp-sum > div { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 14px; font-size: 13px; color: var(--text-2); }
+.sp-sum b { font-size: 18px; font-weight: 650; color: var(--text); font-variant-numeric: tabular-nums; }
+.sp-sum .del b { color: var(--crit); }
+.sp-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.sp-list li { display: flex; align-items: center; gap: 10px; padding: 8px 0; font-size: 13.5px; }
+.sp-list li + li { border-top: 1px solid var(--border); }
+.sp-list svg { flex: none; width: 16px; height: 16px; color: var(--text-3); }
+.sp-path { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.sp-path small { display: block; color: var(--text-3); }
+.sp-size { flex: none; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .tf-month { display: flex; flex-wrap: wrap; gap: 14px 32px; align-items: flex-start; }
 .tf-month > div { display: flex; flex-direction: column; gap: 4px; }
 .tf-month .hint { margin: 0; }

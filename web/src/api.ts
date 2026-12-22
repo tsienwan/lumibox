@@ -139,11 +139,15 @@ export interface GuestSettings { enabled: boolean; root: string }
 export interface LinkSettings { ttl_hours: number }
 /** 定时任务多久一次，见 internal/schedule/when.go。 */
 export interface ScheduleWhen { every: "hour" | "day" | "week" | "month"; hours?: number; at?: string; weekday?: number; day?: number; tz: string }
-export interface ScheduleParams { paths?: string[]; ignore?: string[]; src?: string; dst?: string; keep?: number; mirror?: boolean; max_delete?: number }
+export interface ScheduleParams { paths?: string[]; ignore?: string[]; src?: string; dst?: string; keep?: number; mirror?: boolean; max_delete?: number; exclude?: string[] }
 export interface ScheduleInput { kind: "index" | "backup" | "sync"; when: ScheduleWhen; params: ScheduleParams; enabled: boolean; passphrase?: string }
 export interface Schedule extends ScheduleInput {
   id: number; next: number; last_at: number; last_task: number; last_state: "" | Task["state"]; last_end: number; last_error: string; last_result: string; skipped_at: number;
+  held: number; // 同步停下来等人确认：要删几个文件
 }
+/** 同步的预演，见 internal/transfer/sync.go。 */
+export interface SyncPart { files: number; bytes: number; items: { path: string; dir: boolean; files: number; size: number }[]; more: number }
+export interface SyncPreview { add: SyncPart; update: SyncPart; delete: SyncPart; dirs: number; failed: number; errors: { path: string; error: string }[]; why: string; held: boolean; digest: string }
 /** 一个通知渠道：凭据只说有没有，host 是接收地址的主机名。 */
 export interface NotifyChannel { enabled: boolean; saved: boolean; config: Record<string, string>; secrets_set: string[]; host: string; last?: { at: number; error: string } }
 export interface NotifyConfig { lang: string; off: string[]; events: string[]; channels: Record<string, NotifyChannel> }
@@ -222,6 +226,27 @@ async function send<T>(method: string, url: string, body?: unknown): Promise<T> 
   const data = await res.json().catch(() => null);
   if (!res.ok) throw errorOf(res.status, data, "请求失败（{status}）");
   return data as T;
+}
+
+/** 预演要比上一阵：服务器一行一个 JSON，先报看过几项，最后一行是结果。 */
+async function sendPreview(body: unknown, looked: (n: number) => void, signal: AbortSignal): Promise<SyncPreview> {
+  const lost = () => new ApiError(0, "network", t("连不上服务器"));
+  const res = await fetch(V + "/admin/schedules/preview", { method: "POST", credentials: "same-origin", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => { throw lost(); });
+  if (!res.ok || !res.body) throw errorOf(res.status, await res.json().catch(() => null), "请求失败（{status}）");
+  const rd = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  for (let buf = ""; ;) {
+    const { value, done } = await rd.read().catch(() => { throw lost(); });
+    buf += value ?? "";
+    const lines = buf.split("\n");
+    buf = lines.pop()!;
+    for (const l of lines) {
+      const v = JSON.parse(l) as { looked?: number; error?: string; result?: SyncPreview };
+      if (v.error) throw new ApiError(200, "http", t(v.error));
+      if (v.result) return v.result;
+      looked(v.looked ?? 0);
+    }
+    if (done) throw lost();
+  }
 }
 
 /** 请求体是原始字节（文件、种子、备份）时用。 */
@@ -453,7 +478,8 @@ export const api = {
   schedules: () => call<{ items: Schedule[] }>("GET", V + "/admin/schedules"),
   saveSchedule: (id: number, v: ScheduleInput) => call<{ items: Schedule[] }>(id ? "PUT" : "POST", V + "/admin/schedules" + (id ? "/" + id : ""), v),
   deleteSchedule: (id: number) => call<{ items: Schedule[] }>("DELETE", V + "/admin/schedules/" + id),
-  runSchedule: (id: number) => call<{ items: Schedule[] }>("POST", V + "/admin/schedules/" + id + "/run"),
+  runSchedule: (id: number, approve = "") => call<{ items: Schedule[] }>("POST", V + "/admin/schedules/" + id + "/run", { approve }),
+  previewSync: (id: number, params: ScheduleParams, looked: (n: number) => void, signal: AbortSignal) => withReauth(() => sendPreview({ id, params }, looked, signal)),
   notifyConfig: () => call<NotifyConfig>("GET", V + "/admin/notify"),
   setNotify: (v: { lang: string; off: string[] }) => call<NotifyConfig>("PUT", V + "/admin/notify", v),
   saveNotifyChannel: (name: string, v: NotifyInput) => call<NotifyConfig>("PUT", V + "/admin/notify/" + name, v),

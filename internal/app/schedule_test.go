@@ -1,7 +1,11 @@
 package app
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -313,4 +317,161 @@ func TestScheduledBackup(t *testing.T) {
 	if g.sec.Has(fmt.Sprintf("schedule/%d/passphrase", id)) {
 		t.Error("删除后口令还在")
 	}
+}
+
+// preview 预演一次同步，返回结果（最后一行）。
+func (g *schedEnv) preview(c *client, id int, params map[string]any) (int, map[string]any) {
+	g.t.Helper()
+	b, _ := json.Marshal(map[string]any{"id": id, "params": params})
+	req, _ := http.NewRequest("POST", c.base+"/api/v1/admin/schedules/preview", bytes.NewReader(b))
+	req.Header.Set("Origin", c.base)
+	resp, err := c.c.Do(req)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var last map[string]any
+	for dec := json.NewDecoder(resp.Body); ; {
+		var v map[string]any
+		if dec.Decode(&v) != nil {
+			break
+		}
+		last = v
+	}
+	if r, ok := last["result"].(map[string]any); ok {
+		return resp.StatusCode, r
+	}
+	return resp.StatusCode, last
+}
+
+// part 把预演里的一类写成“个数 字节数 路径…”。
+func part(r map[string]any, k string) string {
+	p, _ := r[k].(map[string]any)
+	s := fmt.Sprint(p["files"], " ", p["bytes"])
+	for _, it := range p["items"].([]any) {
+		s += " " + it.(map[string]any)["path"].(string)
+	}
+	return s
+}
+
+func TestSyncExclude(t *testing.T) {
+	g := newSched(t)
+	old := time.Now().Add(-48 * time.Hour)
+	for _, f := range []string{"1.txt", "1.tmp", "缓存/x", "深/缓存/y", "深/2.txt"} {
+		g.write("a/源/"+f, "新", old)
+	}
+	// 目标里：排除的留着，多出来的目录里有排除的东西时只删旁边的。
+	for _, f := range []string{"自己.TMP", "缓存/旧", "旧目录/a.txt", "旧目录/深/b.tmp", "旧目录/空/c.txt"} {
+		g.write("b/镜/"+f, "旧", old)
+	}
+	p := map[string]any{"src": "/甲/源", "dst": "/乙/镜", "mirror": true, "max_delete": 10, "exclude": []string{"# 不要的", "*.tmp", "缓存/"}}
+	code, r := g.preview(g.c, 0, p)
+	if code != 200 || part(r, "add") != "2 6 深/2.txt 1.txt" || part(r, "update") != "0 0" || part(r, "delete") != "2 6 旧目录/空 旧目录/a.txt" || r["dirs"].(float64) != 1 || r["why"] != "" {
+		t.Fatalf("预演：%d %v", code, r)
+	}
+	if g.exists("/乙/镜/1.txt") || !g.exists("/乙/镜/旧目录/a.txt") {
+		t.Fatal("预演不该动文件")
+	}
+	id := g.save(0, "sync", p)
+	g.want(id, "succeeded", "新增 2 个，更新 0 个，删除 2 项", "")
+	for f, want := range map[string]bool{"1.txt": true, "深/2.txt": true, "1.tmp": false, "缓存/x": false, "深/缓存": false,
+		"自己.TMP": true, "缓存/旧": true, "旧目录/深/b.tmp": true, "旧目录/a.txt": false, "旧目录/空": false} {
+		if g.exists("/乙/镜/"+f) != want {
+			t.Errorf("%s 在不在目标里应该是 %v", f, want)
+		}
+	}
+	g.want(id, "succeeded", "没有变化", "")
+	// 源里只剩排除的东西，和空目录一样，不删目标。
+	g.remove(g.c, true, "/甲/源/1.txt", "/甲/源/深/2.txt", "/甲/源/深/缓存", "/甲/源/深")
+	g.want(id, "failed", "没有变化", "源目录是空的")
+
+	p["exclude"] = []string{"!1.txt"}
+	if code, out := g.preview(g.c, id, p); code != 400 || !strings.Contains(fmt.Sprint(out), "排除规则") {
+		t.Errorf("写错的规则：%d %v", code, out)
+	}
+	g.auth.CreateUser("bob", "password1", auth.RoleUser, "/")
+	if code, _ := g.preview(g.login("bob"), 0, p); code != 403 {
+		t.Errorf("普通用户能预演：%d", code)
+	}
+}
+
+// 一次要删的太多时停下来，看过之后同意的是哪些就只删哪些。
+func TestSyncHeld(t *testing.T) {
+	g := newSched(t)
+	got := make(chan string, 20)
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var m map[string]any
+		json.NewDecoder(r.Body).Decode(&m)
+		got <- fmt.Sprint(m["title"])
+	}))
+	defer hook.Close()
+	g.c.do("PUT", "/api/v1/admin/notify/webhook", map[string]any{"enabled": true, "config": map[string]string{"url": hook.URL}})
+	old := time.Now().Add(-48 * time.Hour)
+	for i := range 10 {
+		g.write(fmt.Sprintf("a/源/%d.txt", i), "x", old)
+	}
+	p := map[string]any{"src": "/甲/源", "dst": "/乙/镜", "mirror": true, "max_delete": 100}
+	os.MkdirAll(filepath.Join(g.dir, "b", "镜"), 0o755)
+	id := g.save(0, "sync", p)
+	g.want(id, "succeeded", "新增 10 个，更新 0 个", "")
+	held := func() int {
+		_, out := g.c.do("GET", "/api/v1/admin/schedules", nil)
+		return int(out["items"].([]any)[0].(map[string]any)["held"].(float64))
+	}
+	run := func(approve any) (int, map[string]any) {
+		return g.c.do("POST", fmt.Sprintf("/api/v1/admin/schedules/%d/run", id), map[string]any{"approve": approve})
+	}
+	// 源里一下少了 6 个（10 个里的一半以上）：没到上限也停下来。
+	for i := range 6 {
+		os.Remove(filepath.Join(g.dir, "a", "源", fmt.Sprintf("%d.txt", i)))
+	}
+	g.want(id, "failed", "没有变化", "超过一半")
+	if held() != 6 || !g.exists("/乙/镜/0.txt") {
+		t.Fatalf("应该停下来等人确认：%d", held())
+	}
+	select {
+	case m := <-got:
+		if m != "同步停下来等你确认" {
+			t.Errorf("通知：%s", m)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("没有收到通知")
+	}
+	_, r := g.preview(g.c, id, p)
+	if r["held"] != true || !strings.HasPrefix(part(r, "delete"), "6 6 0.txt 1.txt") {
+		t.Fatalf("预演：%v", r)
+	}
+	// 看过之后又多出来一个：同意的不是这一份，还是停下来。
+	g.write("b/镜/后来的.txt", "x", old)
+	wait := func() {
+		t.Helper()
+		for range 500 {
+			_, out := g.c.do("GET", "/api/v1/admin/schedules", nil)
+			if m := out["items"].([]any)[0].(map[string]any); m["last_end"].(float64) != 0 {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatal("一直没有结束")
+	}
+	if code, out := run(r["digest"]); code != 200 {
+		t.Fatalf("%d %v", code, out)
+	}
+	wait()
+	if held() != 7 || !g.exists("/乙/镜/0.txt") {
+		t.Fatal("清单变了，不该删")
+	}
+	_, r = g.preview(g.c, id, p)
+	run(r["digest"])
+	wait()
+	if held() != 0 || g.exists("/乙/镜/0.txt") || g.exists("/乙/镜/后来的.txt") || !g.exists("/乙/镜/9.txt") {
+		t.Fatalf("同意之后应该删掉：%d", held())
+	}
+	// 同意只管那一次。
+	for i := 6; i < 9; i++ {
+		os.Remove(filepath.Join(g.dir, "a", "源", fmt.Sprintf("%d.txt", i)))
+	}
+	p["max_delete"] = 2
+	g.save(id, "sync", p)
+	g.want(id, "failed", "没有变化", "超过一次最多删 2 个")
 }

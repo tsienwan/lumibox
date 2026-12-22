@@ -24,6 +24,8 @@ var english = map[string]string{
 	"本月流量用了 {pct}%": "{pct}% of this month's traffic used",
 	"本月流量用完了":       "This month's traffic is used up",
 	"已经用了 {used}，每月额度是 {quota}。这里只算经过 Lumibox 的文件内容，服务商那边的数字会大一些。": "{used} used of the monthly {quota}. This only counts file content passing through Lumibox; your provider's figure will be somewhat higher.",
+	"同步停下来等你确认": "Sync paused for your confirmation",
+	"{title}\n要从目标里删 {n} 个文件，比平常多，先一个都没删。在“定时任务”里看过是哪些再决定。": "{title}\n{n} files would be deleted from the destination, more than usual, so nothing was deleted yet. Review them under Schedules and decide.",
 	"复制": "Copy", "移动": "Move", "批量重命名": "Batch rename", "解压": "Extraction", "离线下载": "Offline download", "建立索引": "Indexing", "清空回收站": "Emptying the trash", "备份": "Backup", "同步": "Sync",
 }
 

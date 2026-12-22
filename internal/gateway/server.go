@@ -346,6 +346,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/admin/versions", s.api(s.handleVersionUsage, adminOnly))
 	m.HandleFunc("GET /api/v1/admin/schedules", s.api(s.handleSchedules, adminOnly))
 	m.HandleFunc("POST /api/v1/admin/schedules", s.api(s.logged("setting.schedule", s.handleSaveSchedule), adminOnly))
+	m.HandleFunc("POST /api/v1/admin/schedules/preview", s.api(s.handlePreviewSync, adminOnly))
 	m.HandleFunc("PUT /api/v1/admin/schedules/{id}", s.api(s.logged("setting.schedule", s.handleSaveSchedule), adminOnly))
 	m.HandleFunc("DELETE /api/v1/admin/schedules/{id}", s.api(s.logged("setting.schedule_delete", s.handleDeleteSchedule), adminOnly))
 	m.HandleFunc("POST /api/v1/admin/schedules/{id}/run", s.api(s.logged("setting.schedule_run", s.handleRunSchedule), adminOnly))
