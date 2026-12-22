@@ -90,6 +90,7 @@ chmod +x lumibox_linux_amd64
 | `-listen` | `LUMIBOX_LISTEN` | 监听地址，默认 `127.0.0.1:8650` |
 | `-data` | `LUMIBOX_DATA` | 数据目录，默认 `data` |
 | `-public-url` | `LUMIBOX_PUBLIC_URL` | 对外地址，例如 `https://files.example.com`，用于来源校验和安全 Cookie |
+| `-alt-urls` | `LUMIBOX_ALT_URLS` | 备用地址：也能打开本站的其他地址（比如经另一台机器中转的 `https://cn.files.example.com`），空格或逗号分隔，最多 10 个。必须是 https，并且是对外地址的域名或它的子域名，所以 Passkey 在这些地址上照样能用。用了单点登录的话，要在身份提供方那里把每个地址的回调地址都加上；复制出来的分享链接用的是你当时所在的地址 |
 | `-trusted-proxies` | `LUMIBOX_TRUSTED_PROXIES` | 信任的反向代理地址或网段，逗号分隔；只采信它们的 `X-Forwarded-For` |
 | | `LUMIBOX_MANAGED_BY` | 管理这个实例的部署工具（Hostower 装的是 `hostower`）。设了以后 Lumibox 只检查新版本，升级交给部署工具 |
 | | `LUMIBOX_MASTER_KEY_FILE` | 凭据库主密钥文件。不设置时自动生成在数据目录里，建议移到别处 |

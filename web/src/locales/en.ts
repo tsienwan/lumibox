@@ -820,7 +820,6 @@ export default {
   "搜索索引": "Search index",
   "搜索结果": "Search results",
   "操作": "Actions",
-  "支持标准 OIDC。回调地址是 {url}": "Standard OIDC is supported. The callback URL is {url}",
   "收起": "Collapse",
   "改名预览": "Rename preview",
   "效果": "Effect",
@@ -1612,4 +1611,9 @@ export default {
   "这个分享不允许下载": "Downloads aren't allowed for this share",
   "这个分享需要密码": "This share needs a password",
   "这个文件正在写进存储，请稍等": "This file is being saved to storage. Please wait.",
+  "对外地址是 IP 时不能设置备用地址：先给对外地址配一个域名": "Alternate addresses can't be set while the public URL is an IP: give the public URL a domain first",
+  "设置备用地址之前要先设置对外地址（LUMIBOX_PUBLIC_URL）": "Set the public URL (LUMIBOX_PUBLIC_URL) before adding alternate addresses",
+  "支持标准 OIDC。把这个回调地址登记到身份提供方：": "Standard OIDC is supported. Register this callback URL at the identity provider:",
+  "支持标准 OIDC。每个地址都能登录，要把这些回调地址都登记到身份提供方：": "Standard OIDC is supported. Every address can be used to sign in, so register all of these callback URLs at the identity provider:",
+  "回调地址": "Callback URL",
 } as Record<string, string>;

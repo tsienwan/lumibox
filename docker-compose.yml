@@ -21,6 +21,8 @@ services:
       # - /srv/files:/mnt/files
     environment:
       LUMIBOX_PUBLIC_URL: "https://files.example.com"
+      # 还想从别的地址打开（比如经另一台机器中转）时，把它们写在这里，空格分隔；必须是上面那个域名或它的子域名：
+      # LUMIBOX_ALT_URLS: "https://cn.files.example.com"
       # 反向代理在另一个容器里时，填它的地址或所在网段（换成你的实际值），这样才会采信 X-Forwarded-For：
       # LUMIBOX_TRUSTED_PROXIES: "192.0.2.10"
       # 主密钥单独保管（见下面的 secrets）；不设置时自动生成在 /data/master.key：

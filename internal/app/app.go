@@ -61,6 +61,7 @@ type Config struct {
 	Listen         string
 	DataDir        string
 	PublicURL      string
+	AltURLs        string // 备用地址：空格或逗号分隔，必须是对外地址的域名或它的子域名
 	TrustedProxies string
 	MasterKeyFile  string
 	Dev            bool
@@ -94,6 +95,10 @@ func Run(cfg Config, static fs.FS) error {
 		}
 	}
 	proxies, err := parsePrefixes(cfg.TrustedProxies)
+	if err != nil {
+		return err
+	}
+	altOrigins, err := gateway.AltOrigins(cfg.PublicURL, cfg.AltURLs)
 	if err != nil {
 		return err
 	}
@@ -171,7 +176,7 @@ func Run(cfg Config, static fs.FS) error {
 		},
 	})
 	go updater.Run(ctx)
-	srv := gateway.New(gateway.Config{PublicURL: cfg.PublicURL, TrustedProxies: proxies, Dev: cfg.Dev, Version: cfg.Version, DataDir: cfg.DataDir},
+	srv := gateway.New(gateway.Config{PublicURL: cfg.PublicURL, AltOrigins: altOrigins, TrustedProxies: proxies, Dev: cfg.Dev, Version: cfg.Version, DataDir: cfg.DataDir},
 		gateway.Deps{DB: db, Auth: au, Access: acc, FS: fsys, Settings: st, Meta: metas, Signer: signer, Shares: share.New(db),
 			Tasks: tasks, Transfer: xfer, Search: idx, Secrets: sec, Log: log, Static: static, Updater: updater})
 	tc := st.Tasks()

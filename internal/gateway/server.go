@@ -46,6 +46,8 @@ import (
 type Config struct {
 	// PublicURL 是对外访问的地址（例如 https://files.example.com），用于来源校验；为空时按请求的 Host 推断。
 	PublicURL string
+	// AltOrigins 是备用地址（AltOrigins 函数规整过的来源）：也算本站，Passkey 和单点登录在这些地址上照样能用。
+	AltOrigins []string
 	// TrustedProxies 是可信的反向代理地址段；只有来自它们的请求才看 X-Forwarded-For。
 	TrustedProxies []netip.Prefix
 	// Dev 是开发模式：额外允许前端开发服务器的来源。
@@ -78,6 +80,7 @@ type Deps struct {
 
 // Server 是 HTTP 服务。
 type Server struct {
+	alt map[string]bool // 备用地址（规整过的来源）
 	cfg Config
 	Deps
 	index []byte
@@ -102,7 +105,10 @@ type Server struct {
 
 // New 创建 HTTP 服务。Static 为空表示前端还没构建。
 func New(cfg Config, d Deps) *Server {
-	s := &Server{cfg: cfg, Deps: d, mux: http.NewServeMux(), uploads: map[string]*uploadSession{}}
+	s := &Server{cfg: cfg, Deps: d, mux: http.NewServeMux(), uploads: map[string]*uploadSession{}, alt: map[string]bool{}}
+	for _, o := range cfg.AltOrigins {
+		s.alt[o] = true
+	}
 	if d.Static != nil {
 		s.index, _ = fs.ReadFile(d.Static, "index.html")
 		s.gz.fsys = d.Static
@@ -449,6 +455,9 @@ func (s *Server) sameOrigin(r *http.Request) bool {
 			return true
 		}
 	}
+	if s.alt[normOrigin(o)] {
+		return true
+	}
 	if s.cfg.Dev && (o.Host == "localhost:5173" || o.Host == "127.0.0.1:5173") {
 		return true
 	}
@@ -456,9 +465,14 @@ func (s *Server) sameOrigin(r *http.Request) bool {
 }
 
 // origin 返回本站的访问地址（WebAuthn、单点登录回调用）。
+// 从备用地址来的请求，访问地址是那个备用地址，但 host（Passkey 的 RP ID）仍然是对外地址的域名，
+// 所以同一把 Passkey 在每个地址上都能用。
 func (s *Server) origin(r *http.Request) (origin, host string) {
 	if s.cfg.PublicURL != "" {
 		if p, err := url.Parse(s.cfg.PublicURL); err == nil {
+			if alt := s.altOrigin(r); alt != "" {
+				return alt, p.Host
+			}
 			return p.Scheme + "://" + p.Host, p.Host
 		}
 	}

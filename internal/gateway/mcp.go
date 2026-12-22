@@ -311,9 +311,12 @@ func toMCPItem(u *auth.User, g string, it vfs.Item) mcpItem {
 	return m
 }
 
-// mcpBase 返回生成链接用的对外地址。
+// mcpBase 返回生成链接用的对外地址；从备用地址来的请求用那个备用地址，拿到链接的人才走得通同一条线路。
 func (s *Server) mcpBase(r *http.Request) string {
 	if s.cfg.PublicURL != "" {
+		if alt := s.altOrigin(r); alt != "" {
+			return alt
+		}
 		return strings.TrimSuffix(s.cfg.PublicURL, "/")
 	}
 	scheme := "http"

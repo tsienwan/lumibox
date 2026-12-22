@@ -52,6 +52,7 @@ func (s *Server) handleBoot(w http.ResponseWriter, r *http.Request, u *auth.User
 		out["version"] = s.cfg.Version
 		if u.IsAdmin() {
 			out["restore_pending"] = backupPending(s.cfg.DataDir)
+			out["origins"] = s.origins(r)
 		}
 	}
 	return writeJSON(w, out)

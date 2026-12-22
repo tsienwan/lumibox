@@ -48,6 +48,7 @@ func main() {
 	flag.StringVar(&cfg.Listen, "listen", envOr("LUMIBOX_LISTEN", "127.0.0.1:8650"), "监听地址")
 	flag.StringVar(&cfg.DataDir, "data", envOr("LUMIBOX_DATA", "data"), "数据目录")
 	flag.StringVar(&cfg.PublicURL, "public-url", os.Getenv("LUMIBOX_PUBLIC_URL"), "对外访问的地址，例如 https://files.example.com")
+	flag.StringVar(&cfg.AltURLs, "alt-urls", os.Getenv("LUMIBOX_ALT_URLS"), "备用地址（也能打开本站的其他地址），空格或逗号分隔，必须是对外地址的域名或它的子域名，例如 https://cn.files.example.com")
 	flag.StringVar(&cfg.TrustedProxies, "trusted-proxies", os.Getenv("LUMIBOX_TRUSTED_PROXIES"), "可信的反向代理地址或地址段，逗号分隔")
 	flag.BoolVar(&cfg.Dev, "dev", false, "开发模式（只能监听回环地址）")
 	flag.Parse()

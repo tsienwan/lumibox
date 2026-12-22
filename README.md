@@ -90,6 +90,7 @@ chmod +x lumibox_linux_amd64
 | `-listen` | `LUMIBOX_LISTEN` | Listen address, default `127.0.0.1:8650` |
 | `-data` | `LUMIBOX_DATA` | Data directory, default `data` |
 | `-public-url` | `LUMIBOX_PUBLIC_URL` | Public URL such as `https://files.example.com`, used for origin checks and secure cookies |
+| `-alt-urls` | `LUMIBOX_ALT_URLS` | Alternate addresses: other addresses that also open this site (for example `https://cn.files.example.com` relayed through another machine), separated by spaces or commas, up to 10. Each must use https and be the public URL's domain or a subdomain of it, so passkeys keep working on them. With single sign-on, register the callback URL of every address at the identity provider; copied share links use the address you are on |
 | `-trusted-proxies` | `LUMIBOX_TRUSTED_PROXIES` | Trusted reverse proxy addresses or ranges, comma separated; only their `X-Forwarded-For` is honored |
 | | `LUMIBOX_MANAGED_BY` | Name of the deployment tool that manages this instance (Hostower sets `hostower`). When set, Lumibox only checks for new versions and leaves updating to that tool |
 | | `LUMIBOX_MASTER_KEY_FILE` | Master key file for the credential store. If unset it is generated in the data directory; moving it elsewhere is recommended |

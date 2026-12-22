@@ -9,7 +9,7 @@ import {
   api, downloadBackup, type Field, type GuestSettings, type IndexSettings, type LinkSettings, type LoginSettings, type OIDCProvider, type OfflineConfig, type Site, type TaskSettings, type UpdateStatus,
 } from "../api";
 import { t, useT } from "../i18n";
-import { Confirm, Empty, PageHead, Pills, SiteLogo, SwitchRow, fmtSize, fmtTime, toast, toastErr } from "../components/ui";
+import { Confirm, CopyField, Empty, PageHead, Pills, SiteLogo, SwitchRow, fmtSize, fmtTime, toast, toastErr } from "../components/ui";
 import { taskToast } from "./files/dialogs";
 import { AccountPane, type AccountSec } from "./Account";
 import type { Boot } from "../api";
@@ -68,7 +68,7 @@ export function Settings({ boot, onSaved }: { boot: Boot; onSaved: () => void })
             {cur === "login" && <LoginSection />}
             {cur === "links" && <LinksSection />}
             {cur === "tasks" && <TasksSection />}
-            {cur === "oidc" && <OidcSection onSaved={onSaved} />}
+            {cur === "oidc" && <OidcSection origins={boot.origins ?? [location.origin]} onSaved={onSaved} />}
             {cur === "offline" && <OfflineSection />}
             {cur === "index" && <IndexSection />}
             {cur === "backup" && <BackupSection />}
@@ -314,7 +314,7 @@ function TasksSection() {
   );
 }
 
-function OidcSection({ onSaved }: { onSaved: () => void }) {
+function OidcSection({ origins, onSaved }: { origins: string[]; onSaved: () => void }) {
   const t = useT();
   const [list, setList] = useState<OIDCProvider[] | null>(null);
   const [groups, setGroups] = useState<{ id: number; name: string }[]>([]);
@@ -336,7 +336,10 @@ function OidcSection({ onSaved }: { onSaved: () => void }) {
       <span className="grow" />
       <SaveBtn busy={busy} onClick={save} disabled={bad} />
     </>}>
-      <p className="dim">{t("支持标准 OIDC。回调地址是 {url}", { url: location.origin + "/api/v1/auth/oidc/<id>/callback" })}</p>
+      <div className="col" style={{ gap: 6 }}>
+        <p className="dim">{origins.length > 1 ? t("支持标准 OIDC。每个地址都能登录，要把这些回调地址都登记到身份提供方：") : t("支持标准 OIDC。把这个回调地址登记到身份提供方：")}</p>
+        {origins.map((o) => <CopyField key={o} value={o + "/api/v1/auth/oidc/callback"} label={t("回调地址")} />)}
+      </div>
       {list.length === 0 && <p className="muted">{t("还没有提供方。")}</p>}
       {list.map((p, i) => (
         <fieldset key={i} className="sub-card">

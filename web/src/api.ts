@@ -13,6 +13,8 @@ export interface Boot {
   needs_setup: boolean; site: { title: string; welcome: string; logo?: number };
   guest: boolean; passkey: boolean; oidc: Provider[];
   user?: User; avatar?: number; version?: string; restore_pending?: boolean;
+  /** 能打开本站的全部地址（对外地址加备用地址），只给管理员。 */
+  origins?: string[];
 }
 export interface Item {
   name: string; size: number; mtime: string; is_dir: boolean;

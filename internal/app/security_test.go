@@ -26,7 +26,7 @@ type gwEnv struct {
 	shares *share.Store
 }
 
-func newGW(t *testing.T) *gwEnv {
+func newGW(t *testing.T, conf ...func(*gateway.Config)) *gwEnv {
 	t.Helper()
 	e := newEnv(t)
 	db, _ := OpenDB(e.dir + "/data")
@@ -35,7 +35,11 @@ func newGW(t *testing.T) *gwEnv {
 	metas, _ := meta.New(db)
 	signer, _ := linksign.New(e.sec)
 	shares := share.New(db)
-	srv := gateway.New(gateway.Config{Version: "test", DataDir: e.dir + "/data"}, gateway.Deps{DB: db, Auth: e.auth, Access: e.acc, FS: e.fs, Settings: st,
+	cfg := gateway.Config{Version: "test", DataDir: e.dir + "/data"}
+	for _, f := range conf {
+		f(&cfg)
+	}
+	srv := gateway.New(cfg, gateway.Deps{DB: db, Auth: e.auth, Access: e.acc, FS: e.fs, Settings: st,
 		Meta: metas, Signer: signer, Shares: shares, Tasks: e.tasks, Transfer: e.xfer, Search: e.idx, Secrets: e.sec,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	ts := httptest.NewServer(srv)
