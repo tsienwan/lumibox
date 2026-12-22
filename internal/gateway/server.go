@@ -215,6 +215,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/auth/reauth/passkey", s.api(s.handleReauthPasskey, loggedIn))
 	m.HandleFunc("POST /api/v1/auth/sudo", s.api(s.sudo(s.handleSudoCheck), loggedIn))
 	m.HandleFunc("GET /theme.css", s.handleThemeCSS)
+	m.HandleFunc("GET /manifest.webmanifest", s.handleManifest)
 
 	// 个人设置
 	m.HandleFunc("GET /api/v1/me", s.api(s.handleMe, loggedIn))
@@ -353,6 +354,7 @@ func (s *Server) routes() {
 	m.HandleFunc("DELETE /api/v1/admin/schedules/{id}", s.api(s.logged("setting.schedule_delete", s.handleDeleteSchedule), adminOnly))
 	m.HandleFunc("POST /api/v1/admin/schedules/{id}/run", s.api(s.logged("setting.schedule_run", s.handleRunSchedule), adminOnly))
 	m.HandleFunc("GET /api/v1/admin/notify", s.api(s.handleGetNotify, adminOnly))
+	m.HandleFunc("GET /api/v1/admin/notify/push-key", s.api(s.handlePushKey, adminOnly))
 	m.HandleFunc("PUT /api/v1/admin/notify", s.api(s.logged("setting.save", s.handleSetNotify), adminOnly))
 	m.HandleFunc("PUT /api/v1/admin/notify/{channel}", s.api(s.logged("setting.save", s.handleSaveNotifyChannel), adminOnly))
 	m.HandleFunc("DELETE /api/v1/admin/notify/{channel}", s.api(s.logged("setting.save", s.handleDeleteNotifyChannel), adminOnly))
@@ -737,6 +739,24 @@ func (s *Server) handleThemeCSS(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, s.Settings.Site().CustomCSS)
 }
 
+// handleManifest 说明这个网站可以加到主屏幕、像应用一样打开：iPhone 上这样才能收推送。
+// 名字是站点名，图标和浏览器标签上的一样。
+func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
+	name, icon := s.Settings.Site().Title, "/apple-touch-icon.png"
+	if name == "" { // 不登录也能拿到这份说明，所以没设站点名时写域名，不写程序名
+		if name, _, _ = net.SplitHostPort(r.Host); name == "" {
+			name = r.Host
+		}
+	}
+	if v := s.Settings.LogoVersion(); v > 0 {
+		icon = "/api/v1/site/logo?v=" + strconv.FormatInt(v, 36)
+	}
+	w.Header().Set("Content-Type", "application/manifest+json")
+	w.Header().Set("Cache-Control", "no-cache")
+	json.NewEncoder(w).Encode(map[string]any{"name": name, "short_name": name, "start_url": "/", "scope": "/", "display": "standalone",
+		"icons": []map[string]string{{"src": icon, "sizes": "180x180", "type": "image/png"}}})
+}
+
 func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -754,6 +774,8 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 			if strings.HasPrefix(p, "assets/") {
 				// 文件名带内容哈希，内容变了地址就变，可以一直缓存。
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else if p == "sw.js" {
+				w.Header().Set("Cache-Control", "no-cache") // 收推送的后台脚本，换版本要马上更新
 			} else {
 				// 图标这类不带哈希的文件：缓存一天，换版本后最多晚一天更新。
 				w.Header().Set("Cache-Control", "public, max-age=86400")

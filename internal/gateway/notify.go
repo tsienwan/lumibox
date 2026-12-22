@@ -153,7 +153,7 @@ func (s *Server) handleSaveNotifyChannel(w http.ResponseWriter, r *http.Request,
 	if err := s.Notify.Save(r.PathValue("channel"), in.Enabled, in.Config); err != nil {
 		return notifyErr(err)
 	}
-	note(r).Targets, note(r).Detail = []string{"notify"}, r.PathValue("channel")
+	note(r).Targets, note(r).Detail = []string{"notify"}, channelNote(r.PathValue("channel"))
 	return s.handleGetNotify(w, r, nil)
 }
 
@@ -161,8 +161,25 @@ func (s *Server) handleDeleteNotifyChannel(w http.ResponseWriter, r *http.Reques
 	if err := s.Notify.Remove(r.PathValue("channel")); err != nil {
 		return notifyErr(err)
 	}
-	note(r).Targets, note(r).Detail = []string{"notify"}, r.PathValue("channel")
+	note(r).Targets, note(r).Detail = []string{"notify"}, channelNote(r.PathValue("channel"))
 	return s.handleGetNotify(w, r, nil)
+}
+
+// handlePushKey 返回浏览器打开推送时要的公钥。
+func (s *Server) handlePushKey(w http.ResponseWriter, _ *http.Request, _ *auth.User) error {
+	key, err := s.Notify.PushKey()
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, map[string]string{"key": key})
+}
+
+// channelNote 是操作记录里写的渠道：哪台设备不用写出来。
+func channelNote(name string) string {
+	if notify.IsPush(name) {
+		return "push"
+	}
+	return name
 }
 
 // handleTestNotify 用填写的内容（留空的凭据用已保存的）立即发一条，不保存。

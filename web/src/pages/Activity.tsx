@@ -52,7 +52,7 @@ const details = (t: T): Record<string, Record<string, string>> => ({
   "user.update": { password: t("重设了密码") },
   "user.rule_save": { allow: t("允许"), deny: t("禁止") }, "user.rule_delete": { allow: t("允许"), deny: t("禁止") },
   "setting.schedule": { enabled: t("启用"), disabled: t("停用") }, "file.trash": { sync: t("定时同步") },
-  "setting.save": { webhook: "Webhook", telegram: "Telegram", feishu: t("飞书"), email: t("邮件") },
+  "setting.save": { webhook: "Webhook", telegram: "Telegram", feishu: t("飞书"), email: t("邮件"), push: t("手机和电脑") },
   "storage.update": { enabled: t("启用"), disabled: t("停用") },
 });
 

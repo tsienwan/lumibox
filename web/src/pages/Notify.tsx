@@ -5,6 +5,7 @@ import { api, type NotifyChannel, type NotifyConfig } from "../api";
 import { useT } from "../i18n";
 import { Card, SaveBtn } from "../components/SettingsCard";
 import { Select } from "../components/Select";
+import { DevicesCard } from "./Devices";
 import { Confirm, Empty, Modal, Pills, SwitchRow, fmtUnix, toast, toastErr } from "../components/ui";
 
 type T = (s: string, vars?: Record<string, string | number>) => string;
@@ -75,6 +76,7 @@ export function NotifySection() {
   };
   return (
     <>
+      <DevicesCard cfg={cfg} onChange={setCfg} />
       <section className="glass" aria-label={t("通知渠道")}>
         <div className="card-head"><h2>{t("通知渠道")}</h2></div>
         <ul className="rows" role="list">

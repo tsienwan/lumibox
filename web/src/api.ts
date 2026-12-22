@@ -482,6 +482,7 @@ export const api = {
   runSchedule: (id: number, approve = "") => call<{ items: Schedule[] }>("POST", V + "/admin/schedules/" + id + "/run", { approve }),
   previewSync: (id: number, params: ScheduleParams, looked: (n: number) => void, signal: AbortSignal) => withReauth(() => sendPreview({ id, params }, looked, signal)),
   notifyConfig: () => call<NotifyConfig>("GET", V + "/admin/notify"),
+  notifyPushKey: () => call<{ key: string }>("GET", V + "/admin/notify/push-key").then((r) => r.key),
   setNotify: (v: { lang: string; off: string[] }) => call<NotifyConfig>("PUT", V + "/admin/notify", v),
   saveNotifyChannel: (name: string, v: NotifyInput) => call<NotifyConfig>("PUT", V + "/admin/notify/" + name, v),
   removeNotifyChannel: (name: string) => call<NotifyConfig>("DELETE", V + "/admin/notify/" + name),

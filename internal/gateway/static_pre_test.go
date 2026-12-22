@@ -35,6 +35,7 @@ func TestStatic(t *testing.T) {
 		"assets/logo.png":    {Data: []byte("png")},
 		"assets/tiny-2.js":   {Data: []byte("x")},
 		"favicon.svg":        {Data: []byte("<svg></svg>")},
+		"sw.js":              {Data: []byte("sw")},
 		"favicon.svg.gz":     {Data: []byte("GZ-SVG")},
 	}
 	s := &Server{Deps: Deps{Static: web, Settings: st}}
@@ -65,6 +66,8 @@ func TestStatic(t *testing.T) {
 		{"/assets/font.ttf", "gzip, br", "BR-TTF", "br", "font/ttf", "immutable"},
 		// 不带哈希的图标缓存一天。
 		{"/favicon.svg", "gzip, br", "GZ-SVG", "gzip", "image/svg+xml", "public, max-age=86400"},
+		// 收推送的后台脚本换了版本要马上更新。
+		{"/sw.js", "", "sw", "", "text/javascript", "no-cache"},
 		// 不支持、明确拒绝、没有压缩版的：原样发送。
 		{"/assets/app-1.js", "", "plain js", "", "", "immutable"},
 		{"/assets/app-1.js", "br;q=0.0, gzip;q=0", "plain js", "", "", "immutable"},
