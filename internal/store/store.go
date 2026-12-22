@@ -269,6 +269,14 @@ var migrations = []string{
 	ALTER TABLE mcp_tokens ADD COLUMN paths TEXT NOT NULL DEFAULT '["/"]';
 	UPDATE mcp_tokens SET paths = json_array(path);
 	ALTER TABLE mcp_tokens DROP COLUMN path;`,
+
+	// 12：搜索索引只在名字变了时重写全文索引（原来改大小、时间也会重写）；indexed_at 改成毫秒，用来分清同一秒里的先后
+	`DROP TRIGGER search_au;
+	UPDATE search_nodes SET indexed_at = indexed_at * 1000;
+	CREATE TRIGGER search_au AFTER UPDATE OF name ON search_nodes BEGIN
+		INSERT INTO search_fts(search_fts, rowid, name) VALUES ('delete', old.id, old.name);
+		INSERT INTO search_fts(rowid, name) VALUES (new.id, new.name);
+	END;`,
 }
 
 // Open 打开（必要时创建）数据库并执行未执行过的迁移。

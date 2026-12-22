@@ -7,9 +7,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"path"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/tsienwan/lumibox/internal/task"
@@ -40,7 +40,6 @@ type IndexParams struct {
 type Index struct {
 	db *sql.DB
 	fs *vfs.Manager
-	mu sync.Mutex
 }
 
 // New 创建索引。
@@ -62,22 +61,87 @@ func (x *Index) Clear() error {
 	return err
 }
 
+const (
+	upsertSQL = `INSERT INTO search_nodes(path, parent, name, is_dir, size, mtime, indexed_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(path) DO UPDATE SET is_dir = excluded.is_dir, size = excluded.size, mtime = excluded.mtime, indexed_at = excluded.indexed_at`
+	removeSQL = `DELETE FROM search_nodes WHERE (path = ? OR (path > ? AND path < ?)) AND indexed_at <= ?`
+)
+
 // Upsert 记录或更新一项。
 func (x *Index) Upsert(p string, isDir bool, size int64, mtime time.Time) {
-	p = path.Clean("/" + p)
-	if p == "/" {
-		return
+	if o, ok := put(p, isDir, size, mtime); ok {
+		x.db.Exec(upsertSQL, o.args()...)
 	}
-	x.db.Exec(`INSERT INTO search_nodes(path, parent, name, is_dir, size, mtime, indexed_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(path) DO UPDATE SET is_dir = excluded.is_dir, size = excluded.size, mtime = excluded.mtime, indexed_at = excluded.indexed_at`,
-		p, path.Dir(p), path.Base(p), b2i(isDir), size, mtime.Unix(), time.Now().Unix())
 }
 
 // Remove 删除一项及其下所有条目（删除、改名、移动之后调用）。
-func (x *Index) Remove(p string) {
+func (x *Index) Remove(p string) { x.db.Exec(removeSQL, gone(p, math.MaxInt64).args()...) }
+
+// change 是对索引的一处改动：写入一项，或者删掉一项连同它下面的全部。
+type change struct {
+	path        string
+	dir         int
+	size, mtime int64
+	remove      bool
+	before      int64 // 只删这个时间（毫秒）之前写进索引的
+}
+
+func put(p string, isDir bool, size int64, mtime time.Time) (change, bool) {
 	p = path.Clean("/" + p)
-	lo, hi := below(p)
-	x.db.Exec(`DELETE FROM search_nodes WHERE path = ? OR (path > ? AND path < ?)`, p, lo, hi)
+	return change{path: p, dir: b2i(isDir), size: size, mtime: mtime.Unix()}, p != "/"
+}
+
+func gone(p string, before int64) change {
+	return change{path: path.Clean("/" + p), remove: true, before: before}
+}
+
+func (c change) args() []any {
+	if c.remove {
+		lo, hi := below(c.path)
+		return []any{c.path, lo, hi, c.before}
+	}
+	return []any{c.path, path.Dir(c.path), path.Base(c.path), c.dir, c.size, c.mtime, time.Now().UnixMilli()}
+}
+
+// batchSize 是一个事务里最多写多少处改动：逐条提交时大部分时间花在提交上；一次太多又会长时间占着唯一的数据库连接。
+const batchSize = 500
+
+// apply 分批写入改动。
+func (x *Index) apply(cs []change) error {
+	for len(cs) > 0 {
+		n := min(batchSize, len(cs))
+		if err := x.applyBatch(cs[:n]); err != nil {
+			return err
+		}
+		cs = cs[n:]
+	}
+	return nil
+}
+
+func (x *Index) applyBatch(cs []change) error {
+	tx, err := x.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	up, err := tx.Prepare(upsertSQL)
+	if err != nil {
+		return err
+	}
+	rm, err := tx.Prepare(removeSQL)
+	if err != nil {
+		return err
+	}
+	for _, c := range cs {
+		st := up
+		if c.remove {
+			st = rm
+		}
+		if _, err := st.Exec(c.args()...); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // below 返回 p 下面所有路径所在的区间（不含两端）：以“p/”开头的字符串都排在“p/”和“p0”之间（0 紧跟在 / 后面）。
@@ -88,43 +152,55 @@ func below(p string) (lo, hi string) {
 }
 
 // SyncDir 浏览目录时顺带校正：把这一层的条目替换成刚列出来的结果（只在索引里已有这个目录的记录时才做，避免把整棵树都塞进来）。
-func (x *Index) SyncDir(dir string, items []vfs.Item) {
+// listed 是开始列目录的时间：在那之后才写进索引的（刚传上来的文件）不会因为不在列表里就被删掉。
+func (x *Index) SyncDir(dir string, items []vfs.Item, listed time.Time) {
 	dir = path.Clean("/" + dir)
 	var one int
-	if dir != "/" && x.db.QueryRow(`SELECT 1 FROM search_nodes WHERE path = ?`, dir).Scan(&one) != nil {
+	q, args := `SELECT 1 FROM search_nodes WHERE path = ?`, []any{dir}
+	if dir == "/" {
+		q, args = `SELECT 1 FROM search_nodes LIMIT 1`, nil
+	}
+	if x.db.QueryRow(q, args...).Scan(&one) != nil {
 		return
 	}
-	if dir == "/" && x.Count() == 0 {
-		return
+	if cs, err := x.diff(dir, items, true, listed); err == nil {
+		x.apply(cs)
 	}
-	x.replaceDir(dir, items)
 }
 
-// replaceDir 把目录 dir 这一层的条目换成 items：新的加上，变了的更新，不在里面的连同它下面的一起删掉。
-func (x *Index) replaceDir(dir string, items []vfs.Item) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	names := map[string]bool{}
-	for _, it := range items {
-		names[it.Name] = true
-		x.Upsert(path.Join(dir, it.Name), it.IsDir, it.Size, it.ModTime)
-	}
-	rs, err := x.db.Query(`SELECT name FROM search_nodes WHERE parent = ?`, dir)
+// diff 比较目录 dir 这一层的列表和索引里的条目，返回要做的改动：新的和变了的写进去；
+// complete 表示列表是完整的，这时不在列表里的连同它下面的一起删掉。没变的不写，重复建索引时基本只有读。
+func (x *Index) diff(dir string, items []vfs.Item, complete bool, listed time.Time) ([]change, error) {
+	rs, err := x.db.Query(`SELECT name, is_dir, size, mtime FROM search_nodes WHERE parent = ?`, dir)
 	if err != nil {
-		return
+		return nil, err
 	}
-	var gone []string
+	old := map[string]change{}
 	for rs.Next() {
 		var n string
-		rs.Scan(&n)
-		if !names[n] {
-			gone = append(gone, n)
+		var c change
+		if err := rs.Scan(&n, &c.dir, &c.size, &c.mtime); err != nil {
+			rs.Close()
+			return nil, err
 		}
+		c.path = path.Join(dir, n)
+		old[n] = c
 	}
 	rs.Close()
-	for _, n := range gone {
-		x.Remove(path.Join(dir, n))
+	var out []change
+	for _, it := range items {
+		c, ok := put(path.Join(dir, it.Name), it.IsDir, it.Size, it.ModTime)
+		if ok && old[it.Name] != c {
+			out = append(out, c)
+		}
+		delete(old, it.Name)
 	}
+	if complete {
+		for _, c := range old {
+			out = append(out, gone(c.path, listed.UnixMilli()))
+		}
+	}
+	return out, rs.Err()
 }
 
 // Search 按名字搜索。scope 是全局路径前缀（只返回它下面的结果）；少于 3 个字的关键词退化成 LIKE。
@@ -134,14 +210,17 @@ func (x *Index) Search(ctx context.Context, q, scope string, limit int, visible 
 		return nil, errors.New("请输入关键词")
 	}
 	scope = path.Clean("/" + scope)
+	lo, hi := below(scope)
 	var rs *sql.Rows
 	var err error
 	if len([]rune(q)) >= 3 {
 		rs, err = x.db.QueryContext(ctx, `SELECT n.path, n.name, n.is_dir, n.size, n.mtime FROM search_fts f JOIN search_nodes n ON n.id = f.rowid
-			WHERE search_fts MATCH ? ORDER BY n.is_dir DESC, length(n.name) LIMIT 5000`, `"`+strings.ReplaceAll(q, `"`, `""`)+`"`)
+			WHERE search_fts MATCH ? AND (n.path = ? OR (n.path > ? AND n.path < ?)) ORDER BY n.is_dir DESC, length(n.name) LIMIT 5000`,
+			`"`+strings.ReplaceAll(q, `"`, `""`)+`"`, scope, lo, hi)
 	} else {
-		rs, err = x.db.QueryContext(ctx, `SELECT path, name, is_dir, size, mtime FROM search_nodes WHERE name LIKE ? ESCAPE '\' ORDER BY is_dir DESC, length(name) LIMIT 5000`,
-			"%"+likeEscape(q)+"%")
+		rs, err = x.db.QueryContext(ctx, `SELECT path, name, is_dir, size, mtime FROM search_nodes
+			WHERE name LIKE ? ESCAPE '\' AND (path = ? OR (path > ? AND path < ?)) ORDER BY is_dir DESC, length(name) LIMIT 5000`,
+			"%"+likeEscape(q)+"%", scope, lo, hi)
 	}
 	if err != nil {
 		return nil, err
@@ -153,9 +232,6 @@ func (x *Index) Search(ctx context.Context, q, scope string, limit int, visible 
 		var d int
 		rs.Scan(&h.Path, &h.Name, &d, &h.Size, &h.MTime)
 		h.IsDir = d != 0
-		if scope != "/" && h.Path != scope && !strings.HasPrefix(h.Path, scope+"/") {
-			continue
-		}
 		if visible(h.Path) {
 			out = append(out, h)
 		}
@@ -207,7 +283,9 @@ func (x *Index) run(ctx context.Context, h *task.Handle) error {
 		if !it.IsDir {
 			continue
 		}
-		var failed []string // 列不出来的目录：它们下面的旧条目不能清
+		start := time.Now()
+		var failed []string  // 列不出来的目录：它们下面的旧条目不能清
+		var pending []change // 攒够一批再写
 		err = x.fs.WalkDirs(ctx, root, func(dir string, items []vfs.Item, listErr error) ([]vfs.Item, error) {
 			kept := items[:0]
 			for _, it := range items {
@@ -218,16 +296,24 @@ func (x *Index) run(ctx context.Context, h *task.Handle) error {
 			if listErr != nil {
 				failed = append(failed, dir)
 				h.Fail(dir, listErr)
-				for _, it := range kept {
-					x.Upsert(path.Join(dir, it.Name), it.IsDir, it.Size, it.ModTime)
+			}
+			cs, err := x.diff(dir, kept, listErr == nil, start)
+			if err != nil {
+				return nil, err
+			}
+			if pending = append(pending, cs...); len(pending) >= batchSize {
+				if err := x.apply(pending); err != nil {
+					return nil, err
 				}
-			} else {
-				x.replaceDir(dir, kept)
+				pending = pending[:0]
 			}
 			h.AddDone(int64(len(kept)), 0)
 			return kept, nil
 		})
 		if err != nil {
+			return err
+		}
+		if err := x.apply(pending); err != nil {
 			return err
 		}
 		x.dropOrphans(root, failed)
@@ -244,18 +330,16 @@ func (x *Index) dropOrphans(root string, failed []string) {
 	if err != nil {
 		return
 	}
-	var gone []string
+	var orphans []change
 	for rs.Next() {
 		var p string
 		rs.Scan(&p)
 		if !underAny(p, failed) {
-			gone = append(gone, p)
+			orphans = append(orphans, gone(p, math.MaxInt64))
 		}
 	}
 	rs.Close()
-	for _, p := range gone {
-		x.Remove(p)
-	}
+	x.apply(orphans)
 }
 
 // under 报告 p 是不是 dir 或者在它里面。

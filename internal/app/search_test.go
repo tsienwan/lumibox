@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/tsienwan/lumibox/internal/search"
 	"github.com/tsienwan/lumibox/internal/task"
@@ -115,5 +117,58 @@ func TestIndexRemoveSubtree(t *testing.T) {
 	}
 	if e.found("里面") != 0 || e.found("别的") != 1 {
 		t.Fatal(fmt.Sprint("删错了：", e.found("里面"), e.found("别的")))
+	}
+}
+
+// 浏览时顺带校正：没变的一条都不写；列目录之后才传上来的文件不能因为不在列表里就从索引里删掉。
+func TestIndexSyncDirWritesOnlyChanges(t *testing.T) {
+	e := newEnv(t)
+	for i := range 30 {
+		e.put("/甲", fmt.Sprintf("文件%02d.txt", i), "x")
+	}
+	e.index(search.IndexParams{})
+	db, _ := OpenDB(filepath.Join(e.dir, "data"))
+	defer db.Close()
+	version := func() (n int64) { db.QueryRow(`PRAGMA data_version`).Scan(&n); return }
+	items, _ := e.fs.List(e.ctx, "/甲", false)
+	before := version()
+	e.idx.SyncDir("/甲", items, time.Now())
+	if version() != before {
+		t.Fatal("内容没变时不该写数据库")
+	}
+
+	listed := time.Now().Add(-time.Second)
+	items = slices.DeleteFunc(items, func(it vfs.Item) bool { return it.Name == "文件03.txt" })
+	items[0].Size = 99
+	e.put("/甲", "刚传上来.txt", "x")
+	e.idx.Upsert("/甲/刚传上来.txt", false, 1, time.Now())
+	db.Exec(`UPDATE search_nodes SET indexed_at = 1 WHERE name LIKE '文件%'`)
+	e.idx.SyncDir("/甲", items, listed)
+	var size int
+	db.QueryRow(`SELECT size FROM search_nodes WHERE path = ?`, "/甲/"+items[0].Name).Scan(&size)
+	if e.found("文件03") != 0 || e.found("刚传上来") != 1 || size != 99 {
+		t.Fatalf("校正得不对：文件03=%d 刚传上来=%d 大小=%d", e.found("文件03"), e.found("刚传上来"), size)
+	}
+	// 全文索引和条目表要对得上。
+	if _, err := db.Exec(`INSERT INTO search_fts(search_fts, rank) VALUES ('integrity-check', 1)`); err != nil {
+		t.Fatalf("全文索引和条目对不上：%v", err)
+	}
+}
+
+// 只在某个目录里搜：别处匹配的再多，也不能把这个目录里的挤掉。
+func TestSearchScopeNotCrowdedOut(t *testing.T) {
+	e := newEnv(t)
+	db, _ := OpenDB(filepath.Join(e.dir, "data"))
+	defer db.Close()
+	if _, err := db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 6000)
+		INSERT INTO search_nodes(path, parent, name, is_dir, size, mtime, indexed_at) SELECT '/甲/照片' || i, '/甲', '照片' || i, 0, 0, 0, 0 FROM n`); err != nil {
+		t.Fatal(err)
+	}
+	e.idx.Upsert("/乙/这是一张名字很长的照片12345.jpg", false, 1, time.Now())
+	for _, q := range []string{"照片", "照片1"} {
+		hits, _ := e.idx.Search(e.ctx, q, "/乙", 100, func(string) bool { return true })
+		if len(hits) != 1 {
+			t.Fatalf("在 /乙 里搜“%s”应该找到 1 条，实际 %d", q, len(hits))
+		}
 	}
 }
