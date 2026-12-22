@@ -304,7 +304,8 @@ export default function Video({ item, path, url, siblings, urlOf, progress, open
       lastSaved = s;
       const d = a.duration;
       // 看完了就把进度清零，下次从头开始。
-      progress.set(path, isFinite(d) && d > 0 && d - s < 15 ? 0 : s);
+      const known = isFinite(d) && d > 0;
+      progress.set(path, known && d - s < 15 ? 0 : s, known ? d : 0);
     };
     a.on("ready", () => {
       progress.get(path).then((s) => {

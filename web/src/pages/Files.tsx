@@ -20,6 +20,7 @@ import { DRAG_TYPE, setClip, useClip } from "./files/clipboard";
 import { ArchiveView } from "./files/ArchiveView";
 import { FavStrip } from "../components/Favorites";
 import { favoritesOutdated, isFavorite, refreshFavorites, toggleFavorites, useFavorites } from "../favorites";
+import { noteOpened, openedAfter } from "../recent";
 import { canPickFolder, collectDrop, fromDirInput, useUploadsContext, type PendingFile } from "./files/uploads";
 
 export { pathFromURL, urlFromPath };
@@ -126,9 +127,9 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
     if (it) {
       setSel(new Set([wanted])); setFocusName(wanted);
       if (wantOpen && !it.is_dir) openRef.current(it);
-    }
+    } else toast(t("没有找到“{name}”，可能已经移走或删除了", { name: wanted }), "err");
     nav(loc.pathname + loc.search, { replace: true, state: null });
-  }, [wanted, wantOpen, data, path, nav, loc.pathname, loc.search]);
+  }, [wanted, wantOpen, data, path, nav, loc.pathname, loc.search, t]);
 
   const items = data?.items ?? null;
   const meta = data?.meta;
@@ -516,8 +517,14 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
     ? { get: async () => null, set: () => { /* 访客不记进度 */ } }
     : {
       get: (p: string) => api.getProgress(p).then((r) => r.seconds ?? null, () => null),
-      set: (p: string, s: number) => { api.setProgress(p, s).catch(() => { /* 记进度失败不打扰用户 */ }); },
+      set: (p: string, pos: number, total?: number) => { api.setProgress(p, pos, total).catch(() => { /* 记进度失败不打扰用户 */ }); },
     }, [guest]);
+  const pvPath = pvItem && !guest ? join(path, pvItem.name) : "";
+  useEffect(() => {
+    if (!pvPath) return;
+    const id = window.setTimeout(() => noteOpened(pvPath), openedAfter);
+    return () => window.clearTimeout(id);
+  }, [pvPath]);
   const extras = !!(meta?.header || meta?.readme);
 
   return (

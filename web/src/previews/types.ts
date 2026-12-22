@@ -23,8 +23,8 @@ export interface PreviewProps {
   canWrite: boolean;
   /** 覆盖保存当前文件 */
   save?: (content: Blob) => Promise<void>;
-  /** 播放进度（服务端保存） */
-  progress: { get(path: string): Promise<number | null>; set(path: string, seconds: number): void };
+  /** 看到哪里了（服务端保存）：视频、音频是秒，分页的文档是页码；total 是总长。看完了记 0。 */
+  progress: { get(path: string): Promise<number | null>; set(path: string, pos: number, total?: number): void };
   /** 网盘转码好的其他清晰度（只有文件页提供；分享页、压缩包里的文件没有） */
   qualities?: () => Promise<VideoQuality[]>;
   /** 切到同目录另一个文件（上一集/下一集、图集切换） */

@@ -377,24 +377,3 @@ func (s *Service) CheckAppPassword(name, plain, ip string) (*AppCredential, erro
 	}
 	return &AppCredential{User: u, Name: label, ReadOnly: ro != 0, Paths: scopes}, nil
 }
-
-// ---------- 播放进度 ----------
-
-// Progress 返回用户在某个文件上的播放进度（秒）。
-func (s *Service) Progress(uid int64, p string) (float64, bool) {
-	var sec float64
-	if s.db.QueryRow(`SELECT seconds FROM play_progress WHERE user_id = ? AND path = ?`, uid, p).Scan(&sec) != nil {
-		return 0, false
-	}
-	return sec, true
-}
-
-// SetProgress 记录播放进度。
-func (s *Service) SetProgress(uid int64, p string, sec float64) error {
-	if sec < 0 || sec > 1e7 {
-		return errors.New("进度不对")
-	}
-	_, err := s.db.Exec(`INSERT INTO play_progress(user_id, path, seconds, updated_at) VALUES (?, ?, ?, ?)
-		ON CONFLICT(user_id, path) DO UPDATE SET seconds = excluded.seconds, updated_at = excluded.updated_at`, uid, p, sec, time.Now().Unix())
-	return err
-}

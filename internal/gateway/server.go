@@ -159,6 +159,7 @@ func New(cfg Config, d Deps) *Server {
 	d.Tasks.OnDone = func(t task.Done) {
 		s.Schedule.Finish(t)
 		s.notifyTask(t)
+		s.offlineAdded(t)
 	}
 	d.Tasks.Register(kindTrash, 1, s.runEmptyTrash)
 	d.Tasks.Register(kindBackup, 1, s.runBackup)
@@ -166,7 +167,7 @@ func New(cfg Config, d Deps) *Server {
 		d.Transfer.RegisterSync(d.Tasks, s.syncer())
 	}
 	s.dav = &dav.Server{Auth: d.Auth, Access: d.Access, FS: d.FS, Meta: d.Meta, ClientIP: s.clientIP, OnChange: s.changed,
-		Record: func(e activity.Event) { s.Activity.Add(e) },
+		Record: s.record,
 		Failed: func(r *http.Request, name string) { s.loginFailed(r, activity.ViaWebDAV, failApp, name) },
 		Remove: func(ctx context.Context, u *auth.User, p string) (bool, error) {
 			id, err := s.deletePath(ctx, u, p, false)
@@ -219,6 +220,11 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/me/sessions/revoke-others", s.api(s.logged("auth.session_revoke", s.handleSessionRevokeOthers), loggedIn))
 	m.HandleFunc("GET /api/v1/me/progress", s.api(s.handleGetProgress, loggedIn))
 	m.HandleFunc("PUT /api/v1/me/progress", s.api(s.handleSetProgress, loggedIn))
+	m.HandleFunc("GET /api/v1/me/recent", s.api(s.handleRecent, loggedIn))
+	m.HandleFunc("POST /api/v1/me/recent", s.api(s.handleOpened, loggedIn))
+	m.HandleFunc("POST /api/v1/me/recent/remove", s.api(s.handleRecentRemove, loggedIn))
+	m.HandleFunc("PUT /api/v1/me/recent", s.api(s.handleRecentSet, loggedIn))
+	m.HandleFunc("DELETE /api/v1/me/recent", s.api(s.handleRecentClear, loggedIn))
 	m.HandleFunc("GET /api/v1/me/favorites", s.api(s.handleFavorites, loggedIn))
 	m.HandleFunc("POST /api/v1/me/favorites", s.api(s.handleFavoriteAdd, loggedIn))
 	m.HandleFunc("POST /api/v1/me/favorites/remove", s.api(s.handleFavoriteRemove, loggedIn))

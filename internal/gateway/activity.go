@@ -34,7 +34,7 @@ func (s *Server) track(r *http.Request, u *auth.User, via, client, action string
 	by(e, u)
 	err := f(r.WithContext(context.WithValue(r.Context(), eventKey{}, e)))
 	if err == nil && !e.Skip {
-		s.Activity.Add(*e)
+		s.record(*e)
 	}
 	return err
 }

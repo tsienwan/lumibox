@@ -65,7 +65,7 @@ export function Settings({ boot, onSaved }: { boot: Boot; onSaved: () => void })
             {site.map(tab)}
           </nav>
           <div className="stack" style={{ minWidth: 0 }}>
-            {(cur === "account" || cur === "security" || cur === "access" || cur === "prefs") && <AccountPane sec={cur} user={user} avatar={boot.avatar} onChanged={onSaved} />}
+            {(cur === "account" || cur === "security" || cur === "access" || cur === "prefs") && <AccountPane sec={cur} user={user} avatar={boot.avatar} recent={!!boot.recent} onChanged={onSaved} />}
             {(cur === "site" || cur === "look") && <SiteSection look={cur === "look"} logo={boot.site.logo} onSaved={onSaved} />}
             {cur === "guest" && <GuestSection onSaved={onSaved} />}
             {cur === "login" && <LoginSection />}

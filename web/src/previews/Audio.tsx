@@ -1,8 +1,9 @@
 // 音频：原生 audio 加自己的界面。同目录音频是播放列表；同名 .lrc 歌词滚动高亮；封面取同名图片或 cover/folder/front；
 // 接入系统的媒体控制（MediaSession）；上一首/下一首、循环。
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ListMusic, Music, Pause, Play, Repeat, Repeat1, SkipBack, SkipForward, Volume2, VolumeX } from "lucide-react";
 import { useT } from "../i18n";
+import { toast } from "../components/ui";
 import { audioExts } from "./index";
 import type { PreviewProps } from "./types";
 import { absURL, baseOf, decodeText, extOf, fetchBytes, fmtDur, hasExt, sameKind } from "./util";
@@ -36,7 +37,10 @@ const coverNames = ["cover", "folder", "front", "album"];
 
 type RepeatMode = "off" | "all" | "one";
 
-export default function Audio({ item, dir, url, siblings, urlOf, open }: PreviewProps) {
+/** 这么长的音频（有声书、播客）才记听到哪里了；一首歌从头放。 */
+const longAudio = 600;
+
+export default function Audio({ item, path, dir, url, siblings, urlOf, open, progress }: PreviewProps) {
   const t = useT();
   const audio = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
@@ -92,6 +96,35 @@ export default function Audio({ item, dir, url, siblings, urlOf, open }: Preview
     const a = audio.current;
     if (a) a.play().catch(() => setPlaying(false));
   }, [url]);
+
+  // 续播：长音频接着上次听到的地方；放的时候每 10 秒记一次，暂停和离开时也记。听完了记 0。
+  const store = useRef(progress);
+  store.current = progress;
+  const saved = useRef(-1);
+  const savePos = useCallback(() => {
+    const a = audio.current;
+    if (!a || !(a.duration >= longAudio) || !isFinite(a.duration) || a.currentTime < 5 || Math.abs(a.currentTime - saved.current) < 1) return;
+    saved.current = a.currentTime;
+    store.current.set(path, a.duration - a.currentTime < 15 ? 0 : a.currentTime, a.duration);
+  }, [path]);
+  const resume = () => {
+    const a = audio.current;
+    if (!a || !(a.duration >= longAudio) || !isFinite(a.duration)) return;
+    store.current.get(path).then((s) => {
+      if (audio.current !== a || !s || s < 5 || s > a.duration - 15 || a.currentTime > 5) return;
+      a.currentTime = s;
+      toast(t("从 {time} 继续播放", { time: fmtDur(s) }));
+    }, () => { /* 取不到就从头放 */ });
+  };
+  const meta = () => { const a = audio.current; if (a) { setDur(a.duration); resume(); } };
+  // 文件在缓存里时，元素还没放进页面就已经读到时长，那一次的事件收不到，这里补上。
+  useEffect(() => { if (audio.current && audio.current.readyState >= 1) meta(); }, [url]);
+  useEffect(() => {
+    const id = window.setInterval(() => { if (audio.current && !audio.current.paused) savePos(); }, 10_000);
+    return () => window.clearInterval(id);
+  }, [savePos]);
+  // 离开时元素还在：用布局副作用的清理，晚一步就取不到位置了。
+  useLayoutEffect(() => () => savePos(), [savePos]);
 
   useEffect(() => {
     const a = audio.current;
@@ -158,9 +191,9 @@ export default function Audio({ item, dir, url, siblings, urlOf, open }: Preview
   return (
     <div className="pv-audio">
       <audio ref={audio} src={url} preload="metadata" autoPlay loop={repeat === "one"}
-        onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
+        onPlay={() => setPlaying(true)} onPause={() => { setPlaying(false); savePos(); }}
         onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
-        onLoadedMetadata={(e) => setDur(e.currentTarget.duration)}
+        onLoadedMetadata={meta}
         onDurationChange={(e) => setDur(e.currentTarget.duration)}
         onError={() => setFailed(true)}
         onEnded={() => step(1)} />

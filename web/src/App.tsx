@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import {
-  CalendarClock, ChevronRight, ChevronsUpDown, Ellipsis, FolderCog, FolderOpen, HardDrive, ListChecks, LogIn, LogOut, ScrollText, Settings as SettingsIcon, Share2, ShieldCheck, Trash2, UserRound, Users as UsersIcon,
+  CalendarClock, ChevronRight, ChevronsUpDown, Ellipsis, FolderCog, FolderOpen, HardDrive, History, ListChecks, LogIn, LogOut, ScrollText, Settings as SettingsIcon, Share2, ShieldCheck, Trash2, UserRound, Users as UsersIcon,
 } from "lucide-react";
 import { api, logoURL, type Boot } from "./api";
 import { languages, langMode, setLang, useT, type LangMode } from "./i18n";
@@ -13,9 +13,11 @@ import { Files } from "./pages/Files";
 import { UploadsProvider } from "./pages/files/uploads";
 import { SideFavorites, useFavoriteHere } from "./components/Favorites";
 import { clearFavorites, loadFavorites, refreshFavorites } from "./favorites";
+import { setRecentOn } from "./recent";
 
 // 文件页之外的页面按需加载，主包只放登录和文件页。
 const Tasks = lazy(() => import("./pages/Tasks").then((m) => ({ default: m.Tasks })));
+const Recent = lazy(() => import("./pages/Recent").then((m) => ({ default: m.Recent })));
 const Shares = lazy(() => import("./pages/Shares").then((m) => ({ default: m.Shares })));
 const Trash = lazy(() => import("./pages/Trash").then((m) => ({ default: m.Trash })));
 const Storages = lazy(() => import("./pages/Storages").then((m) => ({ default: m.Storages })));
@@ -147,6 +149,7 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
   const [meOpen, setMeOpen] = useState(false);
   useEffect(() => { if (!user) return; loadFavorites(); return clearFavorites; }, [user?.id]);
   useVisibleInterval(refreshFavorites, 60_000, !!user);
+  useEffect(() => setRecentOn(!!boot.recent), [boot.recent]);
   const favHere = useFavoriteHere();
   const go = (to: string) => { setMeOpen(false); nav(to); };
   const logout = async () => { try { await api.logout(); } catch (e) { toastErr(e); } reload(); nav("/@login"); };
@@ -163,6 +166,7 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
         <nav className="nav-main" aria-label={t("主导航")}>
           <NavLink to="/" className={() => "nav-item" + (inFiles && !favHere ? " active" : "")} aria-current={inFiles && !favHere ? "page" : undefined}><FolderOpen /><span>{t("文件")}</span></NavLink>
           {user && <>
+            {boot.recent && <NavLink to="/@recent" className={navCls}><History /><span>{t("最近")}</span></NavLink>}
             <NavLink to="/@tasks" className={navCls}><ListChecks /><span>{t("任务")}</span></NavLink>
             <NavLink to="/@shares" className={navCls}><Share2 /><span>{t("分享")}</span></NavLink>
             <NavLink to="/@trash" className={navCls}><Trash2 /><span>{t("回收站")}</span></NavLink>
@@ -207,6 +211,7 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
       </aside>}
       <main className={"lb-main" + (inFiles ? "" : " lb-page")}>
         <Routes>
+          <Route path="/@recent" element={needUser(<Recent onOff={reload} />)} />
           <Route path="/@tasks" element={needUser(<Tasks admin={admin} />)} />
           <Route path="/@shares" element={needUser(<Shares admin={admin} />)} />
           <Route path="/@trash" element={needUser(<Trash admin={admin} goTasks={() => nav("/@tasks")} />)} />
@@ -241,6 +246,7 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
               <Avatar id={user.id} name={user.name} v={boot.avatar} size={44} />
               <div className="grow" style={{ minWidth: 0 }}><b className="ellipsis">{user.name}</b><span className="muted">{admin ? t("管理员") : t("普通用户")}{boot.version && " · " + versionLabel(boot.version)}</span></div>
             </div>
+            {boot.recent && <button className="sheet-item" onClick={() => go("/@recent")}><History /><span>{t("最近")}</span><ChevronRight className="chev" aria-hidden="true" /></button>}
             <button className="sheet-item" onClick={() => go("/@trash")}><Trash2 /><span>{t("回收站")}</span><ChevronRight className="chev" aria-hidden="true" /></button>
             <button className="sheet-item" onClick={() => go("/@settings")}><SettingsIcon /><span>{t("设置")}</span><ChevronRight className="chev" aria-hidden="true" /></button>
             {admin && <>

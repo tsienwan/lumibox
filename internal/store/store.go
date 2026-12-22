@@ -379,6 +379,31 @@ var migrations = []string{
 	CREATE INDEX favorites_path ON favorites(path);
 	CREATE INDEX favorites_parent ON favorites(parent);
 	CREATE INDEX play_progress_path ON play_progress(path);`,
+
+	// 18：最近。recent 记打开过的和新增的（kind），每人只留最近的一些；users.recent_off 是本人关掉了。
+	// play_progress 加上总长（好显示进度条），视频、音频记的是秒，分页的文档记的是页码；
+	// parent 和 missing 与收藏同理。取上级目录：去掉末尾不是 / 的字符，再去掉 /。
+	`CREATE TABLE recent (
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		kind    TEXT    NOT NULL,
+		path    TEXT    NOT NULL,
+		parent  TEXT    NOT NULL,
+		is_dir  INTEGER NOT NULL,
+		at      INTEGER NOT NULL,
+		missing INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (user_id, kind, path)
+	) WITHOUT ROWID;
+	CREATE INDEX recent_at ON recent(user_id, kind, at);
+	CREATE INDEX recent_path ON recent(path);
+	CREATE INDEX recent_parent ON recent(parent);
+	ALTER TABLE users ADD COLUMN recent_off INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE play_progress ADD COLUMN total REAL NOT NULL DEFAULT 0;
+	ALTER TABLE play_progress ADD COLUMN parent TEXT NOT NULL DEFAULT '';
+	ALTER TABLE play_progress ADD COLUMN missing INTEGER NOT NULL DEFAULT 0;
+	DELETE FROM play_progress WHERE seconds <= 0;
+	UPDATE play_progress SET parent = rtrim(rtrim(path, replace(path, '/', '')), '/');
+	UPDATE play_progress SET parent = '/' WHERE parent = '';
+	CREATE INDEX play_progress_parent ON play_progress(parent);`,
 }
 
 // Open 打开（必要时创建）数据库并执行未执行过的迁移；要改结构时先留一份快照（见 snapshot.go）。

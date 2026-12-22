@@ -36,7 +36,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/boot` | `{needs_setup, site:{title,welcome,logo}, guest:bool, passkey:bool, oidc:[{id,name}], user?, version?, restore_pending?, origins?}`；`user` 和 `version` 只在登录后出现，`origins`（对外地址和备用地址）只给管理员 |
+| GET | `/boot` | `{needs_setup, site:{title,welcome,logo}, guest:bool, passkey:bool, oidc:[{id,name}], user?, version?, recent?, restore_pending?, origins?}`；`user`、`version` 和 `recent`（本人有没有开着“最近”）只在登录后出现，`origins`（对外地址和备用地址）只给管理员 |
 | GET | `/site/logo?v=` | 站点标志 PNG（不要求登录）；`v` 取 `/boot` 里的 `site.logo`（更新时间），为 0 表示用默认标志、此时返回 404 |
 | POST | `/setup` | `{token,name,password}` → `{user}`，同时登录 |
 | POST | `/auth/login` | `{name,password,remember}` → `{user}`；绑定了动态码时返回 `{ticket}`（没有 user）。`remember` 是“保持登录”：不勾时 cookie 不带有效期，关掉浏览器就退出，闲置时长最多 12 小时 |
@@ -76,7 +76,12 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | DELETE | `/me/sessions/{id}` | 让这个设备退出 |
 | POST | `/me/sessions/revoke-others` | 除当前设备外全部退出 → `{revoked}` |
 | GET | `/me/progress?path=` | → `{seconds}`（没有记录时 `seconds` 为 null） |
-| PUT | `/me/progress` | `{path, seconds}` |
+| PUT | `/me/progress` | `{path, seconds, total?}`：看到哪里了。视频、音频是秒，分页的文档是页码；`seconds` 为 0 表示看完了，去掉记录 |
+| GET | `/me/recent` | 最近 → `{on, continue:[{path,name,pos,total,at}], opened:[{path,name,is_dir,at}], added:[{dir,at,from,n,items:[{path,name,is_dir,at}]}]}`。`added` 按目录合成一条，`n` 是几项，`items` 是最近的几个，`from`、`at` 是最早和最近一项的时间；`on` 为 false 表示本人关掉了 |
+| POST | `/me/recent` | `{path}` 记下打开了一个文件；关掉了“最近”时不记 |
+| POST | `/me/recent/remove` | `{kind:"continue"或"opened", paths:[…]}`，或 `{kind:"added", dir, from, at}` 去掉一条 → 同 GET |
+| DELETE | `/me/recent` | 全部清除，连同看到哪里了 → 同 GET |
+| PUT | `/me/recent` | `{on}` 打开或关掉；关掉时已有的记录清掉，看到哪里了留着 |
 | GET | `/me/favorites` | 收藏 → `{items:[{id,path,name,is_dir,state}]}`，按本人排的顺序。`state`：`ok`；`missing` 原来的位置没有了；`denied` 没有权限，`path` 是上一次看到的位置；`locked` 在锁着的加密库或没输过密码的目录里，`path` 是要去解锁的那个目录 |
 | POST | `/me/favorites` | `{paths:[…]}` 加到最后面（已经收藏的不动；一共最多 200 项）→ 同上 |
 | POST | `/me/favorites/remove` | `{ids:[…]}` → 同上 |

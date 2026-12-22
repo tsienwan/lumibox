@@ -1,7 +1,7 @@
 // 设置页的个人分区：头像、密码、两步验证、Passkey、登录设备、应用密码（WebDAV）、API 令牌（MCP 和 HTTP 接口）、单点登录绑定、语言和主题。
 import { Select } from "../components/Select";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Camera, CircleAlert, Download, ExternalLink, Fingerprint, ImageUp, KeyRound, Laptop, Link2, LogOut, Plus, ShieldCheck, ShieldOff, Smartphone, Trash2, Unlink, UserRound } from "lucide-react";
+import { Bot, Camera, CircleAlert, Download, ExternalLink, Fingerprint, History, ImageUp, KeyRound, Laptop, Link2, LogOut, Plus, ShieldCheck, ShieldOff, Smartphone, Trash2, Unlink, UserRound } from "lucide-react";
 import { api, saveBlob, type AppPassword, type MCPToken, type Me, type SessionItem, type User } from "../api";
 import { languages, langMode, setLang, t, useT, type LangMode } from "../i18n";
 import { setTheme, useTheme, type ThemeMode } from "../theme";
@@ -14,12 +14,12 @@ import { allScopes, scopePaths } from "../scopes";
 export type AccountSec = "account" | "security" | "access" | "prefs";
 
 /** 个人分区：账号和头像、登录安全、应用接入、语言和主题。由设置页按分区渲染。 */
-export function AccountPane({ sec, user, avatar, onChanged }: { sec: AccountSec; user: User; avatar?: number; onChanged: () => void }) {
+export function AccountPane({ sec, user, avatar, recent, onChanged }: { sec: AccountSec; user: User; avatar?: number; recent: boolean; onChanged: () => void }) {
   const [me, setMe] = useState<Me | null>(null);
   const [err, setErr] = useState("");
   const reload = useCallback(() => api.me().then((m) => { setMe(m); setErr(""); }, (e) => setErr((e as Error).message)), []);
   useEffect(() => { if (sec === "security" || sec === "access") reload(); }, [sec, reload]);
-  if (sec === "account") return <><ProfileCard user={user} avatar={avatar} onChanged={onChanged} /><PasswordCard /></>;
+  if (sec === "account") return <><ProfileCard user={user} avatar={avatar} onChanged={onChanged} /><PasswordCard /><RecentCard on={recent} onChanged={onChanged} /></>;
   if (sec === "prefs") return <PrefsCard />;
   if (err) return <div className="note crit" role="alert"><CircleAlert /><span>{err}</span></div>;
   if (!me) return <section className="glass"><Empty /></section>;
@@ -97,6 +97,23 @@ function ProfileCard({ user, avatar, onChanged }: { user: User; avatar?: number;
           <button className="btn sm" disabled={busy} onClick={() => file.current?.click()}><ImageUp />{avatar ? t("更换头像") : t("上传头像")}</button>
           {!!avatar && <button className="btn ghost sm" disabled={busy} onClick={remove}><Trash2 />{t("移除")}</button>}
         </div>
+      </div>
+    </section>
+  );
+}
+
+function RecentCard({ on, onChanged }: { on: boolean; onChanged: () => void }) {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const set = async (v: boolean) => {
+    setBusy(true);
+    try { await api.setRecent(v); onChanged(); } catch (e) { toastErr(e); } finally { setBusy(false); }
+  };
+  return (
+    <section className="glass" aria-labelledby="h-recent">
+      <div className="card-head"><History className="card-ic" /><h2 id="h-recent">{t("最近")}</h2></div>
+      <div className="card-body">
+        <SwitchRow checked={on} disabled={busy} onChange={set} label={t("记录打开过和新增的文件")} hint={t("显示在“最近”里，只有你自己看得到。关掉后已有的记录一起清掉。")} />
       </div>
     </section>
   );

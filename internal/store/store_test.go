@@ -47,3 +47,38 @@ func TestMigrateScopes(t *testing.T) {
 		t.Error("旧的 path 列应该删掉")
 	}
 }
+
+// 第 18 条迁移：播放进度补上所在的目录，看完了的（0）去掉。
+func TestMigrateProgress(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "t.db")
+	db, err := sql.Open("sqlite", "file:"+p+"?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY)`)
+	for i := range 17 {
+		if _, err := db.Exec(migrations[i]); err != nil {
+			t.Fatalf("第 %d 条：%v", i+1, err)
+		}
+		db.Exec(`INSERT INTO schema_migrations(version) VALUES (?)`, i+1)
+	}
+	db.Exec(`INSERT INTO users(id, name, pwd_hash, role, created_at, updated_at) VALUES (1, 'a', 'x', 'user', 0, 0)`)
+	db.Exec(`INSERT INTO play_progress(user_id, path, seconds, updated_at) VALUES (1, '/影片/第 1 季/a.b.mp4', 5, 0), (1, '/顶层.mp4', 6, 0), (1, '/影片/看完.mp4', 0, 0)`)
+	db.Close()
+
+	if db, err = Open(p); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	want := map[string]string{"/影片/第 1 季/a.b.mp4": "/影片/第 1 季", "/顶层.mp4": "/"}
+	for path, w := range want {
+		var got string
+		if db.QueryRow(`SELECT parent FROM play_progress WHERE path = ?`, path).Scan(&got); got != w {
+			t.Errorf("%s：%q，期望 %q", path, got, w)
+		}
+	}
+	var n int
+	if db.QueryRow(`SELECT COUNT(*) FROM play_progress`).Scan(&n); n != 2 {
+		t.Errorf("看完了的应该去掉：还有 %d 条", n)
+	}
+}

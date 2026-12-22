@@ -1,4 +1,4 @@
-// Package personal 存每个人自己的东西：收藏、播放进度这类只给本人看、不影响别人的记录。
+// Package personal 存每个人自己的东西：收藏、最近、看到哪里了，这类只给本人看、不影响别人的记录。
 //
 // 这里存的都是全局路径，不判定权限：能不能看到由网关用 access 现算（见 gateway 的 look）。
 // 文件在 Lumibox 里改名、移动之后，记录由 Moved 跟着改。
@@ -128,12 +128,12 @@ func (s *Store) SetShown(id int64, shown string) error {
 const under = `(path = ? OR (path > ? AND path < ?))`
 
 func underArgs(p string) []any {
-	p = strings.TrimSuffix(p, "/")
+	p = trimSlash(p)
 	return []any{p, p + "/", p + "0"} // '0' 是 '/' 的下一个字符
 }
 
 func inside(root, p string) bool {
-	return p == root || strings.HasPrefix(p, strings.TrimSuffix(root, "/")+"/")
+	return p == root || strings.HasPrefix(p, trimSlash(root)+"/")
 }
 
 // Moved 在 from（连同下面的内容）变成 to 之后，让记录跟着改。except 是挂在 from 下面的其他存储，它们没有动。
@@ -143,17 +143,13 @@ func (s *Store) Moved(from, to string, except []string) error {
 		return err
 	}
 	defer tx.Rollback()
-	// 目标原来有记录的（覆盖掉的文件），以搬过去的为准。
-	if err := move(tx, "favorites", from, to, except, `UPDATE OR REPLACE favorites SET path = ?1, parent = ?2, missing = 0 WHERE path = ?3`); err != nil {
-		return err
-	}
-	if err := move(tx, "play_progress", from, to, except, `UPDATE OR REPLACE play_progress SET path = ?1 WHERE path = ?3 AND ?2 = ?2`); err != nil {
+	if err := each(func(table string) error { return move(tx, table, from, to, except) }); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func move(tx *sql.Tx, table, from, to string, except []string, update string) error {
+func move(tx *sql.Tx, table, from, to string, except []string) error {
 	rs, err := tx.Query(`SELECT DISTINCT path FROM `+table+` WHERE `+under, underArgs(from)...)
 	if err != nil {
 		return err
@@ -178,33 +174,46 @@ next:
 				continue next
 			}
 		}
-		np := path.Join(to, strings.TrimPrefix(p, strings.TrimSuffix(from, "/")))
-		if _, err := tx.Exec(update, np, path.Dir(np), p); err != nil {
+		np := path.Join(to, strings.TrimPrefix(p, trimSlash(from)))
+		// 目标原来有记录的（覆盖掉的文件），以搬过去的为准。
+		if _, err := tx.Exec(`UPDATE OR REPLACE `+table+` SET path = ?, parent = ?, missing = 0 WHERE path = ?`, np, path.Dir(np), p); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// Gone 记下 p（连同下面的内容）不在了，Back 记下它又回来了（从回收站恢复；下面的内容下次再核对）。
+// Gone 记下 p（连同下面的内容）不在了，Back 记下它又回来了（从回收站恢复；收藏下次再核对一遍）。
 func (s *Store) Gone(p string) error {
-	_, err := s.db.Exec(`UPDATE favorites SET missing = 1, checked_at = ? WHERE `+under, append([]any{time.Now().Unix()}, underArgs(p)...)...)
-	return err
+	return each(func(table string) error {
+		_, err := s.db.Exec(`UPDATE `+table+` SET missing = 1`+touched(table)+` WHERE `+under, underArgs(p)...)
+		return err
+	})
 }
 
 // Back 见 Gone。
 func (s *Store) Back(p string) error {
-	_, err := s.db.Exec(`UPDATE favorites SET missing = 0, checked_at = 0 WHERE missing = 1 AND `+under, underArgs(p)...)
-	return err
+	return each(func(table string) error {
+		also := ""
+		if table == "favorites" {
+			also = ", checked_at = 0"
+		}
+		_, err := s.db.Exec(`UPDATE `+table+` SET missing = 0`+also+` WHERE missing = 1 AND `+under, underArgs(p)...)
+		return err
+	})
 }
 
-// Listed 在列出目录 dir 的完整内容之后，顺便更新它自己和里面那些收藏还在不在。
+// Listed 在列出目录 dir 的完整内容之后，顺便更新它自己和里面那些有记录的还在不在。
 func (s *Store) Listed(dir string, items []vfs.Item) error {
-	rs, err := s.db.Query(`SELECT DISTINCT path, missing FROM favorites WHERE parent = ? OR (path = ? AND missing = 1)`, dir, dir)
+	return each(func(table string) error { return s.listed(table, dir, items) })
+}
+
+func (s *Store) listed(table, dir string, items []vfs.Item) error {
+	rs, err := s.db.Query(`SELECT DISTINCT path, missing FROM `+table+` WHERE parent = ? OR (path = ? AND missing = 1)`, dir, dir)
 	if err != nil {
 		return err
 	}
-	have := map[string]bool{} // 收藏的路径 → 记着的“不在了”
+	have := map[string]bool{} // 路径 → 记着的“不在了”
 	for rs.Next() {
 		var p string
 		var missing bool
@@ -226,7 +235,7 @@ func (s *Store) Listed(dir string, items []vfs.Item) error {
 	}
 	for p, was := range have {
 		if gone := p != dir && !names[path.Base(p)]; gone != was {
-			if err := s.setMissing(p, gone); err != nil {
+			if err := s.setMissing(table, p, gone); err != nil {
 				return err
 			}
 		}
@@ -234,8 +243,8 @@ func (s *Store) Listed(dir string, items []vfs.Item) error {
 	return nil
 }
 
-func (s *Store) setMissing(p string, gone bool) error {
-	_, err := s.db.Exec(`UPDATE favorites SET missing = ?, checked_at = ? WHERE path = ?`, gone, time.Now().Unix(), p)
+func (s *Store) setMissing(table, p string, gone bool) error {
+	_, err := s.db.Exec(`UPDATE `+table+` SET missing = ?`+touched(table)+` WHERE path = ?`, gone, p)
 	return err
 }
 
@@ -277,7 +286,7 @@ func (s *Store) Check(fs []Favorite, stat func(p string) (exists, ok bool)) {
 				time.Sleep(checkGap)
 			}
 			if exists, ok := stat(p); ok {
-				s.setMissing(p, !exists)
+				s.setMissing("favorites", p, !exists)
 			} else {
 				// 查不出来也记下时间，免得存储掉线时每次打开页面都去试。
 				s.db.Exec(`UPDATE favorites SET checked_at = ? WHERE path = ?`, time.Now().Unix(), p)

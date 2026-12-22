@@ -45,3 +45,32 @@
   .fav-grip { width: 40px; }
   .fav-list li { height: 58px; }
 }
+
+/* 最近：继续看的卡片，下面是打开过的和新增的 */
+.recent-head { display: flex; align-items: center; min-height: 32px; margin: 0 4px 10px; }
+.recent-head h2 { margin: 0; font-size: 15px; font-weight: 640; }
+.recent-link { color: var(--text); font-weight: 560; }
+.recent-row { position: relative; }
+/* 整行都能点：链接铺满这一行，按钮浮在上面 */
+.recent-link::after { content: ""; position: absolute; inset: 0; }
+.recent-row .rows-acts { position: relative; z-index: 1; }
+.recent-all { margin-top: 10px; }
+.cont-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+.cont-card { position: relative; border-radius: 16px; }
+.cont-link { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 12px; align-items: center; padding: 14px; border-radius: inherit; }
+@media (hover: hover) { .cont-link:hover { background: var(--hover); } }
+.cont-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.4; padding-right: 30px; }
+.cont-text b { font-weight: 580; }
+.cont-text .muted, .cont-pos .muted { font-size: 12.5px; }
+.cont-pos { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; }
+.cont-pos .bar { flex: 1; }
+.cont-more { position: absolute; top: 10px; right: 8px; }
+
+@media (max-width: 860px) {
+  .cont-list { display: flex; gap: 10px; overflow-x: auto; scrollbar-width: none; margin: -4px -16px -14px; padding: 4px 16px 14px; scroll-padding: 16px; scroll-snap-type: x proximity; }
+  .cont-list::-webkit-scrollbar { display: none; }
+  .cont-card { flex: none; width: min(250px, 78vw); scroll-snap-align: start; }
+  /* 页头只有一个“更多”时和标题排在一行 */
+  .lb-topbar:has(> .toolbar > .pop-anchor:only-child) { flex-wrap: nowrap; }
+  .lb-topbar:has(> .toolbar > .pop-anchor:only-child) > .toolbar { flex: none; }
+}

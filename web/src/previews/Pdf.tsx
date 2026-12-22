@@ -6,6 +6,7 @@ import * as pdfjs from "pdfjs-dist";
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
 import workerURL from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { useT } from "../i18n";
+import { toast } from "../components/ui";
 import { Failed, Loading } from "./common";
 import type { PreviewProps } from "./types";
 
@@ -35,8 +36,10 @@ class BinaryDataFactory {
 }
 
 const gap = 16;
+/** 页数不少于这么多才记看到第几页；几页的单子不用。 */
+const longDoc = 5;
 
-export default function Pdf({ item, url, downloadURL }: PreviewProps) {
+export default function Pdf({ item, path, url, downloadURL, progress }: PreviewProps) {
   const t = useT();
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
   const [err, setErr] = useState<unknown>(null);
@@ -121,6 +124,39 @@ export default function Pdf({ item, url, downloadURL }: PreviewProps) {
     setScale(Math.max(0.2, Math.min(5, s)));
     requestAnimationFrame(() => { if (el) el.scrollTop = ratio * el.scrollHeight; });
   };
+
+  // 接着上次看到的那一页；停在一页上一会儿才记，离开时也记。翻到最后一页算看完，记 0。
+  const total = sizes.length;
+  const store = useRef(progress);
+  store.current = progress;
+  const at = useRef(1), saved = useRef(1), resumed = useRef(false);
+  at.current = page;
+  const ready = !!doc && !!scale;
+  const savePage = useCallback(() => {
+    if (!resumed.current || total < longDoc || at.current === saved.current) return;
+    saved.current = at.current;
+    store.current.set(path, at.current <= 1 || at.current >= total ? 0 : at.current, total);
+  }, [path, total]);
+  const gotoRef = useRef(goto);
+  gotoRef.current = goto;
+  useEffect(() => {
+    if (!ready || total < longDoc || resumed.current) return;
+    let live = true;
+    store.current.get(path).then((n) => {
+      if (!live) return;
+      resumed.current = true;
+      if (!n || n < 2 || n >= total || at.current !== 1) return;
+      saved.current = n;
+      gotoRef.current(n);
+      toast(t("从第 {n} 页继续", { n }));
+    }, () => { if (live) resumed.current = true; });
+    return () => { live = false; };
+  }, [ready, total, path, t]);
+  useEffect(() => {
+    const id = window.setTimeout(savePage, 1500);
+    return () => window.clearTimeout(id);
+  }, [page, savePage]);
+  useEffect(() => savePage, [savePage]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

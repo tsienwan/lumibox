@@ -13,6 +13,8 @@ export interface Boot {
   needs_setup: boolean; site: { title: string; welcome: string; logo?: number };
   guest: boolean; passkey: boolean; oidc: Provider[];
   user?: User; avatar?: number; version?: string; restore_pending?: boolean;
+  /** 本人有没有开着“最近”。 */
+  recent?: boolean;
   /** 能打开本站的全部地址（对外地址加备用地址），只给管理员。 */
   origins?: string[];
 }
@@ -25,6 +27,12 @@ export interface Item {
 export interface DirMeta { readme?: string; header?: string; sort?: string; view?: string }
 /** 一项收藏。locked 时 path 是要先去解锁的目录；denied（没权限了）时是上一次看到的位置。 */
 export interface Favorite { id: number; path: string; name: string; is_dir: boolean; state: "ok" | "missing" | "denied" | "locked" }
+/** 最近。pos 和 total：视频、音频是秒，分页的文档是页码；total 为 0 表示不知道。 */
+export interface ContinueItem { path: string; name: string; pos: number; total: number; at: number }
+export interface RecentItem { path: string; name: string; is_dir: boolean; at: number }
+/** 差不多同一时间新增到同一个目录里的几项，items 是最近的几个。 */
+export interface AddedGroup { dir: string; at: number; from: number; n: number; items: RecentItem[] }
+export interface RecentReply { on: boolean; continue: ContinueItem[]; opened: RecentItem[]; added: AddedGroup[] }
 export interface ListReply { path: string; items: Item[]; write: boolean; perms?: string[]; meta?: DirMeta; vault?: { path: string; lock_after: number } | null;
   /** 在这里删除会怎样：trash 移到 Lumibox 的回收站，native 进网盘自带的回收站，permanent 不能恢复。 */
   delete?: DeleteMode; trash_days?: number }
@@ -341,7 +349,12 @@ export const api = {
   oidcLinkURL: (id: string) => V + "/me/oidc/" + encodeURIComponent(id) + "/link",
   oidcUnlink: (id: string) => call<unknown>("DELETE", V + "/me/oidc/" + encodeURIComponent(id)),
   getProgress: (path: string) => call<{ seconds: number | null }>("GET", V + "/me/progress?" + q({ path })),
-  setProgress: (path: string, seconds: number) => call<unknown>("PUT", V + "/me/progress", { path, seconds }),
+  setProgress: (path: string, seconds: number, total = 0) => call<unknown>("PUT", V + "/me/progress", { path, seconds, total }),
+  recent: () => call<RecentReply>("GET", V + "/me/recent"),
+  noteOpened: (path: string) => call<unknown>("POST", V + "/me/recent", { path }),
+  removeRecent: (b: { kind: "continue" | "opened"; paths: string[] } | { kind: "added"; dir: string; from: number; at: number }) => call<RecentReply>("POST", V + "/me/recent/remove", b),
+  clearRecent: () => call<RecentReply>("DELETE", V + "/me/recent"),
+  setRecent: (on: boolean) => call<unknown>("PUT", V + "/me/recent", { on }),
   favorites: () => call<{ items: Favorite[] }>("GET", V + "/me/favorites"),
   addFavorites: (paths: string[]) => call<{ items: Favorite[] }>("POST", V + "/me/favorites", { paths }),
   removeFavorites: (ids: number[]) => call<{ items: Favorite[] }>("POST", V + "/me/favorites/remove", { ids }),

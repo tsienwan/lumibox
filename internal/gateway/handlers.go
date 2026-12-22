@@ -52,6 +52,7 @@ func (s *Server) handleBoot(w http.ResponseWriter, r *http.Request, u *auth.User
 		out["user"] = u
 		out["avatar"] = s.Auth.AvatarVersion(u.ID)
 		out["version"] = s.cfg.Version
+		out["recent"] = s.Personal.RecentOn(u.ID)
 		if u.IsAdmin() {
 			out["restore_pending"] = backupPending(s.cfg.DataDir)
 			out["origins"] = s.origins(r)
