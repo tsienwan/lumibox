@@ -128,7 +128,7 @@ func (s *Service) runSync(ctx context.Context, h *task.Handle, sy Syncer) error 
 			return err
 		}
 		src, dst := path.Join(r.p.Src, f.rel), path.Join(r.p.Dst, f.rel)
-		if _, err := s.copyFile(ctx, h, r.u, src, path.Dir(dst), path.Base(dst), ConflictOverwrite); err != nil {
+		if _, _, err := s.copyFile(ctx, h, r.u, src, path.Dir(dst), path.Base(dst), ConflictOverwrite); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}

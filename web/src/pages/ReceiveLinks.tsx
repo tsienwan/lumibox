@@ -1,8 +1,10 @@
 // 收文件链接的列表，放在“分享”页的第二个标签里。
 import { useCallback, useEffect, useState } from "react";
-import { CircleAlert, Inbox, Link2, Lock, Pencil, Trash2 } from "lucide-react";
+import { CircleAlert, Inbox, Link2, Lock, Pencil, QrCode, Trash2 } from "lucide-react";
 import { api, receiveLink, type ReceiveLink } from "../api";
 import { useT } from "../i18n";
+import { baseName } from "../paths";
+import { QRDialog } from "../components/QR";
 import { ReceiveDialog } from "../components/ReceiveDialog";
 import { Confirm, Empty, copyText, fmtSize, fmtUnix, toast } from "../components/ui";
 
@@ -22,6 +24,7 @@ export function ReceiveLinks({ all, creating, onCreated }: { all: boolean; creat
   const [err, setErr] = useState("");
   const [editing, setEditing] = useState<ReceiveLink | null>(null);
   const [deleting, setDeleting] = useState<ReceiveLink | null>(null);
+  const [qr, setQR] = useState<ReceiveLink | null>(null);
   const reload = useCallback(() => { api.receiveLinks(all).then((r) => { setList(r.items); setErr(""); }, (e) => setErr((e as Error).message)); }, [all]);
   useEffect(() => { setList(null); reload(); }, [reload]);
   const until = (l: ReceiveLink) => (l.expires_at ? t("{time} 截止", { time: fmtUnix(l.expires_at) }) : t("长期有效"));
@@ -49,6 +52,7 @@ export function ReceiveLinks({ all, creating, onCreated }: { all: boolean; creat
                   </div>
                   <div className="rows-acts">
                     <button className="btn sm" onClick={() => copyText(receiveLink(l.id), t("已复制链接"))}><Link2 />{t("复制链接")}</button>
+                    <button className="icon-btn sm" onClick={() => setQR(l)} aria-label={t("{action}：{name}", { action: t("二维码"), name })} title={t("二维码")}><QrCode /></button>
                     <button className="icon-btn sm" onClick={() => setEditing(l)} aria-label={t("修改 {name}", { name })} title={t("修改")}><Pencil /></button>
                     <button className="icon-btn sm" onClick={() => setDeleting(l)} aria-label={t("删除 {name}", { name })} title={t("删除")}><Trash2 /></button>
                   </div>
@@ -58,6 +62,7 @@ export function ReceiveLinks({ all, creating, onCreated }: { all: boolean; creat
           </ul>
         )}
       </section>
+      {qr && <QRDialog link={receiveLink(qr.id)} name={qr.title || baseName(qr.path) || qr.id} locked={qr.has_password} onClose={() => setQR(null)} />}
       {(creating || editing) && <ReceiveDialog key={editing?.id} link={editing ?? undefined} onSaved={reload} onClose={() => { setEditing(null); onCreated(); }} />}
       {deleting && (
         <Confirm title={t("删除收文件链接")} action={t("删除")} danger onClose={() => setDeleting(null)}

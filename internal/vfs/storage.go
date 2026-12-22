@@ -466,6 +466,7 @@ func (m *Manager) UpdateStorage(ctx context.Context, id int64, in StorageInput) 
 		return StorageView{}, err
 	}
 	m.Reload(ctx)
+	m.Moved(old.mountPath, mp) // 换了挂载路径，里面的东西等于整个搬了家
 	r, err := m.loadRow(id)
 	if err != nil {
 		return StorageView{}, err

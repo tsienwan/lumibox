@@ -53,6 +53,7 @@ func (s *Server) handleBoot(w http.ResponseWriter, r *http.Request, u *auth.User
 		out["user"] = u
 		out["avatar"] = s.Auth.AvatarVersion(u.ID)
 		out["version"] = s.cfg.Version
+		out["recent"] = s.Personal.RecentOn(u.ID)
 		if u.IsAdmin() {
 			out["restore_pending"] = backupPending(s.cfg.DataDir)
 			out["origins"] = s.origins(r)
@@ -323,11 +324,17 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request, u *auth.User
 	}
 	listed := time.Now()
 	items, missing, err := s.FS.ListPartial(r.Context(), g, q.Get("refresh") == "1")
+	if errors.Is(err, vfs.ErrNotFound) {
+		s.Personal.Gone(g)
+	}
 	if err != nil {
 		return err
 	}
-	if missing == nil && s.Settings.Index().AutoSync {
-		s.Search.SyncDir(g, items, listed)
+	if missing == nil {
+		s.Personal.Listed(g, items)
+		if s.Settings.Index().AutoSync {
+			s.Search.SyncDir(g, items, listed)
+		}
 	}
 	vfs.SortItems(items)
 	eff := s.Meta.Resolve(g)
@@ -348,15 +355,23 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request, u *auth.User
 		}
 		out = append(out, li)
 	}
+	return writeJSON(w, map[string]any{"path": access.Strip(u, g), "items": out, "write": s.writable(u, g), "perms": s.permsAt(u, g), "meta": eff, "vault": s.vaultInfo(u, g),
+		"delete": s.FS.ChildDeleteMode(g), "trash_days": s.Settings.Trash().Days})
+}
+
+// permsAt 返回在目录 g 里能做哪些动作。
+func (s *Server) permsAt(u *auth.User, g string) []access.Action {
 	perms := []access.Action{}
 	for _, a := range dirActions {
 		if s.Access.Decide(u, g, a) == nil {
 			perms = append(perms, a)
 		}
 	}
-	writable := s.Access.Decide(u, g, access.Write) == nil && s.FS.Writable(g)
-	return writeJSON(w, map[string]any{"path": access.Strip(u, g), "items": out, "write": writable, "perms": perms, "meta": eff, "vault": s.vaultInfo(u, g),
-		"delete": s.FS.ChildDeleteMode(g), "trash_days": s.Settings.Trash().Days})
+	return perms
+}
+
+func (s *Server) writable(u *auth.User, g string) bool {
+	return s.Access.Decide(u, g, access.Write) == nil && s.FS.Writable(g)
 }
 
 func (s *Server) handleStat(w http.ResponseWriter, r *http.Request, u *auth.User) error {
@@ -847,35 +862,6 @@ func (c *countWriter) Write(b []byte) (int, error) {
 	n, err := c.w.Write(b)
 	c.n += int64(n)
 	return n, err
-}
-
-// ---- 搜索 ----
-
-func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, u *auth.User) error {
-	q := r.URL.Query()
-	scope, err := s.userPath(u, q.Get("scope"), access.List)
-	if err != nil {
-		return err
-	}
-	hits, err := s.Search.Search(r.Context(), q.Get("q"), scope, 200, func(p string) bool {
-		if !s.Access.CanSee(u, p) || s.checkVault(r, p, false) != nil || s.FS.InBacking(p) {
-			return false
-		}
-		if !u.IsAdmin() {
-			eff := s.Meta.Resolve(path.Dir(p))
-			if eff.Hidden(path.Base(p)) || (eff.PasswordHash != "" && !s.unlocked(r, eff)) {
-				return false
-			}
-		}
-		return true
-	})
-	if err != nil {
-		return badRequest(err.Error())
-	}
-	for i := range hits {
-		hits[i].Path = access.Strip(u, hits[i].Path)
-	}
-	return writeJSON(w, map[string]any{"hits": hits, "indexed": s.Search.Count()})
 }
 
 // ---- 任务类操作 ----

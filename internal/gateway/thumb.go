@@ -48,12 +48,16 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request, u *auth.Use
 			return err
 		}
 	}
+	return s.serveThumb(w, s.carry(r, ru, g), g)
+}
+
+// serveThumb 发出全局路径 g 的缩略图；调用方已经判定过能读，r 要先标上来历（见 carry）。
+func (s *Server) serveThumb(w http.ResponseWriter, r *http.Request, g string) error {
 	it, err := s.FS.Stat(r.Context(), g)
 	if err != nil {
 		return err
 	}
 	// 网盘自己给了缩略图的，从它那里取（又小又快）；否则从原图生成，只认常见的图片格式。
-	r = s.carry(r, ru, g)
 	src := func(ctx context.Context) (io.ReadCloser, error) {
 		ctx = flow.Copy(ctx, r.Context()) // 几个人等同一张图时，算在先来的那个人头上
 		if it.Thumb != "" {

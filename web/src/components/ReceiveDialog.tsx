@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { api, receiveLink, type ReceiveInput, type ReceiveLink } from "../api";
 import { useT } from "../i18n";
+import { baseName } from "../paths";
 import { DirField } from "./DirField";
 import { LinkDone, useExpiryField, usePasswordField } from "./LinkFields";
 import { Modal, SwitchRow, toast, toastErr } from "./ui";
@@ -23,7 +24,7 @@ export function ReceiveDialog({ path = "", link, onClose, onSaved }: { path?: st
   const [exts, setExts] = useState((link?.exts ?? []).join(", "));
   const [enabled, setEnabled] = useState(!link?.disabled);
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<{ link: string; password: string } | null>(null);
+  const [done, setDone] = useState<{ link: string; password: string; name: string } | null>(null);
 
   const bad = !dir.trim().startsWith("/") || !pwd.ok || !expiry.ok || [maxSize, maxTotal, maxFiles].some((v) => isNaN(num(v))) || !Number.isInteger(num(maxFiles));
   const submit = async () => {
@@ -36,12 +37,12 @@ export function ReceiveDialog({ path = "", link, onClose, onSaved }: { path?: st
     try {
       const l = await api.saveReceive(link?.id ?? "", input);
       onSaved?.();
-      if (link) { toast(t("已保存")); onClose(); } else setDone({ link: receiveLink(l.id), password: pwd.value ?? "" });
+      if (link) { toast(t("已保存")); onClose(); } else setDone({ link: receiveLink(l.id), password: pwd.value ?? "", name: l.title || baseName(l.path) || l.id });
     } catch (e) { toastErr(e); } finally { setBusy(false); }
   };
 
   if (done) {
-    return <LinkDone title={t("收文件链接已创建")} note={t("任何拿到链接的人都能往这个目录里上传，请只发给需要的人。")} link={done.link} password={done.password} onClose={onClose} />;
+    return <LinkDone title={t("收文件链接已创建")} note={t("任何拿到链接的人都能往这个目录里上传，请只发给需要的人。")} link={done.link} name={done.name} password={done.password} onClose={onClose} />;
   }
   const unit = (id: string, label: string, v: string, set: (v: string) => void, u: string) => (
     <div className="field">

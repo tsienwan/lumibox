@@ -10,6 +10,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -55,10 +56,15 @@ var (
 var idRe = regexp.MustCompile(`^[A-Za-z0-9_-]{4,32}$`)
 
 // Store 是分享的存储。
-type Store struct{ db *sql.DB }
+type Store struct {
+	db *sql.DB
+
+	mu   sync.Mutex
+	seen map[logKey]time.Time // 最近在取哪些文件，见 Log
+}
 
 // New 创建分享存储。
-func New(db *sql.DB) *Store { return &Store{db: db} }
+func New(db *sql.DB) *Store { return &Store{db: db, seen: map[logKey]time.Time{}} }
 
 const alphabet = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
@@ -284,7 +290,10 @@ func (s *Store) Visit(id, ip string) error {
 		return ErrNotFound
 	}
 	_, err = s.db.Exec(`INSERT INTO share_visits(share_id, ip, at) VALUES (?, ?, ?) ON CONFLICT(share_id, ip) DO UPDATE SET at = excluded.at`, id, ip, now)
-	return err
+	if err != nil {
+		return err
+	}
+	return s.Log(id, ip, Opened, "")
 }
 
 // Resolve 把分享里的相对路径（/分享项的名字/子路径）换成全局路径。分享的根目录返回空串，由调用方列出各个分享项。

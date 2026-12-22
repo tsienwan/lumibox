@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/tsienwan/lumibox/internal/activity"
 	"github.com/tsienwan/lumibox/internal/store"
@@ -101,7 +102,12 @@ func TestFilterAndPage(t *testing.T) {
 		t.Fatalf("没设保留天数不该清：%d", len(got))
 	}
 	s.Days = func() int { return 30 }
+	var before time.Time
+	s.Cleaned = func(b time.Time) { before = b } // 分享的访问记录跟着同一个保留期清理
 	s.Clean()
+	if d := time.Since(before); d < 29*24*time.Hour || d > 31*24*time.Hour {
+		t.Fatalf("应该告诉别的记录清到哪天：%v", before)
+	}
 	if got := all(t, s, activity.Query{}); len(got) != 1 || got[0].User != "bob" {
 		t.Fatalf("该只剩没过期的：%+v", got)
 	}

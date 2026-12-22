@@ -13,6 +13,8 @@ export interface Boot {
   needs_setup: boolean; site: { title: string; welcome: string; logo?: number };
   guest: boolean; passkey: boolean; oidc: Provider[];
   user?: User; avatar?: number; version?: string; restore_pending?: boolean;
+  /** 本人有没有开着“最近”。 */
+  recent?: boolean;
   /** 能打开本站的全部地址（对外地址加备用地址），只给管理员。 */
   origins?: string[];
 }
@@ -23,6 +25,14 @@ export interface Item {
   sign?: string;
 }
 export interface DirMeta { readme?: string; header?: string; sort?: string; view?: string }
+/** 一项收藏。locked 时 path 是要先去解锁的目录；denied（没权限了）时是上一次看到的位置。 */
+export interface Favorite { id: number; path: string; name: string; is_dir: boolean; state: "ok" | "missing" | "denied" | "locked" }
+/** 最近。pos 和 total：视频、音频是秒，分页的文档是页码；total 为 0 表示不知道。 */
+export interface ContinueItem { path: string; name: string; pos: number; total: number; at: number }
+export interface RecentItem { path: string; name: string; is_dir: boolean; at: number }
+/** 差不多同一时间新增到同一个目录里的几项，items 是最近的几个。 */
+export interface AddedGroup { dir: string; at: number; from: number; n: number; items: RecentItem[] }
+export interface RecentReply { on: boolean; continue: ContinueItem[]; opened: RecentItem[]; added: AddedGroup[] }
 export interface ListReply { path: string; items: Item[]; write: boolean; perms?: string[]; meta?: DirMeta; vault?: { path: string; lock_after: number } | null;
   /** 在这里删除会怎样：trash 移到 Lumibox 的回收站，native 进网盘自带的回收站，permanent 不能恢复。 */
   delete?: DeleteMode; trash_days?: number }
@@ -107,7 +117,10 @@ export interface PhotosReply {
   gen: number; seq: number; scanning: boolean; reading: number; failed?: number; more?: number;
   dirs?: string[]; delete?: (DeleteMode | "")[]; items?: ([number, string, number, number, number, number] | 0)[]; taken?: [number, number, number][];
 }
-export interface SearchHit { path: string; name: string; is_dir: boolean; size: number; mtime: string }
+/** 一条搜索结果；mtime 是秒，0 表示不知道。mount 是存储的挂载点，不能改名、移动、删除。 */
+export interface SearchHit { path: string; name: string; is_dir: boolean; size: number; mtime: number; sign?: string; mount?: boolean }
+/** dirs 是结果所在的每个目录里能做什么；more 表示还有没列出来的。 */
+export interface SearchReply { hits: SearchHit[]; more: boolean; dirs: Record<string, { write: boolean; perms: string[]; delete?: DeleteMode }>; trash_days: number; indexed: number }
 export interface Tool { slug: string; name: string }
 
 export type TaskState = "waiting" | "running" | "succeeded" | "failed" | "canceled";
@@ -124,6 +137,11 @@ export interface Task {
   creator?: string;
 }
 
+/** 一个分享的访问记录：items 新的在前，days 只有有人来过的日子；keep 是保留天数，0 表示不清理。 */
+export interface ShareVisits {
+  items: { at: number; ip: string; from: "self" | "lan" | "wan"; action: "open" | "view" | "download"; path?: string }[];
+  days: { day: string; visits: number; downloads: number }[]; today: string; keep: number;
+}
 export interface Share {
   id: string; creator?: string; paths: string[]; has_password: boolean; expires_at: number; max_access: number; accessed: number;
   allow_download: boolean; allow_preview: boolean; proxy: boolean; remark: string; disabled: boolean; created_at: number; valid: boolean;
@@ -414,7 +432,16 @@ export const api = {
   oidcLinkURL: (id: string) => V + "/me/oidc/" + encodeURIComponent(id) + "/link",
   oidcUnlink: (id: string) => call<unknown>("DELETE", V + "/me/oidc/" + encodeURIComponent(id)),
   getProgress: (path: string) => call<{ seconds: number | null }>("GET", V + "/me/progress?" + q({ path })),
-  setProgress: (path: string, seconds: number) => call<unknown>("PUT", V + "/me/progress", { path, seconds }),
+  setProgress: (path: string, seconds: number, total = 0) => call<unknown>("PUT", V + "/me/progress", { path, seconds, total }),
+  recent: () => call<RecentReply>("GET", V + "/me/recent"),
+  noteOpened: (path: string) => call<unknown>("POST", V + "/me/recent", { path }),
+  removeRecent: (b: { kind: "continue" | "opened"; paths: string[] } | { kind: "added"; dir: string; from: number; at: number }) => call<RecentReply>("POST", V + "/me/recent/remove", b),
+  clearRecent: () => call<RecentReply>("DELETE", V + "/me/recent"),
+  setRecent: (on: boolean) => call<unknown>("PUT", V + "/me/recent", { on }),
+  favorites: () => call<{ items: Favorite[] }>("GET", V + "/me/favorites"),
+  addFavorites: (paths: string[]) => call<{ items: Favorite[] }>("POST", V + "/me/favorites", { paths }),
+  removeFavorites: (ids: number[]) => call<{ items: Favorite[] }>("POST", V + "/me/favorites/remove", { ids }),
+  orderFavorites: (ids: number[]) => call<{ items: Favorite[] }>("PUT", V + "/me/favorites/order", { ids }),
 
   // ---- 文件 ----
   list: (path: string, refresh = false) => call<ListReply>("GET", V + "/fs/list?" + q({ path, ...(refresh ? { refresh: "1" } : {}) })),
@@ -446,7 +473,7 @@ export const api = {
   archive: (path: string) => call<{ entries: ArchiveEntry[] | null }>("GET", V + "/fs/archive?" + q({ path })),
   compress: (paths: string[], dst: string, name: string) => call<{ task: number }>("POST", V + "/fs/compress", { paths, dst, name }),
   decompress: (path: string, dst: string, new_dir: boolean, conflict: Conflict) => call<{ task: number }>("POST", V + "/fs/decompress", { path, dst, new_dir, conflict }),
-  search: (qs: string, scope: string) => call<{ hits: SearchHit[] | null; indexed: boolean }>("GET", V + "/fs/search?" + q({ q: qs, scope })),
+  search: (params: Record<string, string>) => call<SearchReply>("GET", V + "/fs/search?" + q(params)),
   usage: (path: string, dir: string) => call<{ report: SpaceReport | null; task: number }>("GET", V + "/fs/usage?" + q({ path, dir })),
   usageStart: (path: string, fresh: boolean) => call<{ task: number }>("POST", V + "/fs/usage", { path, fresh }),
   photos: (path: string, o: { gen?: number; seq?: number; refresh?: boolean }) => call<PhotosReply>("GET", V + "/fs/photos?" + q({ path, ...(o.gen ? { gen: String(o.gen), seq: String(o.seq ?? 0) } : {}), ...(o.refresh ? { refresh: "1" } : {}) })),
@@ -473,6 +500,7 @@ export const api = {
   shares: (all = false) => call<Share[] | null>("GET", V + "/shares" + (all ? "?all=1" : "")),
   createShare: (s: ShareInput) => call<Share>("POST", V + "/shares", s),
   updateShare: (id: string, s: ShareInput) => call<Share>("PUT", V + "/shares/" + encodeURIComponent(id), s),
+  shareVisits: (id: string) => call<ShareVisits>("GET", V + "/shares/" + encodeURIComponent(id) + "/visits"),
   receiveLinks: (all = false) => call<{ items: ReceiveLink[] }>("GET", V + "/receive-links" + (all ? "?all=1" : "")),
   saveReceive: (id: string, v: ReceiveInput) => call<ReceiveLink>(id ? "PUT" : "POST", V + "/receive-links" + (id ? "/" + encodeURIComponent(id) : ""), v),
   deleteReceive: (id: string) => call<unknown>("DELETE", V + "/receive-links/" + encodeURIComponent(id)),

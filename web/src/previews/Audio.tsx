@@ -37,7 +37,7 @@ const coverNames = ["cover", "folder", "front", "album"];
 
 const title = (name: string) => baseOf(name);
 
-export default function Audio({ item, path, dir, url, siblings, urlOf, open, inFiles }: PreviewProps) {
+export default function Audio({ item, path, dir, url, siblings, urlOf, open, inFiles, progress }: PreviewProps) {
   const t = useT();
   const { queue, at, playing, failed, vol, muted } = usePlayer();
   const { time, dur } = useClock();
@@ -51,14 +51,14 @@ export default function Audio({ item, path, dir, url, siblings, urlOf, open, inF
     const whole = coverNames.map((n) => imgs.find((it) => baseOf(it.name).toLowerCase() === n && extOf(it.name) !== "webp")?.name).find(Boolean);
     return sameKind(siblings, (it) => hasExt(it, audioExts)).map((p): Track => {
       const pic = same.get(baseOf(p.name).toLowerCase()) ?? whole;
-      return { path: dir.replace(/\/$/, "") + "/" + p.name, name: p.name, title: title(p.name), dir, url: urlOf(p.name), cover: pic && urlOf(pic), inFiles };
+      return { path: dir.replace(/\/$/, "") + "/" + p.name, name: p.name, title: title(p.name), dir, url: urlOf(p.name), cover: pic && urlOf(pic), inFiles, progress };
     });
   }, [siblings, dir]);
   const idx = tracks.findIndex((p) => p.name === item.name);
   const cover = tracks[idx]?.cover;
 
   // 打开就放；从播放条点回来时接着放，不从头开始。一首放完换到下一首时，预览跟着换。
-  useEffect(() => { play(idx >= 0 ? tracks : [{ path, name: item.name, title: title(item.name), dir, url }], Math.max(0, idx)); return attach("view"); }, []);
+  useEffect(() => { play(idx >= 0 ? tracks : [{ path, name: item.name, title: title(item.name), dir, url, progress }], Math.max(0, idx)); return attach("view"); }, []);
   const cur = queue[at];
   useEffect(() => { if (cur && cur.path !== path && cur.dir === dir && tracks.some((x) => x.path === cur.path)) open(cur.name); }, [cur?.path]);
 

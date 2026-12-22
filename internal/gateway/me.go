@@ -307,7 +307,7 @@ func (s *Server) handleGetProgress(w http.ResponseWriter, r *http.Request, u *au
 	if err != nil {
 		return err
 	}
-	sec, ok := s.Auth.Progress(u.ID, g)
+	sec, ok := s.Personal.Progress(u.ID, g)
 	if !ok {
 		return writeJSON(w, map[string]any{"seconds": nil})
 	}
@@ -317,7 +317,8 @@ func (s *Server) handleGetProgress(w http.ResponseWriter, r *http.Request, u *au
 func (s *Server) handleSetProgress(w http.ResponseWriter, r *http.Request, u *auth.User) error {
 	var in struct {
 		Path    string  `json:"path"`
-		Seconds float64 `json:"seconds"`
+		Seconds float64 `json:"seconds"` // 视频、音频是秒，分页的文档是页码
+		Total   float64 `json:"total"`   // 总长；不知道时不给
 	}
 	if err := readJSON(r, &in); err != nil {
 		return err
@@ -326,7 +327,7 @@ func (s *Server) handleSetProgress(w http.ResponseWriter, r *http.Request, u *au
 	if err != nil {
 		return err
 	}
-	if err := s.Auth.SetProgress(u.ID, g, in.Seconds); err != nil {
+	if err := s.Personal.SetProgress(u.ID, g, in.Seconds, in.Total); err != nil {
 		return badRequest(err.Error())
 	}
 	return writeJSON(w, map[string]bool{"ok": true})

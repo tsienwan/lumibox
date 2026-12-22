@@ -4,6 +4,8 @@
 import { useSyncExternalStore } from "react";
 import { t } from "./i18n";
 import { toast } from "./components/ui";
+import { fmtDur } from "./previews/util";
+import type { PreviewProps } from "./previews/types";
 
 export interface Track {
   /** 完整路径，同一首歌的标识 */
@@ -11,6 +13,8 @@ export interface Track {
   name: string; title: string; dir: string; url: string; cover?: string;
   /** 在文件页里能找到（不是压缩包里的），点播放条能回到它 */
   inFiles?: boolean;
+  /** 听到哪里了；没有就不记 */
+  progress?: PreviewProps["progress"];
 }
 export type PlayMode = "all" | "one" | "shuffle" | "off";
 export const playModes: PlayMode[] = ["all", "one", "shuffle", "off"];
@@ -29,6 +33,8 @@ const keep = () => { try { localStorage.setItem(store, JSON.stringify({ mode: st
 let el: HTMLAudioElement | null = null;
 let order: number[] = []; // 随机播放的顺序，放完一轮再重新洗
 let fails = 0; // 连着几首放不了
+let loaded: Track | undefined; // 元素里现在是哪一首
+let saved = -1, savedAt = 0; // 上次记到哪里、什么时候记的
 let bars = 0, views = 0; // 播放条、音频预览各有几个开着
 
 export const current = (): Track | undefined => state.queue[state.at];
@@ -39,16 +45,18 @@ function audio(): HTMLAudioElement {
   a.preload = "metadata";
   a.volume = state.vol;
   a.addEventListener("play", () => { set({ playing: true, failed: false }); session(); });
-  a.addEventListener("pause", () => set({ playing: false }));
+  a.addEventListener("pause", () => { set({ playing: false }); savePos(); });
   a.addEventListener("playing", () => { fails = 0; });
   for (const k of ["timeupdate", "durationchange", "loadedmetadata", "seeked"]) a.addEventListener(k, tick);
   for (const k of ["durationchange", "seeked", "ratechange"]) a.addEventListener(k, position);
+  a.addEventListener("loadedmetadata", resume);
+  a.addEventListener("timeupdate", () => { if (!a.paused && performance.now() - savedAt > 10_000) savePos(); });
   a.addEventListener("ended", () => { if (state.mode === "one") { a.currentTime = 0; void a.play().catch(() => {}); } else step(1, true); });
   a.addEventListener("error", () => {
     if (!a.getAttribute("src")) return;
     // 放久了，地址里的签名会过期；登录着的话不带签名也能取。
     const q = a.src.indexOf("?");
-    if (q > 0 && /[?&]s=/.test(a.src)) { a.src = a.src.slice(0, q); void a.play().catch(() => {}); return; }
+    if (q > 0 && /[?&]s=/.test(a.src)) { const s = a.currentTime; a.src = a.src.slice(0, q); a.currentTime = s; void a.play().catch(() => {}); return; }
     set({ failed: true, playing: false });
     if (views) return; // 预览开着，那里会说明
     if (++fails < Math.min(3, state.queue.length)) step(1, true);
@@ -61,12 +69,38 @@ function audio(): HTMLAudioElement {
 
 function load(at: number) {
   const a = audio();
+  savePos();
+  loaded = state.queue[at]; saved = -1; savedAt = performance.now();
   clock = { time: 0, dur: 0 };
   set({ at, failed: false });
   a.src = state.queue[at].url;
   a.play().catch(() => set({ playing: false })); // 浏览器不让自动放时停在开头，点一下就行
   session();
   ticks.forEach((f) => f());
+}
+
+// ---- 续播 ----
+
+/** 这么长的音频（有声书、播客）才记听到哪里了；一首歌从头放。 */
+const longAudio = 600;
+const isLong = (a: HTMLAudioElement) => isFinite(a.duration) && a.duration >= longAudio;
+
+/** 放的时候每 10 秒记一次，暂停、换一首、停掉时也记。听完了记 0。 */
+function savePos() {
+  const a = el;
+  if (!a || !loaded?.progress || !isLong(a) || a.currentTime < 5 || Math.abs(a.currentTime - saved) < 1) return;
+  saved = a.currentTime; savedAt = performance.now();
+  loaded.progress.set(loaded.path, a.duration - saved < 15 ? 0 : saved, a.duration);
+}
+
+function resume() {
+  const a = el!, c = loaded;
+  if (!c?.progress || !isLong(a)) return;
+  c.progress.get(c.path).then((s) => {
+    if (loaded !== c || !s || s < 5 || s > a.duration - 15 || a.currentTime > 5) return;
+    a.currentTime = s;
+    toast(t("从 {time} 继续播放", { time: fmtDur(s) }));
+  }, () => { /* 取不到就从头放 */ });
 }
 
 function shuffle(first: number) {
@@ -104,6 +138,8 @@ export function setMode(mode: PlayMode) { if (mode === "shuffle" && state.at >= 
 export function setVolume(vol: number, muted = false) { set({ vol, muted }); audio().volume = vol; audio().muted = muted; keep(); }
 
 export function stop() {
+  savePos();
+  loaded = undefined;
   if (el) { el.pause(); el.removeAttribute("src"); el.load(); }
   fails = 0;
   if (state.queue.length) set({ queue: [], at: -1, playing: false, failed: false });

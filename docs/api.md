@@ -36,7 +36,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/boot` | `{needs_setup, site:{title,welcome,logo}, guest:bool, passkey:bool, oidc:[{id,name}], user?, version?, restore_pending?, origins?}`；`user` 和 `version` 只在登录后出现，`origins`（对外地址和备用地址）只给管理员 |
+| GET | `/boot` | `{needs_setup, site:{title,welcome,logo}, guest:bool, passkey:bool, oidc:[{id,name}], user?, version?, recent?, restore_pending?, origins?}`；`user`、`version` 和 `recent`（本人有没有开着“最近”）只在登录后出现，`origins`（对外地址和备用地址）只给管理员 |
 | GET | `/site/logo?v=` | 站点标志 PNG（不要求登录）；`v` 取 `/boot` 里的 `site.logo`（更新时间），为 0 表示用默认标志、此时返回 404 |
 | POST | `/setup` | `{token,name,password}` → `{user}`，同时登录 |
 | POST | `/auth/login` | `{name,password,remember}` → `{user}`；绑定了动态码时返回 `{ticket}`（没有 user）。`remember` 是“保持登录”：不勾时 cookie 不带有效期，关掉浏览器就退出，闲置时长最多 12 小时 |
@@ -76,9 +76,19 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | DELETE | `/me/sessions/{id}` | 让这个设备退出 |
 | POST | `/me/sessions/revoke-others` | 除当前设备外全部退出 → `{revoked}` |
 | GET | `/me/progress?path=` | → `{seconds}`（没有记录时 `seconds` 为 null） |
-| PUT | `/me/progress` | `{path, seconds}` |
+| PUT | `/me/progress` | `{path, seconds, total?}`：看到哪里了。视频、音频是秒，分页的文档是页码；`seconds` 为 0 表示看完了，去掉记录 |
+| GET | `/me/recent` | 最近 → `{on, continue:[{path,name,pos,total,at}], opened:[{path,name,is_dir,at}], added:[{dir,at,from,n,items:[{path,name,is_dir,at}]}]}`。`added` 按目录合成一条，`n` 是几项，`items` 是最近的几个，`from`、`at` 是最早和最近一项的时间；`on` 为 false 表示本人关掉了 |
+| POST | `/me/recent` | `{path}` 记下打开了一个文件；关掉了“最近”时不记 |
+| POST | `/me/recent/remove` | `{kind:"continue"或"opened", paths:[…]}`，或 `{kind:"added", dir, from, at}` 去掉一条 → 同 GET |
+| DELETE | `/me/recent` | 全部清除，连同看到哪里了 → 同 GET |
+| PUT | `/me/recent` | `{on}` 打开或关掉；关掉时已有的记录清掉，看到哪里了留着 |
+| GET | `/me/favorites` | 收藏 → `{items:[{id,path,name,is_dir,state}]}`，按本人排的顺序。`state`：`ok`；`missing` 原来的位置没有了；`denied` 没有权限，`path` 是上一次看到的位置；`locked` 在锁着的加密库或没输过密码的目录里，`path` 是要去解锁的那个目录 |
+| POST | `/me/favorites` | `{paths:[…]}` 加到最后面（已经收藏的不动；一共最多 200 项）→ 同上 |
+| POST | `/me/favorites/remove` | `{ids:[…]}` → 同上 |
+| PUT | `/me/favorites/order` | `{ids:[…]}` 按这个顺序排，没提到的排在后面 → 同上 |
 | PUT | `/me/avatar` | 请求体是图片（PNG、JPEG、GIF，不超过 1 MiB）→ `{avatar}`（更新时间）。服务器居中裁成 256×256 并重新编码成 PNG |
 | DELETE | `/me/avatar` | 移除头像 |
+| GET | `/manifest` | 装到主屏幕用的应用说明（要求登录，用 Cookie）：站点名、图标、启动画面颜色和系统分享的登记 |
 | GET | `/avatars/{id}?v=` | 头像 PNG（要求登录）；`v` 取 `/boot` 或用户列表里的 `avatar`，为 0 表示没有头像 |
 
 ## 文件（访客可用）
@@ -114,7 +124,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | GET | `/fs/archive?path=` | **令牌**。压缩包目录 → `{entries:[{path,size,mtime,is_dir}]}` |
 | POST | `/fs/compress` | **令牌**。`{paths:[路径], dst, name}` → `{task}`。压缩成 zip 存到 `dst`；`name` 没有 `.zip` 时补上，同名的加编号 |
 | POST | `/fs/decompress` | **令牌**。`{path, dst, new_dir, conflict}` → `{task}` |
-| GET | `/fs/search?q=&scope=/路径` | **令牌**。→ `{hits:[{path,name,is_dir,size,mtime}], indexed}` |
+| GET | `/fs/search?q=&scope=/路径` | **令牌**。可以加条件：`type`（逗号隔开的 image、video、audio、doc、archive、other、dir）、`min`（含）和 `max`（不含）是字节数、`after`（含）和 `before`（不含）是秒级时间戳、`sort`（time、size、name，不写是按相关度）、`limit`（最多 300）。`q` 和条件至少给一个。→ `{hits:[{path,name,is_dir,size,mtime,sign,mount}], more, dirs:{目录:{write,perms,delete}}, trash_days, indexed}`；`mtime` 是秒（0 表示不知道），`more` 表示没列完，`dirs` 是结果所在的每个目录里能做什么 |
 | GET | `/fs/photo?path=` | 一张照片或一段视频里记录的拍摄信息：`{taken, zone, make, model, lens, f_number, exposure, bias, iso, focal, focal_35, width, height, gps:{lat,lon,alt}}`，没有的项不出现，认不出格式时是 `{}`。`taken` 是当地的钟点（`2006-01-02T15:04:05`），`zone` 为 `Z` 时是世界时。权限和下载一样；访客拿不到 `gps` |
 | GET | `/fs/photos?path=&refresh=` | 登录用户。照片视图：目录和它的子目录里的图片和视频，`{gen, seq, scanning, reading, at, failed, more, dirs, delete, items}`。`items` 每项是 `[目录序号, 文件名, 大小, 修改时间, 拍摄时间, 拍摄时间是不是当地的钟点]`（现在看不到的是 `0`），`delete` 是每个目录的删除方式，`reading` 是还有几个没读拍摄时间。内容还没出来时没有 `items`。`refresh=1` 重新列一遍 |
 | GET | `/fs/photos?path=&gen=&seq=` | 带着上次的 `gen` 和 `seq` 来问：内容没换时只给新读到的 `taken`：`[[第几项, 拍摄时间, 是不是当地的钟点]]` |
@@ -142,7 +152,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | `POST /api/v1/fs/zip` | **令牌**。打包下载的第一步：`{paths:[路径]}`（最多 1000 项）→ `{url, name, files, size, skipped}`。服务器按当前权限把要打包的内容走一遍：选中的项本身看不见、被隐藏、不能读，或者它所在的目录、它自己（目录时）设了密码没解锁，整个请求失败（403，没解锁时 `code` 为 `password_required`）；往下走时，隐藏的和看不见的项直接略过，没有下载权限的文件和没解锁的密码目录不打进包里，计入 `skipped`。超过 10000 个文件和目录，或者文件总大小超过 20 GiB 时返回 413，`code` 为 `too_large`。`url` 5 分钟内有效，只给同一个用户（或访客）用 |
 | `GET /api/v1/fs/zip/{id}` | **令牌**。打包下载的第二步：用同一个身份重新判定一遍，然后边读边写 zip（`application/zip`，作为附件下载）。目录在包里以 `/` 结尾；小于 16 MiB 且不是已压缩格式的文件用 Deflate 压缩，其余原样存入。个别文件打不开时跳过，并在包末尾附上 `未能打包的文件.txt`；读到一半出错或客户端断开时中断连接 |
 | `GET /vd/<路径>?v=<版本编号>` | 文件的一个历史版本，权限和 `/fs/versions` 一样，总是由服务器代理（支持 Range）。`?download=1` 强制下载 |
-| `GET /sd/<分享编号>/<分享内路径>` | 分享里的下载 |
+| `GET /sd/<分享编号>/<分享内路径>` | 分享里的下载；`download=1` 当作附件，`thumb=1` 是图片的缩略图 |
 | `/dav/…` | WebDAV（用户名 + 应用密码）。和 API 令牌一样只能走 HTTPS：明文连接上一律返回 403，并且不要求认证（客户端不会弹框让人把密码填进明文连接） |
 
 ## 任务（登录）
@@ -161,6 +171,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | --- | --- | --- |
 | GET | `/shares?all=1` | **令牌**。自己的分享（管理员加 `all=1`）：`[{id,creator,paths,has_password,expires_at,max_access,accessed,allow_download,allow_preview,proxy,remark,disabled,created_at,valid}]` |
 | POST | `/shares` | **令牌**。`{id?, paths, password?, expires_at, max_access, allow_download, allow_preview, proxy, remark}` → 分享；`password` 不传或为 null 表示不设 |
+| GET | `/shares/{id}/visits` | **令牌**。访问记录，只有创建的人和管理员能看 → `{items:[{at,ip,from,action,path}], days:[{day,visits,downloads}], today, keep}`；`from` 是 self（本机）、lan（局域网）、wan（外网），`action` 是 open、view、download，`path` 是分享内的路径；`days` 只有有人来过的日子，`keep` 是保留天数（0 表示不清理） |
 | PUT | `/shares/{id}` | **令牌**。同上；`password` 为 null 表示不修改，空字符串表示去掉 |
 | DELETE | `/shares/{id}` | **令牌**。|
 | GET | `/s/{id}` | 公开：`{id, has_password, unlocked, expires_at, allow_download, allow_preview, creator, title}`，失效时 404 |

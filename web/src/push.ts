@@ -50,7 +50,7 @@ export async function subscribe(key: () => Promise<string>, fresh: boolean): Pro
   const bad = pushProblem();
   if (bad) throw new Error(bad);
   if (await Notification.requestPermission() !== "granted") throw new Error(t("没有允许通知，推送没有开启。"));
-  await navigator.serviceWorker.register("/sw.js");
+  await navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" });
   const reg = await navigator.serviceWorker.ready;
   const want = unb64(await key());
   let sub = await reg.pushManager.getSubscription();

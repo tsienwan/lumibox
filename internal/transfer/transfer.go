@@ -170,7 +170,7 @@ func (s *Service) runCopy(ctx context.Context, h *task.Handle, move bool) error 
 					return vfs.ErrSkipDir
 				}
 				h.AddDone(1, 0)
-			} else if _, err := s.copyFile(ctx, h, u, cur, dstDir, name, p.Conflict); err != nil {
+			} else if _, _, err := s.copyFile(ctx, h, u, cur, dstDir, name, p.Conflict); err != nil {
 				h.Fail(cur, err)
 			} else {
 				h.AddDone(1, 0)
@@ -227,7 +227,7 @@ func (s *Service) moveOne(ctx context.Context, h *task.Handle, u *auth.User, src
 			h.AddDone(1, 0)
 			return nil
 		}
-		skipped, err := s.copyFile(ctx, h, u, cur, dstDir, name, conflict)
+		name, skipped, err := s.copyFile(ctx, h, u, cur, dstDir, name, conflict)
 		switch {
 		case err != nil:
 			h.Fail(cur, err)
@@ -238,6 +238,7 @@ func (s *Service) moveOne(ctx context.Context, h *task.Handle, u *auth.User, src
 			if err := s.FS.Remove(ctx, cur); err != nil {
 				h.Fail(cur, fmt.Errorf("已经复制过去，但删除源文件失败：%w", err))
 			} else {
+				s.FS.Moved(cur, path.Join(dstDir, name))
 				h.AddDone(1, 0)
 			}
 		}
@@ -260,6 +261,8 @@ func (s *Service) moveOne(ctx context.Context, h *task.Handle, u *auth.User, src
 	if it, err := s.FS.Stat(ctx, src); err == nil && it.IsDir {
 		if err := s.FS.Remove(ctx, src); err != nil {
 			h.Fail(src, fmt.Errorf("文件都已移走，但删除源目录失败：%w", err))
+		} else {
+			s.FS.Moved(src, target)
 		}
 	}
 }
@@ -294,8 +297,8 @@ func (s *Service) mkdirChecked(ctx context.Context, u *auth.User, dir, name stri
 	return nil
 }
 
-// copyFile 复制一个文件；skipped 表示目标已有同名文件、按“跳过”没有复制。
-func (s *Service) copyFile(ctx context.Context, h *task.Handle, u *auth.User, src, dstDir, name, conflict string) (skipped bool, err error) {
+// copyFile 复制一个文件，返回它在目标里的名字（同名时可能改过）；skipped 表示目标已有同名文件、按“跳过”没有复制。
+func (s *Service) copyFile(ctx context.Context, h *task.Handle, u *auth.User, src, dstDir, name, conflict string) (as string, skipped bool, err error) {
 	overwrite := false
 	if _, err := s.FS.Stat(ctx, path.Join(dstDir, name)); err == nil {
 		switch conflict {
@@ -304,28 +307,28 @@ func (s *Service) copyFile(ctx context.Context, h *task.Handle, u *auth.User, sr
 		case ConflictRename:
 			name = s.freeName(ctx, dstDir, name)
 		default:
-			return true, nil
+			return name, true, nil
 		}
 	}
 	if err := s.checkTarget(u, path.Join(dstDir, name), overwrite); err != nil {
-		return false, err
+		return name, false, err
 	}
 	// 同一存储内先试驱动自己的复制（不经过服务器）。
 	if !overwrite && path.Base(src) == name {
 		if _, err := s.FS.CopyWithin(ctx, src, dstDir); err == nil {
-			return false, nil
+			return name, false, nil
 		} else if !errors.Is(err, driver.ErrNotSupported) {
-			return false, err
+			return name, false, err
 		}
 	}
 	rc, size, mtime, err := s.FS.OpenReader(ctx, src)
 	if err != nil {
-		return false, err
+		return name, false, err
 	}
 	defer rc.Close()
 	_, err = s.FS.Put(ctx, dstDir, driver.Upload{Name: name, Size: size, ModTime: mtime, Overwrite: overwrite,
 		Reader: &counter{r: rc, add: h.Bytes()}})
-	return false, err
+	return name, false, err
 }
 
 type counter struct {

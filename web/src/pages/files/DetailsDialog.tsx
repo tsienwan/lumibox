@@ -1,17 +1,18 @@
 // 右键“详情”：一项的名称、类型、位置、大小、修改时间；文件再带上存储给的校验值，挂载点带上存储类型和状态。
 // 管理员看挂载点时，底部可以直接去编辑存储或更换图标。
 import { useEffect, useState, type ReactNode } from "react";
-import { Copy, Hash, ImagePlus, Settings2 } from "lucide-react";
+import { Copy, Hash, ImagePlus, Settings2, Star } from "lucide-react";
 import { api, type FileHashes, type Item } from "../../api";
 import { useT } from "../../i18n";
 import { join } from "../../paths";
+import { isFavorite, toggleFavorites, useFavorites } from "../../favorites";
 import { FileIcon, kindLabel } from "../../fileicon";
 import { Modal, copyText, fmtSize, fmtTime, toastErr } from "../../components/ui";
 import { useTask } from "./cleanup";
 import { VersionList } from "./VersionList";
 
-export function DetailsDialog({ dir, item, admin, guest, onClose, onEditStorage, onChangeIcon, onChanged }: {
-  dir: string; item: Item; admin: boolean; guest: boolean; onClose: () => void;
+export function DetailsDialog({ dir, item, admin, guest, canFavorite, onClose, onEditStorage, onChangeIcon, onChanged }: {
+  dir: string; item: Item; admin: boolean; guest: boolean; canFavorite?: boolean; onClose: () => void;
   onEditStorage: (path: string) => void; onChangeIcon: (path: string) => void; onChanged: () => void;
 }) {
   const t = useT();
@@ -25,6 +26,7 @@ export function DetailsDialog({ dir, item, admin, guest, onClose, onEditStorage,
     api.stat(full).then((x) => { if (live) setInfo({ ...item, ...x }); }).catch(() => {});
     return () => { live = false; };
   }, [full, rev]);
+  const fav = isFavorite(useFavorites(), full);
   const status = info.status === "ok" || !info.status ? t("正常") : info.status === "disabled" ? t("已停用") : t("出错");
   const rows: [string, ReactNode][] = [
     [t("类型"), kindLabel(info)],
@@ -44,6 +46,8 @@ export function DetailsDialog({ dir, item, admin, guest, onClose, onEditStorage,
       <div className="details-head">
         <FileIcon item={info} size={52} />
         <b className="details-name" title={info.name}>{info.name}</b>
+        {canFavorite && <button type="button" className={"icon-btn details-fav" + (fav ? " on" : "")} aria-pressed={fav} onClick={() => toggleFavorites([full])}
+          aria-label={t("加入收藏")} title={fav ? t("取消收藏") : t("加入收藏")}><Star fill={fav ? "currentColor" : "none"} /></button>}
       </div>
       <dl className="details">
         {rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}

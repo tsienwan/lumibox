@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { api, shareLink, type Share, type ShareInput } from "../api";
 import { useT } from "../i18n";
+import { baseName } from "../paths";
 import { LinkDone, useExpiryField, usePasswordField } from "./LinkFields";
 import { Modal, SwitchRow, toastErr } from "./ui";
 
@@ -37,7 +38,7 @@ export function ShareDialog({ paths, share, onClose, onSaved }: { paths: string[
   };
 
   if (done) {
-    return <LinkDone title={t("分享已创建")} note={t("任何拿到链接的人都能访问，请只发给需要的人。")} link={shareLink(done.share.id)} password={done.password} onClose={onClose} />;
+    return <LinkDone title={t("分享已创建")} note={t("任何拿到链接的人都能访问，请只发给需要的人。")} link={shareLink(done.share.id)} name={baseName(done.share.paths[0]) || done.share.id} password={done.password} onClose={onClose} />;
   }
 
   const target = share?.paths ?? paths;

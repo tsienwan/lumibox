@@ -35,6 +35,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/meta"
 	"github.com/tsienwan/lumibox/internal/notify"
 	"github.com/tsienwan/lumibox/internal/offline"
+	"github.com/tsienwan/lumibox/internal/personal"
 	"github.com/tsienwan/lumibox/internal/receive"
 	"github.com/tsienwan/lumibox/internal/schedule"
 	"github.com/tsienwan/lumibox/internal/search"
@@ -85,6 +86,7 @@ type Deps struct {
 	Traffic  *traffic.Store   // 为空时按数据库自己建一个
 	Notify   *notify.Notifier // 为空时自己建一个
 	Schedule *schedule.Store  // 为空时按数据库自己建一个
+	Personal *personal.Store  // 为空时按数据库自己建一个
 	Secrets  *secrets.Store
 	Log      *slog.Logger
 	Static   fs.FS
@@ -164,6 +166,11 @@ func New(cfg Config, d Deps) *Server {
 	s.Traffic.Zone = s.trafficZone.Load
 	s.Traffic.Flushed = s.checkTraffic
 	d.FS.Flow.Count = s.Traffic.Add
+	s.Activity.Cleaned = func(before time.Time) {
+		if err := s.Shares.CleanLog(before); err != nil {
+			s.Log.Warn("清理过期的分享访问记录失败", "err", err)
+		}
+	}
 	if s.Notify == nil {
 		s.Notify = notify.New(context.Background(), d.Settings, d.Secrets, cfg.PublicURL, d.Log)
 	}
@@ -171,10 +178,15 @@ func New(cfg Config, d Deps) *Server {
 		s.Schedule = schedule.New(d.DB, d.Log)
 	}
 	s.Schedule.Start, s.Schedule.OnError = s.startSchedule, s.scheduleFailed
+	if s.Personal == nil {
+		s.Personal = personal.New(d.DB)
+	}
+	d.FS.OnMoved = s.moved
 	d.Auth.OnLocked = s.notifyLocked
 	d.Tasks.OnDone = func(t task.Done) {
 		s.Schedule.Finish(t)
 		s.notifyTask(t)
+		s.offlineAdded(t)
 	}
 	d.Tasks.Register(kindTrash, 1, s.runEmptyTrash)
 	d.Tasks.Register(kindBackup, 1, s.runBackup)
@@ -186,7 +198,7 @@ func New(cfg Config, d Deps) *Server {
 		d.Transfer.RegisterSync(d.Tasks, s.syncer())
 	}
 	s.dav = &dav.Server{Auth: d.Auth, Access: d.Access, FS: d.FS, Meta: d.Meta, ClientIP: s.clientIP, OnChange: s.changed,
-		Record: func(e activity.Event) { s.Activity.Add(e) },
+		Record: s.record,
 		Failed: func(r *http.Request, name string) { s.loginFailed(r, activity.ViaWebDAV, failApp, name) },
 		Remove: func(ctx context.Context, u *auth.User, p string) (bool, error) {
 			id, err := s.deletePath(ctx, u, p, false)
@@ -220,7 +232,6 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/auth/reauth/passkey", s.api(s.handleReauthPasskey, loggedIn))
 	m.HandleFunc("POST /api/v1/auth/sudo", s.api(s.sudo(s.handleSudoCheck), loggedIn))
 	m.HandleFunc("GET /theme.css", s.handleThemeCSS)
-	m.HandleFunc("GET /manifest.webmanifest", s.handleManifest)
 
 	// 个人设置
 	m.HandleFunc("GET /api/v1/me", s.api(s.handleMe, loggedIn))
@@ -241,9 +252,19 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/me/sessions/revoke-others", s.api(s.logged("auth.session_revoke", s.handleSessionRevokeOthers), loggedIn))
 	m.HandleFunc("GET /api/v1/me/progress", s.api(s.handleGetProgress, loggedIn))
 	m.HandleFunc("PUT /api/v1/me/progress", s.api(s.handleSetProgress, loggedIn))
+	m.HandleFunc("GET /api/v1/me/recent", s.api(s.handleRecent, loggedIn))
+	m.HandleFunc("POST /api/v1/me/recent", s.api(s.handleOpened, loggedIn))
+	m.HandleFunc("POST /api/v1/me/recent/remove", s.api(s.handleRecentRemove, loggedIn))
+	m.HandleFunc("PUT /api/v1/me/recent", s.api(s.handleRecentSet, loggedIn))
+	m.HandleFunc("DELETE /api/v1/me/recent", s.api(s.handleRecentClear, loggedIn))
+	m.HandleFunc("GET /api/v1/me/favorites", s.api(s.handleFavorites, loggedIn))
+	m.HandleFunc("POST /api/v1/me/favorites", s.api(s.handleFavoriteAdd, loggedIn))
+	m.HandleFunc("POST /api/v1/me/favorites/remove", s.api(s.handleFavoriteRemove, loggedIn))
+	m.HandleFunc("PUT /api/v1/me/favorites/order", s.api(s.handleFavoriteOrder, loggedIn))
 	m.HandleFunc("PUT /api/v1/me/avatar", s.api(s.handleAvatarSet, loggedIn))
 	m.HandleFunc("DELETE /api/v1/me/avatar", s.api(s.handleAvatarDelete, loggedIn))
 	m.HandleFunc("GET /api/v1/avatars/{id}", s.api(s.handleAvatarGet, loggedIn))
+	m.HandleFunc("GET /api/v1/manifest", s.api(s.handleManifest, loggedIn))
 	m.HandleFunc("GET /api/v1/site/logo", s.api(s.handleLogoGet, anyone))
 	m.HandleFunc("PUT /api/v1/admin/site/logo", s.api(s.logged("setting.save", s.handleLogoSet), adminOnly))
 	m.HandleFunc("DELETE /api/v1/admin/site/logo", s.api(s.logged("setting.save", s.handleLogoDelete), adminOnly))
@@ -316,6 +337,7 @@ func (s *Server) routes() {
 	// 分享
 	m.HandleFunc("GET /api/v1/shares", s.apiT(s.handleShares, loggedIn, withToken))
 	m.HandleFunc("POST /api/v1/shares", s.apiT(s.logged("share.create", s.handleShareCreate), loggedIn, withToken))
+	m.HandleFunc("GET /api/v1/shares/{id}/visits", s.apiT(s.handleShareVisits, loggedIn, withToken))
 	m.HandleFunc("PUT /api/v1/shares/{id}", s.apiT(s.logged("share.update", s.handleShareUpdate), loggedIn, withToken))
 	m.HandleFunc("DELETE /api/v1/shares/{id}", s.apiT(s.logged("share.delete", s.handleShareDelete), loggedIn, withToken))
 	m.HandleFunc("GET /api/v1/s/{id}", s.api(s.handleShareInfo, anyone))
@@ -755,25 +777,12 @@ func (s *Server) handleThemeCSS(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, s.Settings.Site().CustomCSS)
 }
 
-// handleManifest 说明这个网站可以加到主屏幕、像应用一样打开：iPhone 上这样才能收推送。
-// 名字是站点名，图标和浏览器标签上的一样。
-func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
-	name, icon := s.Settings.Site().Title, "/apple-touch-icon.png"
-	if name == "" { // 不登录也能拿到这份说明，所以没设站点名时写域名，不写程序名
-		if name, _, _ = net.SplitHostPort(r.Host); name == "" {
-			name = r.Host
-		}
-	}
-	if v := s.Settings.LogoVersion(); v > 0 {
-		icon = "/api/v1/site/logo?v=" + strconv.FormatInt(v, 36)
-	}
-	w.Header().Set("Content-Type", "application/manifest+json")
-	w.Header().Set("Cache-Control", "no-cache")
-	json.NewEncoder(w).Encode(map[string]any{"name": name, "short_name": name, "start_url": "/", "scope": "/", "display": "standalone",
-		"icons": []map[string]string{{"src": icon, "sizes": "180x180", "type": "image/png"}}})
-}
-
 func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
+	// 手机系统分享来的文件本该由浏览器里的 service worker 接住；它不在时会发到这里，不收，让页面说明一下。
+	if r.Method == http.MethodPost && r.URL.Path == shareInPath {
+		http.Redirect(w, r, shareInPath, http.StatusSeeOther)
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -791,7 +800,7 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 				// 文件名带内容哈希，内容变了地址就变，可以一直缓存。
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 			} else if p == "sw.js" {
-				w.Header().Set("Cache-Control", "no-cache") // 收推送的后台脚本，换版本要马上更新
+				w.Header().Set("Cache-Control", "no-cache") // 收推送、接手机分享的后台脚本，换版本要马上更新
 			} else {
 				// 图标这类不带哈希的文件：缓存一天，换版本后最多晚一天更新。
 				w.Header().Set("Cache-Control", "public, max-age=86400")

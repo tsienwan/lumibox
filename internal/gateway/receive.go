@@ -360,6 +360,7 @@ func (s *Server) handleReceiveComplete(w http.ResponseWriter, r *http.Request, _
 	}
 	e := note(r)
 	e.Via, e.Targets = activity.ViaShare, []string{path.Join(ses.dir, it.Name)}
+	s.added(l.CreatorID, e.Targets[0], false)
 	s.received.add(l, ses.size, s.notifyReceived)
 	return writeJSON(w, map[string]bool{"ok": true})
 }

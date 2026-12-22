@@ -1,7 +1,8 @@
 // 分享和收文件链接共用的两项设置：密码、有效期；和建好之后显示链接的弹窗。
 import { useState, type ReactNode } from "react";
-import { CircleCheck, Dices, Link2 } from "lucide-react";
+import { CircleCheck, Dices, Link2, QrCode } from "lucide-react";
 import { useT } from "../i18n";
+import { QRDialog } from "./QR";
 import { CopyField, Modal, Pills, copyText } from "./ui";
 
 function randomPassword(): string {
@@ -64,8 +65,10 @@ export function useExpiryField(at?: number): { value: () => number; ok: boolean;
 }
 
 /** 链接建好了：显示链接和密码。 */
-export function LinkDone({ title, note, link, password, onClose }: { title: string; note: string; link: string; password: string; onClose: () => void }) {
+/** name 是二维码存成图片时的文件名。 */
+export function LinkDone({ title, note, link, name, password, onClose }: { title: string; note: string; link: string; name: string; password: string; onClose: () => void }) {
   const t = useT();
+  const [qr, setQR] = useState(false);
   const both = password ? t("链接：{link}", { link }) + "\n" + t("密码：{pwd}", { pwd: password }) : link;
   return (
     <Modal title={title} onClose={onClose} foot={<>
@@ -73,8 +76,9 @@ export function LinkDone({ title, note, link, password, onClose }: { title: stri
       <button className="btn primary" onClick={onClose}>{t("完成")}</button>
     </>}>
       <div className="note ok"><CircleCheck /><span>{note}</span></div>
-      <div className="field"><span className="label">{t("链接")}</span><CopyField value={link} label={t("链接")} /></div>
+      <div className="field"><span className="label">{t("链接")}</span><CopyField value={link} label={t("链接")}><button type="button" className="icon-btn" onClick={() => setQR(true)} aria-label={t("二维码")} title={t("二维码")}><QrCode /></button></CopyField></div>
       {password && <div className="field"><span className="label">{t("密码")}</span><CopyField value={password} label={t("密码")} /></div>}
+      {qr && <QRDialog link={link} name={name} locked={!!password} onClose={() => setQR(false)} />}
     </Modal>
   );
 }

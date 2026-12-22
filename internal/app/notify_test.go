@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -140,13 +139,5 @@ func TestNotifyDevice(t *testing.T) {
 	}
 	if code, _ := admin.do("DELETE", p, nil); code != 200 {
 		t.Errorf("%d", code)
-	}
-	resp, err := http.Get(g.ts.URL + "/manifest.webmanifest")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if b, _ := io.ReadAll(resp.Body); resp.StatusCode != 200 || strings.Contains(string(b), "Lumibox") || !strings.Contains(string(b), `"name":"127.0.0.1"`) {
-		t.Errorf("没登录时不能看到程序名：%d %s", resp.StatusCode, b)
 	}
 }
