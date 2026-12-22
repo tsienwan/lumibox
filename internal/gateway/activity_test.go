@@ -31,6 +31,7 @@ var unlogged = map[string]string{
 	"PUT /api/v1/fs/upload/{id}/{index}":       "同上",
 	"DELETE /api/v1/fs/upload/{id}":            "没写完的上传，什么都没留下",
 	"POST /api/v1/fs/zip":                      "打包下载，只读",
+	"POST /api/v1/fs/usage":                    "占用分析，只读",
 	"DELETE /api/v1/tasks/{id}":                "只清理任务列表",
 	"POST /api/v1/tasks/clear":                 "同上",
 	"POST /api/v1/s/{id}/unlock":               "访客输入分享密码，密码不对的会记",

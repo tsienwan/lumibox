@@ -478,6 +478,7 @@ func (s *Server) handleRemove(w http.ResponseWriter, r *http.Request, u *auth.Us
 		}
 	}
 	noteDeleted(e, len(trashed))
+	s.usageDeleted(e.Targets)
 	return writeJSON(w, map[string]any{"failed": failed, "trashed": trashed})
 }
 

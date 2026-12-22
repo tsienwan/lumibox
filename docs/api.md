@@ -112,6 +112,8 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | GET | `/fs/archive?path=` | **令牌**。压缩包目录 → `{entries:[{path,size,mtime,is_dir}]}` |
 | POST | `/fs/decompress` | **令牌**。`{path, dst, new_dir, conflict}` → `{task}` |
 | GET | `/fs/search?q=&scope=/路径` | **令牌**。→ `{hits:[{path,name,is_dir,size,mtime}], indexed}` |
+| POST | `/fs/usage` | 登录用户。占用分析：`{path, fresh}` → `{task}`。`fresh` 为真时不用搜索索引，逐个目录重新读。同一个目录正在统计时返回那个任务 |
+| GET | `/fs/usage?path=&dir=` | 登录用户。上次的结果里 `dir`（不带就是 `path`）这一层：`{report, task}`。没有结果时 `report` 为 null，正在统计时 `task` 不为 0。`report`：`{path, dir, at, indexed, skipped, failed, size, files, own, own_files, dirs:[{name,size,files}], more, top:[{path,size,mtime,delete?}]}`；`own` 是直接放在这一层的文件，`more` 是没列出来的更小的子目录个数，`top` 是整个 `path` 里最大的 100 个文件，`delete` 是删除方式，不能删的没有 |
 | POST | `/fs/offline` | **令牌**。`{urls:[…], dst, tool}` → `{tasks:[id]}`（磁力链、http(s) 地址） |
 | PUT | `/fs/offline/torrent?dst=&tool=&name=` | **令牌**。请求体是 .torrent 文件 → `{task}` |
 | GET | `/fs/offline/tools` | **令牌**。可用的离线下载工具 `[{slug,name}]` |
@@ -133,7 +135,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/tasks?all=1` | **令牌**。自己的任务；管理员加 `all=1` 看全部。`[{id,kind,state,title,done_items,total_items,done_bytes,total_bytes,speed,error,created_at,started_at,finished_at}]`。`state`：waiting / running / succeeded / failed / canceled；`kind`：copy / move / rename / decompress / offline / index |
+| GET | `/tasks?all=1` | **令牌**。自己的任务；管理员加 `all=1` 看全部。`[{id,kind,state,title,done_items,total_items,done_bytes,total_bytes,speed,error,created_at,started_at,finished_at}]`。`state`：waiting / running / succeeded / failed / canceled；`kind`：copy / move / rename / decompress / offline / index / usage |
 | GET | `/tasks/{id}` | **令牌**。同上，多一个 `failures:[{path,error}]` |
 | POST | `/tasks/{id}/cancel` / `/tasks/{id}/retry` | **令牌**。|
 | DELETE | `/tasks/{id}` | **令牌**。删除已结束的任务 |

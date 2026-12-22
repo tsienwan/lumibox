@@ -190,6 +190,20 @@ func (m *Manager) LocksUnder(p string) []string {
 	return out
 }
 
+// MountsUnder 返回挂在 p 下面（不含 p 自己）的存储的路径。
+func (m *Manager) MountsUnder(p string) []string {
+	p = strings.TrimSuffix(Clean(p), "/") + "/"
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []string
+	for _, mt := range m.byID {
+		if len(mt.Path) > len(p) && strings.HasPrefix(mt.Path, p) {
+			out = append(out, mt.Path)
+		}
+	}
+	return out
+}
+
 // backingDirs 返回正常加载的存储报告的、要在列表里隐藏的目录（见 driver.Backed）。
 func (m *Manager) backingDirs() []string {
 	m.mu.RLock()

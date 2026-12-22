@@ -72,6 +72,13 @@ export interface ActivityEvent { id: number; at: number; user_id: number; user: 
 export type SettingsSection = "guest" | "links" | "login" | "tasks" | "index" | "trash" | "activity";
 export type Conflict = "skip" | "overwrite" | "rename";
 export interface ArchiveEntry { path: string; size: number; mtime: string; is_dir: boolean }
+/** 占用分析里 dir 这一层：子目录从大到小；own 是直接放在这一层的文件；top 是整个目录里最大的文件。 */
+export interface SpaceReport {
+  path: string; dir: string; at: number; indexed: boolean; skipped: number; failed: number;
+  size: number; files: number; own: number; own_files: number; more: number;
+  dirs: { name: string; size: number; files: number }[];
+  top: { path: string; size: number; mtime: number; delete?: DeleteMode }[];
+}
 export interface SearchHit { path: string; name: string; is_dir: boolean; size: number; mtime: string }
 export interface Tool { slug: string; name: string }
 
@@ -367,6 +374,8 @@ export const api = {
   archive: (path: string) => call<{ entries: ArchiveEntry[] | null }>("GET", V + "/fs/archive?" + q({ path })),
   decompress: (path: string, dst: string, new_dir: boolean, conflict: Conflict) => call<{ task: number }>("POST", V + "/fs/decompress", { path, dst, new_dir, conflict }),
   search: (qs: string, scope: string) => call<{ hits: SearchHit[] | null; indexed: boolean }>("GET", V + "/fs/search?" + q({ q: qs, scope })),
+  usage: (path: string, dir: string) => call<{ report: SpaceReport | null; task: number }>("GET", V + "/fs/usage?" + q({ path, dir })),
+  usageStart: (path: string, fresh: boolean) => call<{ task: number }>("POST", V + "/fs/usage", { path, fresh }),
   offline: (urls: string[], dst: string, tool: string) => call<{ tasks: number[] }>("POST", V + "/fs/offline", { urls, dst, tool }),
   offlineTorrent: (file: File, dst: string, tool: string) => callRaw<{ task: number }>("PUT", V + "/fs/offline/torrent?" + q({ dst, tool, name: file.name }), file),
   offlineTools: () => call<Tool[] | null>("GET", V + "/fs/offline/tools"),

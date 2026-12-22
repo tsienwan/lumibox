@@ -1349,3 +1349,50 @@ body:has(.m-selbar) .lb-tabbar { visibility: hidden; }
   .rows-btn > .rows-side { grid-column: 2; }
   .rows-btn > .rows-acts, .rows-item.channel > .rows-acts { grid-column: 3; align-self: center; }
 }
+
+/* ---- 占用分析、查重：标题下是路径和合计，中间是列表（高度固定，换一层、换一栏时对话框不跳），底部左边是统计时间 ---- */
+.modal.rep-modal { width: min(720px, 100%); max-width: calc(100vw - 40px); }
+.rep-modal .modal-foot { align-items: center; }
+.rep-state { display: inline-flex; align-items: center; gap: 8px; margin-right: auto; min-width: 0; font-size: 12.5px; }
+.rep-state svg { width: 15px; height: 15px; flex: none; }
+.rep-head { display: flex; align-items: center; gap: 12px; min-height: 32px; margin: 0 0 -4px -10px; }
+.rep-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; flex: 1; }
+.rep-crumbs .sep { width: 14px; height: 14px; flex: none; color: var(--text-3); }
+.rep-crumbs .lb-crumb { display: block; max-width: 180px; border: 0; background: transparent; font: inherit; font-weight: 550; cursor: pointer; }
+.rep-crumbs .lb-crumb.current { font-weight: 650; }
+.rep-crumbs .lb-crumb:disabled { cursor: default; }
+.rep-sum { display: flex; align-items: baseline; gap: 8px; flex: none; }
+.rep-sum b { font-size: 16px; font-weight: 680; }
+.rep-sum .muted { font-size: 12.5px; }
+.rep-body { height: min(430px, calc(100vh - 380px)); min-height: 220px; overflow: auto; margin: 0 -10px; }
+.rep-body > .lb-empty { height: 100%; }
+.rep-list { list-style: none; margin: 0; padding: 0; }
+.rep-list > li { display: flex; align-items: center; gap: 4px; padding-right: 6px; border-radius: 12px; }
+.rep-list > li:hover { background: var(--hover); }
+.rep-row { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 9px 4px 9px 10px; border: 0; border-radius: 12px; background: transparent; color: inherit; font: inherit; text-align: left; }
+button.rep-row { cursor: pointer; }
+.rep-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.rep-row .chev { width: 16px; height: 16px; flex: none; color: var(--text-3); }
+.rep-row.own { padding-right: 32px; }
+.rep-ic { width: 20px; height: 20px; flex: none; color: var(--folder); }
+.own .rep-ic { color: var(--text-3); }
+.rep-bar { display: flex; flex-direction: column; gap: 5px; flex: 1; min-width: 0; }
+.rep-line { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; min-width: 0; font-size: 13.5px; }
+.rep-line.muted { font-size: 12px; }
+.rep-size { flex: none; font-weight: 620; }
+.rep-list > .rep-more { padding: 10px; font-size: 12.5px; }
+.rep-file { min-height: 54px; font-size: 13.5px; }
+.rep-list > .rep-file { gap: 12px; padding-left: 10px; }
+.rep-nocheck { width: 18px; flex: none; }
+.rep-path { font-size: 12.5px; }
+.rep-side { display: flex; flex-direction: column; align-items: flex-end; flex: none; white-space: nowrap; }
+.rep-side b { font-weight: 620; }
+.rep-side .muted { font-size: 12px; }
+.rep-note { display: flex; flex-wrap: wrap; gap: 0 6px; font-size: 12.5px; }
+.link-btn { padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; cursor: pointer; }
+.link-btn:hover { text-decoration: underline; }
+@media (max-width: 860px) {
+  .rep-body { height: calc(100dvh - 400px); }
+  .rep-list > .rep-file { gap: 10px; }
+  .rep-row { min-height: 60px; }
+}

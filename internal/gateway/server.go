@@ -115,6 +115,7 @@ type Server struct {
 	thumbOnce sync.Once    // 第一次要缩略图时才建缓存
 	thumbs    *thumb.Store // 缩略图缓存
 	vaults    vaultLocks   // 加密库的解锁状态
+	reports   reportStore  // 占用分析、查重的结果
 }
 
 // New 创建 HTTP 服务。Static 为空表示前端还没构建。
@@ -156,6 +157,7 @@ func New(cfg Config, d Deps) *Server {
 	}
 	d.Tasks.Register(kindTrash, 1, s.runEmptyTrash)
 	d.Tasks.Register(kindBackup, 1, s.runBackup)
+	d.Tasks.Register(kindUsage, 2, s.runUsage)
 	if d.Transfer != nil {
 		d.Transfer.RegisterSync(d.Tasks, s.syncer())
 	}
@@ -251,6 +253,8 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/fs/video/seg", s.api(s.handleVideoSeg, viewer))
 	m.HandleFunc("POST /api/v1/fs/decompress", s.apiT(s.logged("file.extract", s.handleDecompress), loggedIn, withToken))
 	m.HandleFunc("GET /api/v1/fs/search", s.apiT(s.handleSearch, viewer, withToken))
+	m.HandleFunc("GET /api/v1/fs/usage", s.api(s.handleUsage, loggedIn))
+	m.HandleFunc("POST /api/v1/fs/usage", s.api(s.handleUsageStart, loggedIn))
 	m.HandleFunc("POST /api/v1/fs/offline", s.apiT(s.logged("file.offline", s.handleOffline), loggedIn, withToken))
 	m.HandleFunc("PUT /api/v1/fs/offline/torrent", s.apiT(s.logged("file.offline", s.handleOfflineTorrent), loggedIn, withToken))
 	m.HandleFunc("GET /api/v1/fs/offline/tools", s.apiT(s.handleOfflineTools, loggedIn, withToken))
