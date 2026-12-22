@@ -97,6 +97,19 @@ export interface ShareInput {
 export interface PublicShare {
   id: string; has_password: boolean; unlocked: boolean; expires_at: number; allow_download: boolean; allow_preview: boolean; creator: string; title: string;
 }
+/** 收文件链接，见 internal/receive。 */
+export interface ReceiveInput {
+  path: string; title: string; password?: string | null; expires_at: number;
+  /** 字节数和个数，0 表示不限 */
+  max_size: number; max_files: number; max_total: number; exts: string[]; disabled: boolean;
+}
+export interface ReceiveLink extends Omit<ReceiveInput, "password"> {
+  id: string; creator?: string; has_password: boolean; files: number; bytes: number; last_at: number; created_at: number; valid: boolean; full: boolean;
+}
+/** 上传的人看到的；没输密码之前只有标题。left_* 没有表示不限。 */
+export interface PublicReceive {
+  title: string; has_password: boolean; unlocked: boolean; creator?: string; expires_at?: number; max_size?: number; exts?: string[]; full?: boolean; left_files?: number; left_bytes?: number;
+}
 export interface ShareList { path: string; items: Item[]; readme?: string }
 
 export interface AdminUser { id: number; name: string; role: "admin" | "user"; root: string; disabled: boolean; groups: number[] | null; totp: boolean; passkeys: number; avatar: number; created_at: number }
@@ -266,6 +279,11 @@ export function shareLink(id: string): string {
   return location.origin + "/@s/" + encodeURIComponent(id);
 }
 
+/** 收文件链接的地址。 */
+export function receiveLink(id: string): string {
+  return location.origin + "/@r/" + encodeURIComponent(id);
+}
+
 /** 站点标志地址；v 是更新时间，没有设置（0）时返回空串。 */
 export function logoURL(v?: number): string {
   return v ? V + "/site/logo?v=" + v.toString(36) : "";
@@ -352,7 +370,6 @@ export const api = {
   offline: (urls: string[], dst: string, tool: string) => call<{ tasks: number[] }>("POST", V + "/fs/offline", { urls, dst, tool }),
   offlineTorrent: (file: File, dst: string, tool: string) => callRaw<{ task: number }>("PUT", V + "/fs/offline/torrent?" + q({ dst, tool, name: file.name }), file),
   offlineTools: () => call<Tool[] | null>("GET", V + "/fs/offline/tools"),
-  abortUpload: (id: string) => call<unknown>("DELETE", V + "/fs/upload/" + encodeURIComponent(id)),
 
   // ---- 任务 ----
   tasks: (all = false) => call<Task[] | null>("GET", V + "/tasks" + (all ? "?all=1" : "")),
@@ -366,6 +383,11 @@ export const api = {
   shares: (all = false) => call<Share[] | null>("GET", V + "/shares" + (all ? "?all=1" : "")),
   createShare: (s: ShareInput) => call<Share>("POST", V + "/shares", s),
   updateShare: (id: string, s: ShareInput) => call<Share>("PUT", V + "/shares/" + encodeURIComponent(id), s),
+  receiveLinks: (all = false) => call<{ items: ReceiveLink[] }>("GET", V + "/receive-links" + (all ? "?all=1" : "")),
+  saveReceive: (id: string, v: ReceiveInput) => call<ReceiveLink>(id ? "PUT" : "POST", V + "/receive-links" + (id ? "/" + encodeURIComponent(id) : ""), v),
+  deleteReceive: (id: string) => call<unknown>("DELETE", V + "/receive-links/" + encodeURIComponent(id)),
+  publicReceive: (id: string) => call<PublicReceive>("GET", V + "/r/" + encodeURIComponent(id)),
+  unlockReceive: (id: string, password: string) => call<unknown>("POST", V + "/r/" + encodeURIComponent(id) + "/unlock", { password }),
   deleteShare: (id: string) => call<unknown>("DELETE", V + "/shares/" + encodeURIComponent(id)),
   publicShare: (id: string) => call<PublicShare>("GET", V + "/s/" + encodeURIComponent(id)),
   unlockShare: (id: string, password: string) => call<unknown>("POST", V + "/s/" + encodeURIComponent(id) + "/unlock", { password }),
@@ -497,7 +519,25 @@ function xhrSend(method: string, url: string, body: Blob | null, onProgress: (lo
  *  onProgress 收到的是已经传上去的总字节数。 */
 export function upload(dir: string, file: File, onProgress: (loaded: number) => void, overwrite = false, name = file.name): UploadHandle {
   if (file.size < CHUNK_THRESHOLD) return uploadStream(dir, file, onProgress, overwrite, name);
-  return uploadChunked(dir, file, onProgress, overwrite, name);
+  return uploadChunked(V + "/fs/upload/init", V + "/fs/upload/", { dir, name, size: file.size, mtime: file.lastModified, overwrite }, file, onProgress);
+}
+
+/** 往收文件链接里传一个文件，都走分片：断了能接着传，也不会把半截的文件写进目录。 */
+export function uploadTo(link: string, file: File, onProgress: (loaded: number) => void): UploadHandle {
+  const base = V + "/r/" + encodeURIComponent(link) + "/uploads";
+  return uploadChunked(base, base + "/", { name: file.name, size: file.size, mtime: file.lastModified, visitor: visitor() }, file, onProgress);
+}
+
+let visitorID = "";
+/** 这个浏览器的随机编号：刷新页面后用它接着传自己没传完的文件。 */
+function visitor(): string {
+  const key = "lb-visitor";
+  try { visitorID ||= localStorage.getItem(key) ?? ""; } catch { /* 忽略 */ }
+  if (!visitorID) {
+    visitorID = [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, "0")).join("");
+    try { localStorage.setItem(key, visitorID); } catch { /* 忽略 */ }
+  }
+  return visitorID;
 }
 
 function uploadStream(dir: string, file: File | Blob, onProgress: (loaded: number) => void, overwrite: boolean, name: string): UploadHandle {
@@ -510,16 +550,17 @@ function uploadStream(dir: string, file: File | Blob, onProgress: (loaded: numbe
   return { promise, abort: () => x.abort(), resumable: false };
 }
 
-function uploadChunked(dir: string, file: File, onProgress: (loaded: number) => void, overwrite: boolean, name: string): UploadHandle {
+/** 分片上传。initURL 开始一个会话（body 是请求体），base 加会话编号是这个会话的地址。 */
+function uploadChunked(initURL: string, base: string, body: unknown, file: File, onProgress: (loaded: number) => void): UploadHandle {
   let stopped = false;
   let cancel = false;
   let sessionId = "";
+  const url = () => base + encodeURIComponent(sessionId);
+  const giveUp = () => { call<unknown>("DELETE", url()).catch(() => { /* 会话本来就会过期 */ }); };
   const inflight = new Set<() => void>();
 
   const run = async (): Promise<Item> => {
-    const init = await call<{ id: string; chunk_size: number; received: number[] | null }>("POST", V + "/fs/upload/init", {
-      dir, name, size: file.size, mtime: file.lastModified, overwrite,
-    });
+    const init = await call<{ id: string; chunk_size: number; received: number[] | null }>("POST", initURL, body);
     sessionId = init.id;
     if (stopped) throw new ApiError(0, "aborted", t("已取消"));
     const cs = init.chunk_size;
@@ -538,7 +579,7 @@ function uploadChunked(dir: string, file: File, onProgress: (loaded: number) => 
       const blob = file.slice(i * cs, i * cs + sizeOf(i));
       for (let attempt = 0; ; attempt++) {
         if (stopped) throw new ApiError(0, "aborted", t("已取消"));
-        const x = xhrSend("PUT", V + "/fs/upload/" + encodeURIComponent(sessionId) + "/" + i, blob, (l) => { live.set(i, l); report(); });
+        const x = xhrSend("PUT", url() + "/" + i, blob, (l) => { live.set(i, l); report(); });
         inflight.add(x.abort);
         try {
           const r = await x.promise;
@@ -566,18 +607,18 @@ function uploadChunked(dir: string, file: File, onProgress: (loaded: number) => 
       inflight.forEach((f) => f());
       throw e;
     }
-    return call<Item>("POST", V + "/fs/upload/" + encodeURIComponent(sessionId) + "/complete");
+    return call<Item>("POST", url() + "/complete");
   };
 
   const promise = run().catch((e) => {
-    if (cancel && sessionId) api.abortUpload(sessionId).catch(() => { /* 会话本来就会过期 */ });
+    if (cancel && sessionId) giveUp();
     throw e;
   });
   return {
     promise,
     abort: (c = true) => {
       cancel = c;
-      if (stopped) { if (c && sessionId) api.abortUpload(sessionId).catch(() => { /* 忽略 */ }); return; }
+      if (stopped) { if (c && sessionId) giveUp(); return; }
       stopped = true;
       inflight.forEach((f) => f());
     },

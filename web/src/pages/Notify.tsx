@@ -40,6 +40,7 @@ const events = (t: T): Record<string, { label: string; hint?: string }> => ({
   storage: { label: t("存储连不上和恢复"), hint: t("每 10 分钟看一次各个存储的根目录，连着两次不行才通知。") },
   task: { label: t("任务失败"), hint: t("复制、移动、解压、离线下载这些后台任务没有做成。") },
   offline: { label: t("离线下载完成") },
+  receive: { label: t("有人用链接传来了文件"), hint: t("接连传来的合成一条，一分钟没有新的就发。") },
   login: { label: t("有人连着猜密码"), hint: t("同一个地址连着 5 次没有通过验证。") },
 });
 

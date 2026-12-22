@@ -69,10 +69,11 @@ const (
 	failCode     = "code"     // 动态码
 	failPasskey  = "passkey"
 	failOIDC     = "oidc"
-	failToken    = "token"  // API 令牌
-	failApp      = "app"    // 应用密码
-	failFolder   = "folder" // 目录密码
-	failShare    = "share"  // 分享密码
+	failToken    = "token"   // API 令牌
+	failApp      = "app"     // 应用密码
+	failFolder   = "folder"  // 目录密码
+	failShare    = "share"   // 分享密码
+	failReceive  = "receive" // 收文件链接的密码
 )
 
 // noteFailed 记一次没通过的验证（同一个地址连着失败的合成一条）。u 为空表示不知道是谁。

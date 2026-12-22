@@ -13,7 +13,7 @@ type State = "wait" | "run" | "paused" | "ok" | "err" | "canceled";
 /** 目标里已经有同名文件时怎么办：覆盖，或者另起一个名字（“名字 (1).扩展名”）都保留。 */
 export type ConflictMode = "overwrite" | "keep";
 export interface UpTask {
-  id: number; name: string; dir: string; size: number; loaded: number; speed: number; state: State; error?: string;
+  id: number; name: string; dir: string; size: number; loaded: number; speed: number; state: State; error?: string; code?: string;
   file: File; resumable: boolean;
   /** 因为同名失败，等用户选覆盖、都保留还是跳过 */
   conflict?: boolean;
@@ -81,7 +81,10 @@ export function fromDirInput(files: File[]): PendingFile[] {
   });
 }
 
-export function useUploads(onDone: (dir: string) => void) {
+type Send = (dir: string, file: File, onProgress: (loaded: number) => void, overwrite: boolean, name: string) => UploadHandle;
+
+/** send 是怎么传一个文件，默认传到自己的目录里；keep 表示再加文件时留着已经传完的记录。 */
+export function useUploads(onDone: (dir: string) => void, { send = upload, keep = false }: { send?: Send; keep?: boolean } = {}) {
   const [ups, setUps] = useState<UpTask[]>([]);
   const seq = useRef(0);
   const tasks = useRef(new Map<number, UpTask>());
@@ -119,7 +122,7 @@ export function useUploads(onDone: (dir: string) => void) {
       let lastL = task.loaded;
       let speed = 0;
       const target = task.mode === "keep" ? keepName(task.file.name, task.n ?? 1) : task.file.name;
-      const h = upload(task.dir, task.file, (loaded) => {
+      const h = send(task.dir, task.file, (loaded) => {
         const now = performance.now();
         const dt = now - lastT;
         if (dt >= 500) {
@@ -143,7 +146,7 @@ export function useUploads(onDone: (dir: string) => void) {
             queue.current.push(id);
             return;
           }
-          patch(id, { state: "err", error: e.message, speed: 0, conflict: e.code === "exists" && !cur?.mode });
+          patch(id, { state: "err", error: e.message, code: e.code, speed: 0, conflict: e.code === "exists" && !cur?.mode });
         },
       ).finally(() => {
         // 暂停的保留句柄，取消时用它放弃服务器上的分片会话。
@@ -152,7 +155,7 @@ export function useUploads(onDone: (dir: string) => void) {
         pump();
       });
     }
-  }, [patch]);
+  }, [patch, send]);
 
   /** 加入队列：先按层级建子目录，再上传。 */
   const enqueue = useCallback(async (base: string, list: PendingFile[]) => {
@@ -171,7 +174,7 @@ export function useUploads(onDone: (dir: string) => void) {
     const files = list.filter((p) => p.file.name !== "");
     if (!files.length) { if (sorted.length) doneCb.current(base); return; }
     // 清掉已经结束的旧记录。
-    for (const [id, x] of tasks.current) if (x.state === "ok" || x.state === "canceled") tasks.current.delete(id);
+    if (!keep) for (const [id, x] of tasks.current) if (x.state === "ok" || x.state === "canceled") tasks.current.delete(id);
     for (const p of files) {
       const id = ++seq.current;
       tasks.current.set(id, { id, name: p.file.name, dir: p.rel ? join(base, p.rel) : base, size: p.file.size, loaded: 0, speed: 0, state: "wait", file: p.file, resumable: false });
@@ -179,7 +182,7 @@ export function useUploads(onDone: (dir: string) => void) {
     }
     flush(true);
     pump();
-  }, [flush, pump]);
+  }, [flush, pump, keep]);
 
   const pause = useCallback((id: number) => {
     patch(id, { state: "paused", speed: 0 });

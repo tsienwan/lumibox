@@ -1,10 +1,11 @@
 // 分享访问页 /@s/:id：不需要登录，独立布局，不出现程序名。密码解锁、浏览、预览和下载按分享的设置决定。
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
-import { ChevronRight, CircleAlert, Clock, Download, FolderOpen, House, Link2Off, Lock, LockOpen, UserRound } from "lucide-react";
+import { ChevronRight, CircleAlert, Clock, Download, FolderOpen, House, Link2Off, UserRound } from "lucide-react";
 import { api, shareFileURL, type ApiError, type Item, type PublicShare, type ShareList } from "../api";
 import { useT } from "../i18n";
 import { join } from "../paths";
+import { LinkUnlock } from "../components/LinkUnlock";
 import { Empty, LangButton, Md, ThemeButton, fmtUnix } from "../components/ui";
 import { GridView, ListView, sortItems, type SortState } from "../components/FileList";
 
@@ -56,7 +57,7 @@ export function ShareView() {
         ) : !info ? (
           <section className="glass share-card"><Empty /></section>
         ) : !open ? (
-          <ShareUnlock id={id} title={info.title} onDone={loadInfo} />
+          <LinkUnlock title={info.title} hint={t("这个分享设了密码，输入密码后查看。")} action={t("查看")} unlock={(p) => api.unlockShare(id, p)} onDone={loadInfo} />
         ) : (
           <>
             <header className="share-head">
@@ -105,29 +106,5 @@ export function ShareView() {
         </Suspense>
       )}
     </div>
-  );
-}
-
-function ShareUnlock({ id, title, onDone }: { id: string; title: string; onDone: () => void }) {
-  const t = useT();
-  const [pwd, setPwd] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
-  const submit = async () => {
-    setBusy(true); setErr("");
-    try { await api.unlockShare(id, pwd); onDone(); } catch (e) { setErr((e as Error).message); setPwd(""); } finally { setBusy(false); }
-  };
-  return (
-    <section className="glass share-card share-lock">
-      <span className="lock-ic" aria-hidden="true"><Lock /></span>
-      <h1>{title || t("需要密码")}</h1>
-      <p className="dim">{t("这个分享设了密码，输入密码后查看。")}</p>
-      <form className="col" style={{ gap: 12, width: "100%" }} onSubmit={(e) => { e.preventDefault(); if (pwd) submit(); }}>
-        <label htmlFor="sh-pwd" className="sr-only">{t("密码")}</label>
-        <input id="sh-pwd" className="input" type="password" autoComplete="off" value={pwd} onChange={(e) => setPwd(e.target.value)} placeholder={t("密码")} autoFocus />
-        <button className="btn primary lg block" type="submit" disabled={busy || !pwd}><LockOpen />{t("查看")}</button>
-      </form>
-      {err && <div className="note crit" role="alert"><CircleAlert /><span>{err}</span></div>}
-    </section>
   );
 }

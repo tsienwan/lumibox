@@ -342,6 +342,25 @@ var migrations = []string{
 		mtime       INTEGER NOT NULL,
 		PRIMARY KEY (schedule_id, path)
 	) WITHOUT ROWID;`,
+
+	// 16：收文件链接：没有账号的人往指定目录里上传。files 和 bytes 是一共收了多少。
+	`CREATE TABLE receive_links (
+		id         TEXT PRIMARY KEY,
+		creator_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		path       TEXT    NOT NULL,
+		title      TEXT    NOT NULL DEFAULT '',
+		pwd_hash   TEXT    NOT NULL DEFAULT '',
+		expires_at INTEGER NOT NULL DEFAULT 0,
+		max_size   INTEGER NOT NULL DEFAULT 0,
+		max_files  INTEGER NOT NULL DEFAULT 0,
+		max_total  INTEGER NOT NULL DEFAULT 0,
+		exts       TEXT    NOT NULL DEFAULT '',
+		files      INTEGER NOT NULL DEFAULT 0,
+		bytes      INTEGER NOT NULL DEFAULT 0,
+		last_at    INTEGER NOT NULL DEFAULT 0,
+		disabled   INTEGER NOT NULL DEFAULT 0,
+		created_at INTEGER NOT NULL
+	);`,
 }
 
 // Open 打开（必要时创建）数据库并执行未执行过的迁移；要改结构时先留一份快照（见 snapshot.go）。

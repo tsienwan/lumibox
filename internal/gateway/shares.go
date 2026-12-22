@@ -169,7 +169,10 @@ func (s *Server) handleShareDelete(w http.ResponseWriter, r *http.Request, u *au
 
 // ---- 公开的分享访问 ----
 
-func shareCookie(id string) string { return "lumibox_share_" + id }
+const passShare = "share"
+
+// passCookie 记着浏览器输对过哪个链接的密码。kind 是链接的种类：passShare 或 passReceive。
+func passCookie(kind, id string) string { return "lumibox_" + kind + "_" + id }
 
 // loadShare 取出公开访问的分享并记一次访问（同一地址 30 分钟内只计一次，次数用完后新的访问者被拒绝）。
 func (s *Server) loadShare(r *http.Request) (*share.Share, error) {
@@ -184,10 +187,15 @@ func (s *Server) loadShare(r *http.Request) (*share.Share, error) {
 }
 
 func (s *Server) shareUnlocked(r *http.Request, sh *share.Share) bool {
-	if !sh.HasPassword {
+	return s.passed(r, passShare, sh.ID, sh.PasswordHash())
+}
+
+// passed 报告这个浏览器是不是输对过链接的密码（没设密码时总是 true）。改了密码之后旧的自动失效。
+func (s *Server) passed(r *http.Request, kind, id, hash string) bool {
+	if hash == "" {
 		return true
 	}
-	c, err := r.Cookie(shareCookie(sh.ID))
+	c, err := r.Cookie(passCookie(kind, id))
 	if err != nil {
 		return false
 	}
@@ -199,7 +207,30 @@ func (s *Server) shareUnlocked(r *http.Request, sh *share.Share) bool {
 	if err != nil || time.Now().Unix() > e {
 		return false
 	}
-	return s.Signer.CheckMAC(sig, "share", sh.ID, sh.PasswordHash(), exp)
+	return s.Signer.CheckMAC(sig, kind, id, hash, exp)
+}
+
+// enterPass 核对请求里的密码，对了就在浏览器里记 24 小时；猜错的按地址限速并写进操作记录。
+func (s *Server) enterPass(w http.ResponseWriter, r *http.Request, kind, fail, id, hash string, targets ...string) error {
+	var in struct {
+		Password string `json:"password"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	ip := s.clientIP(r)
+	if !s.Auth.Allowed(ip) {
+		return auth.ErrRateLimit
+	}
+	if hash == "" || !auth.CheckPassword(hash, in.Password) {
+		s.Auth.NoteFailure(ip)
+		s.noteFailed(r, nil, activity.ViaShare, fail, targets...)
+		return &apiError{http.StatusForbidden, "bad_password", "密码不对"}
+	}
+	exp := strconv.FormatInt(time.Now().Add(24*time.Hour).Unix(), 10)
+	http.SetCookie(w, &http.Cookie{Name: passCookie(kind, id), Value: exp + "." + s.Signer.MAC(kind, id, hash, exp),
+		Path: "/", HttpOnly: true, Secure: s.secure(r), SameSite: http.SameSiteLaxMode, MaxAge: 24 * 3600})
+	return writeJSON(w, map[string]bool{"ok": true})
 }
 
 var errShareLocked = &apiError{http.StatusForbidden, "password_required", "这个分享需要密码"}
@@ -224,25 +255,7 @@ func (s *Server) handleShareUnlock(w http.ResponseWriter, r *http.Request, _ *au
 	if err != nil {
 		return err
 	}
-	var in struct {
-		Password string `json:"password"`
-	}
-	if err := readJSON(r, &in); err != nil {
-		return err
-	}
-	ip := s.clientIP(r)
-	if !s.Auth.Allowed(ip) {
-		return auth.ErrRateLimit
-	}
-	if !sh.HasPassword || !auth.CheckPassword(sh.PasswordHash(), in.Password) {
-		s.Auth.NoteFailure(ip)
-		s.noteFailed(r, nil, activity.ViaShare, failShare, sh.Paths...)
-		return &apiError{http.StatusForbidden, "bad_password", "密码不对"}
-	}
-	exp := strconv.FormatInt(time.Now().Add(24*time.Hour).Unix(), 10)
-	http.SetCookie(w, &http.Cookie{Name: shareCookie(sh.ID), Value: exp + "." + s.Signer.MAC("share", sh.ID, sh.PasswordHash(), exp),
-		Path: "/", HttpOnly: true, Secure: s.secure(r), SameSite: http.SameSiteLaxMode, MaxAge: 24 * 3600})
-	return writeJSON(w, map[string]bool{"ok": true})
+	return s.enterPass(w, r, passShare, failShare, sh.ID, sh.PasswordHash(), sh.Paths...)
 }
 
 func (s *Server) handleShareList(w http.ResponseWriter, r *http.Request, _ *auth.User) error {

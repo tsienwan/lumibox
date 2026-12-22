@@ -23,6 +23,7 @@ const Metas = lazy(() => import("./pages/Metas").then((m) => ({ default: m.Metas
 const Schedules = lazy(() => import("./pages/Schedules").then((m) => ({ default: m.Schedules })));
 const Activity = lazy(() => import("./pages/Activity").then((m) => ({ default: m.Activity })));
 const Settings = lazy(() => import("./pages/Settings").then((m) => ({ default: m.Settings })));
+const ReceiveView = lazy(() => import("./pages/ReceiveView").then((m) => ({ default: m.ReceiveView })));
 const ShareView = lazy(() => import("./pages/ShareView").then((m) => ({ default: m.ShareView })));
 
 export function App() {
@@ -60,6 +61,7 @@ export function App() {
     <>
       <Backdrop />
       <Routes>
+        <Route path="/@r/:id" element={<Suspense fallback={null}><ReceiveView /></Suspense>} />
         <Route path="/@s/:id" element={<Suspense fallback={null}><ShareView /></Suspense>} />
         <Route path="/@setup" element={boot.needs_setup ? <Setup boot={boot} onDone={reload} /> : <Navigate to="/" replace />} />
         <Route path="/@login" element={boot.user ? <Navigate to={redirectTarget()} replace /> : boot.needs_setup ? <Navigate to="/@setup" replace /> : <Login boot={boot} onDone={reload} />} />

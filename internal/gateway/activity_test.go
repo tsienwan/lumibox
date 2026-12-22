@@ -34,6 +34,10 @@ var unlogged = map[string]string{
 	"DELETE /api/v1/tasks/{id}":                "只清理任务列表",
 	"POST /api/v1/tasks/clear":                 "同上",
 	"POST /api/v1/s/{id}/unlock":               "访客输入分享密码，密码不对的会记",
+	"POST /api/v1/r/{id}/unlock":               "访客输入收文件链接的密码，密码不对的会记",
+	"POST /api/v1/r/{id}/uploads":              "分片上传，写完由 complete 记",
+	"PUT /api/v1/r/{id}/uploads/{up}/{index}":  "同上",
+	"DELETE /api/v1/r/{id}/uploads/{up}":       "没写完的上传，什么都没留下",
 	"POST /api/v1/admin/update/check":          "只检查，不改东西",
 	"POST /api/v1/admin/notify/{channel}/test": "只发一条测试通知，什么都不保存",
 }

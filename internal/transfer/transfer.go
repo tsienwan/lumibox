@@ -11,6 +11,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/tsienwan/lumibox/internal/access"
 	"github.com/tsienwan/lumibox/internal/auth"
@@ -76,12 +77,21 @@ func (s *Service) creator(h *task.Handle) (*auth.User, error) {
 	return u, nil
 }
 
+// Numbered 给名字加上编号：名字 (1).扩展名。加上后超过 255 字节的截短前面。
+func Numbered(name string, i int) string {
+	ext := path.Ext(name)
+	base, tail := strings.TrimSuffix(name, ext), fmt.Sprintf(" (%d)%s", i, ext)
+	for len(base)+len(tail) > 255 && base != "" {
+		_, n := utf8.DecodeLastRuneInString(base)
+		base = base[:len(base)-n]
+	}
+	return base + tail
+}
+
 // freeName 在目录里找一个不冲突的名字：名字 (1).扩展名。
 func (s *Service) freeName(ctx context.Context, dir, name string) string {
-	ext := path.Ext(name)
-	base := strings.TrimSuffix(name, ext)
 	for i := 1; i < 1000; i++ {
-		cand := fmt.Sprintf("%s (%d)%s", base, i, ext)
+		cand := Numbered(name, i)
 		if _, err := s.FS.Stat(ctx, path.Join(dir, cand)); errors.Is(err, driver.ErrNotFound) {
 			return cand
 		}

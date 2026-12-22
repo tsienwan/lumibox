@@ -1,21 +1,46 @@
 // 我的分享（管理员可以看全部）：状态、访问次数、到期时间；可以修改、删除、复制链接。
 import { useCallback, useEffect, useState } from "react";
-import { CircleAlert, Link2, Lock, Pencil, Share2, Trash2 } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
+import { CircleAlert, Link2, Lock, Pencil, Plus, Share2, Trash2 } from "lucide-react";
 import { api, shareLink, type Share } from "../api";
 import { useT } from "../i18n";
 import { ShareDialog } from "../components/ShareDialog";
+import { ReceiveLinks } from "./ReceiveLinks";
 import { Confirm, Empty, PageHead, Pills, copyText, fmtUnix, toast } from "../components/ui";
 
 export function Shares({ admin }: { admin: boolean }) {
   const t = useT();
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("t") === "receive" ? "receive" : "share";
   const [all, setAll] = useState(false);
+  const [creating, setCreating] = useState(false);
+  return (
+    <>
+      <PageHead title={t("分享")} sub={tab === "share" ? t("在文件页选中文件后点“分享”，或在文件的菜单里点“分享”，就能创建链接。") : t("把链接发给别人，不用账号就能往你指定的目录里上传。")}>
+        {tab === "receive" && <button className="btn primary" onClick={() => setCreating(true)}><Plus />{t("新建")}</button>}
+      </PageHead>
+      <div className="lb-content">
+        <div className="stack wide">
+          <div className="tab-row">
+            <Pills label={t("分享")} value={tab} onChange={(v) => setParams(v === "receive" ? { t: v } : {}, { replace: true })} options={[{ v: "share", label: t("发文件") }, { v: "receive", label: t("收文件") }]} />
+            {admin && <Pills label={t("范围")} value={all ? "all" : "mine"} onChange={(v) => setAll(v === "all")} options={[{ v: "mine", label: t("我的") }, { v: "all", label: t("全部") }]} />}
+          </div>
+          {tab === "share" ? <SentShares all={admin && all} /> : <ReceiveLinks all={admin && all} creating={creating} onCreated={() => setCreating(false)} />}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function SentShares({ all }: { all: boolean }) {
+  const t = useT();
   const [list, setList] = useState<Share[] | null>(null);
   const [err, setErr] = useState("");
   const [editing, setEditing] = useState<Share | null>(null);
   const [deleting, setDeleting] = useState<Share | null>(null);
   const reload = useCallback(() => {
-    api.shares(admin && all).then((l) => { setList(l ?? []); setErr(""); }, (e) => setErr((e as Error).message));
-  }, [admin, all]);
+    api.shares(all).then((l) => { setList(l ?? []); setErr(""); }, (e) => setErr((e as Error).message));
+  }, [all]);
   useEffect(() => { setList(null); reload(); }, [reload]);
 
   const status = (s: Share) => {
@@ -29,61 +54,54 @@ export function Shares({ admin }: { admin: boolean }) {
 
   return (
     <>
-      <PageHead title={t("分享")} sub={t("在文件页选中文件后点“分享”，或在文件的菜单里点“分享”，就能创建链接。")}>
-        {admin && <Pills label={t("范围")} value={all ? "all" : "mine"} onChange={(v) => setAll(v === "all")} options={[{ v: "mine", label: t("我的") }, { v: "all", label: t("全部") }]} />}
-      </PageHead>
-      <div className="lb-content">
-        <div className="stack wide">
-          {err && <div className="note crit" role="alert"><CircleAlert /><span>{err}</span></div>}
-          <section className="glass">
-            {list === null ? <Empty /> : list.length === 0 ? (
-              <Empty icon={<Share2 />} title={t("还没有分享")}>{t("在文件页选中文件后点“分享”，或在文件的菜单里点“分享”，就能创建链接。")}</Empty>
-            ) : (
-              <div className="table-wrap">
-                <table className="table data">
-                  <caption className="sr-only">{t("分享列表")}</caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">{t("内容")}</th>
-                      {all && <th scope="col">{t("创建者")}</th>}
-                      <th scope="col">{t("状态")}</th>
-                      <th scope="col" className="hide-sm">{t("访问次数")}</th>
-                      <th scope="col" className="hide-sm">{t("到期时间")}</th>
-                      <th scope="col"><span className="sr-only">{t("操作")}</span></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {list.map((s) => (
-                      <tr key={s.id}>
-                        <td>
-                          <div className="col" style={{ gap: 2, minWidth: 0 }}>
-                            <span className="row" style={{ gap: 6, minWidth: 0 }}>
-                              {s.has_password && <Lock className="ic-inline" aria-label={t("有密码")} />}
-                              <b className="ellipsis mono" title={s.paths.join("\n")}>{s.paths[0]}{s.paths.length > 1 ? " " + t("等 {n} 项", { n: s.paths.length }) : ""}</b>
-                            </span>
-                            <span className="muted mono ellipsis" style={{ fontSize: 12 }}>/@s/{s.id}{s.remark ? " · " + s.remark : ""}</span>
-                          </div>
-                        </td>
-                        {all && <td>{s.creator ?? ""}</td>}
-                        <td>{status(s)}</td>
-                        <td className="hide-sm num">{s.max_access ? `${s.accessed} / ${s.max_access}` : s.accessed}</td>
-                        <td className="hide-sm num">{s.expires_at ? fmtUnix(s.expires_at) : t("不限")}</td>
-                        <td className="right">
-                          <span className="row" style={{ gap: 4, justifyContent: "flex-end" }}>
-                            <button className="icon-btn sm" onClick={() => copyText(shareLink(s.id), t("已复制链接"))} aria-label={t("复制链接")} title={t("复制链接")}><Link2 /></button>
-                            <button className="icon-btn sm" onClick={() => setEditing(s)} aria-label={t("修改")} title={t("修改")}><Pencil /></button>
-                            <button className="icon-btn sm" onClick={() => setDeleting(s)} aria-label={t("删除")} title={t("删除")}><Trash2 /></button>
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-        </div>
-      </div>
+      {err && <div className="note crit" role="alert"><CircleAlert /><span>{err}</span></div>}
+      <section className="glass">
+        {list === null ? <Empty /> : list.length === 0 ? (
+          <Empty icon={<Share2 />} title={t("还没有分享")}>{t("在文件页选中文件后点“分享”，或在文件的菜单里点“分享”，就能创建链接。")}</Empty>
+        ) : (
+          <div className="table-wrap">
+            <table className="table data">
+              <caption className="sr-only">{t("分享列表")}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">{t("内容")}</th>
+                  {all && <th scope="col">{t("创建者")}</th>}
+                  <th scope="col">{t("状态")}</th>
+                  <th scope="col" className="hide-sm">{t("访问次数")}</th>
+                  <th scope="col" className="hide-sm">{t("到期时间")}</th>
+                  <th scope="col"><span className="sr-only">{t("操作")}</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {list.map((s) => (
+                  <tr key={s.id}>
+                    <td>
+                      <div className="col" style={{ gap: 2, minWidth: 0 }}>
+                        <span className="row" style={{ gap: 6, minWidth: 0 }}>
+                          {s.has_password && <Lock className="ic-inline" aria-label={t("有密码")} />}
+                          <b className="ellipsis mono" title={s.paths.join("\n")}>{s.paths[0]}{s.paths.length > 1 ? " " + t("等 {n} 项", { n: s.paths.length }) : ""}</b>
+                        </span>
+                        <span className="muted mono ellipsis" style={{ fontSize: 12 }}>/@s/{s.id}{s.remark ? " · " + s.remark : ""}</span>
+                      </div>
+                    </td>
+                    {all && <td>{s.creator ?? ""}</td>}
+                    <td>{status(s)}</td>
+                    <td className="hide-sm num">{s.max_access ? `${s.accessed} / ${s.max_access}` : s.accessed}</td>
+                    <td className="hide-sm num">{s.expires_at ? fmtUnix(s.expires_at) : t("不限")}</td>
+                    <td className="right">
+                      <span className="row" style={{ gap: 4, justifyContent: "flex-end" }}>
+                        <button className="icon-btn sm" onClick={() => copyText(shareLink(s.id), t("已复制链接"))} aria-label={t("复制链接")} title={t("复制链接")}><Link2 /></button>
+                        <button className="icon-btn sm" onClick={() => setEditing(s)} aria-label={t("修改")} title={t("修改")}><Pencil /></button>
+                        <button className="icon-btn sm" onClick={() => setDeleting(s)} aria-label={t("删除")} title={t("删除")}><Trash2 /></button>
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
       {editing && <ShareDialog paths={editing.paths} share={editing} onClose={() => setEditing(null)} onSaved={() => { toast(t("已保存")); reload(); }} />}
       {deleting && (
         <Confirm title={t("删除分享")} action={t("删除")} danger onClose={() => setDeleting(null)}

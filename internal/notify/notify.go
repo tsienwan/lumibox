@@ -21,11 +21,12 @@ const (
 	Storage = "storage" // 存储掉线和恢复
 	Task    = "task"    // 任务失败
 	Offline = "offline" // 离线下载完成
+	Receive = "receive" // 有人用收文件链接传来了文件
 	Login   = "login"   // 同一个地址连着没通过验证
 )
 
 // Kinds 是全部事件，按页面上的顺序。
-var Kinds = []string{Storage, Task, Offline, Login}
+var Kinds = []string{Storage, Task, Offline, Receive, Login}
 
 // Message 是要发出去的一条通知。
 type Message struct {

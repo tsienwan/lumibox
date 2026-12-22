@@ -34,6 +34,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/meta"
 	"github.com/tsienwan/lumibox/internal/notify"
 	"github.com/tsienwan/lumibox/internal/offline"
+	"github.com/tsienwan/lumibox/internal/receive"
 	"github.com/tsienwan/lumibox/internal/schedule"
 	"github.com/tsienwan/lumibox/internal/search"
 	"github.com/tsienwan/lumibox/internal/secrets"
@@ -71,6 +72,7 @@ type Deps struct {
 	Meta     *meta.Store
 	Signer   *linksign.Signer
 	Shares   *share.Store
+	Receive  *receive.Store // 为空时按数据库自己建一个
 	Tasks    *task.Manager
 	Transfer *transfer.Service
 	Search   *search.Index
@@ -99,6 +101,9 @@ type Server struct {
 
 	upMu    sync.Mutex
 	uploads map[string]*uploadSession
+
+	claimed  sync.Map        // 收文件链接正在写的文件（全局路径）
+	received receivedBatches // 收到的文件攒成一条通知
 
 	videos    videoCache
 	videoHTTP *http.Client
@@ -130,6 +135,9 @@ func New(cfg Config, d Deps) *Server {
 		s.Trash = trash.New(d.DB, d.FS, d.Log)
 	}
 	s.Trash.Days = func() int { return d.Settings.Trash().Days }
+	if s.Receive == nil {
+		s.Receive = receive.New(d.DB)
+	}
 	if s.Activity == nil {
 		s.Activity = activity.New(d.DB, d.Log)
 	}
@@ -270,6 +278,18 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/s/{id}", s.api(s.handleShareInfo, anyone))
 	m.HandleFunc("POST /api/v1/s/{id}/unlock", s.api(s.handleShareUnlock, anyone))
 	m.HandleFunc("GET /api/v1/s/{id}/list", s.api(s.handleShareList, anyone))
+
+	// 收文件链接
+	m.HandleFunc("GET /api/v1/receive-links", s.api(s.handleReceiveLinks, loggedIn))
+	m.HandleFunc("POST /api/v1/receive-links", s.api(s.logged("share.receive_create", s.handleReceiveCreate), loggedIn))
+	m.HandleFunc("PUT /api/v1/receive-links/{id}", s.api(s.logged("share.receive_update", s.handleReceiveUpdate), loggedIn))
+	m.HandleFunc("DELETE /api/v1/receive-links/{id}", s.api(s.logged("share.receive_delete", s.handleReceiveDelete), loggedIn))
+	m.HandleFunc("GET /api/v1/r/{id}", s.api(s.handleReceiveInfo, anyone))
+	m.HandleFunc("POST /api/v1/r/{id}/unlock", s.api(s.handleReceiveUnlock, anyone))
+	m.HandleFunc("POST /api/v1/r/{id}/uploads", s.api(s.handleReceiveInit, anyone))
+	m.HandleFunc("PUT /api/v1/r/{id}/uploads/{up}/{index}", s.api(s.handleReceiveChunk, anyone))
+	m.HandleFunc("POST /api/v1/r/{id}/uploads/{up}/complete", s.api(s.logged("file.receive", s.handleReceiveComplete), anyone))
+	m.HandleFunc("DELETE /api/v1/r/{id}/uploads/{up}", s.api(s.handleReceiveAbort, anyone))
 
 	// 管理
 	m.HandleFunc("GET /api/v1/admin/users", s.api(s.handleUsers, adminOnly))
@@ -493,7 +513,7 @@ func (s *Server) tokenUser(r *http.Request, tok string, tk tokenUse) (u *auth.Us
 
 func isUploadPath(r *http.Request) bool {
 	p := r.URL.Path
-	return (r.Method == http.MethodPut && (strings.HasPrefix(p, "/api/v1/fs/upload") || strings.HasPrefix(p, "/api/v1/fs/offline/torrent"))) ||
+	return (r.Method == http.MethodPut && (strings.HasPrefix(p, "/api/v1/fs/upload") || strings.HasPrefix(p, "/api/v1/fs/offline/torrent") || strings.HasPrefix(p, "/api/v1/r/"))) ||
 		(r.Method == http.MethodPost && p == "/api/v1/admin/restore")
 }
 
@@ -608,10 +628,14 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeErr(w, http.StatusForbidden, "forbidden", "没有权限")
 	case errors.Is(err, linksign.ErrBadSignature):
 		writeErr(w, http.StatusForbidden, "bad_signature", err.Error())
-	case errors.Is(err, driver.ErrNotFound), errors.Is(err, share.ErrNotFound), errors.Is(err, task.ErrNotFound):
+	case errors.Is(err, driver.ErrNotFound), errors.Is(err, share.ErrNotFound), errors.Is(err, receive.ErrNotFound), errors.Is(err, task.ErrNotFound):
 		writeErr(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, driver.ErrExists), errors.Is(err, share.ErrIDTaken):
 		writeErr(w, http.StatusConflict, "exists", err.Error())
+	case errors.Is(err, receive.ErrFull):
+		writeErr(w, http.StatusConflict, "full", err.Error())
+	case errors.Is(err, receive.ErrBadLimit), errors.Is(err, receive.ErrBadExt), errors.Is(err, receive.ErrTitle):
+		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
 	case errors.Is(err, driver.ErrNotSupported):
 		writeErr(w, http.StatusNotImplemented, "not_supported", err.Error())
 	case errors.Is(err, vfs.ErrMountPoint), errors.Is(err, vfs.ErrVirtual), errors.Is(err, vfs.ErrTrashName), errors.Is(err, share.ErrBadID), errors.Is(err, archive.ErrUnsupported), errors.Is(err, archive.ErrEncrypted):

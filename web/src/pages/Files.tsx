@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import {
   ArrowDown, ArrowLeft, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, Folder, Plus, X, CircleAlert, ClipboardCopy, ClipboardPaste, Copy, CloudDownload, Download, Ellipsis, ExternalLink, Eye, FileArchive, FolderInput, FolderOpen, FolderDown,
   FolderPlus, FolderUp, House, LayoutGrid, Lock, Link as LinkIcon, List as ListIcon, LoaderCircle, LogIn, Pencil, PencilLine, RefreshCw, Search, Share2,
-  ImagePlus, Info, ListChecks, Scissors, Settings2, Trash2, Upload, UploadCloud,
+  ImagePlus, Inbox, Info, ListChecks, Scissors, Settings2, Trash2, Upload, UploadCloud,
 } from "lucide-react";
 import { DetailsDialog } from "./files/DetailsDialog";
 import { api, archiveURL, hasThumb, saveContent, signedURL, thumbURL, type ApiError, type Item, type ListReply, type SearchHit } from "../api";
@@ -12,6 +12,7 @@ import { FileIcon } from "../fileicon";
 import { isArchive, join, parentOf, pathFromURL, urlFromPath } from "../paths";
 import { ContextMenu, Empty, Md, Modal, Sheet, SheetItems, copyText, fmtSize, fmtTime, toast, toastErr, type CtxItem, Menu, useNarrow } from "../components/ui";
 import { GridView, ListView, parseSort, sortItems, type DragHandlers, type SortState } from "../components/FileList";
+import { ReceiveDialog } from "../components/ReceiveDialog";
 import { ShareDialog } from "../components/ShareDialog";
 import { BatchRenameDialog, CopyMoveDialog, DecompressDialog, DeleteDialog, NameDialog, OfflineDialog, TransferConfirm, UnlockForm, VaultUnlockForm } from "./files/dialogs";
 import { useVaultIdle } from "./files/vault";
@@ -35,7 +36,7 @@ function save(k: string, v: unknown) { try { localStorage.setItem(k, JSON.string
 
 type Dialog =
   | { kind: "mkdir" } | { kind: "rename"; item: Item } | { kind: "delete"; names: string[] }
-  | { kind: "copy" | "move" | "batch"; names: string[] } | { kind: "share"; names: string[]; self?: boolean } | { kind: "offline" }
+  | { kind: "copy" | "move" | "batch"; names: string[] } | { kind: "share"; names: string[]; self?: boolean } | { kind: "receive"; path: string } | { kind: "offline" }
   | { kind: "decompress"; name: string } | { kind: "archive"; item: Item } | { kind: "details"; item: Item } | { kind: "keys" } | { kind: "storage"; path: string; mode: "edit" | "icon" }
   | { kind: "xfer"; mode: "copy" | "move"; from: string; names: string[]; to: string; fromClip?: boolean };
 
@@ -141,6 +142,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
     return data.write && ["write", "rename", "delete", "copy", "move"].includes(a);
   }, [data]);
   const writable = can("write");
+  const canReceive = !guest && can("share") && writable;
   // 撤销删除：提示还在的时候人可能已经去了别的目录，所以刷新的是当时所在的目录。
   const refreshNow = useRef(refresh);
   refreshNow.current = refresh;
@@ -320,6 +322,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
     sep();
     out.push({ label: t("复制这个目录的链接"), icon: <LinkIcon />, onClick: () => copyText(location.origin + urlFromPath(path), t("已复制链接")) });
     if (!guest && path !== "/" && can("share")) out.push({ label: t("分享这个目录"), icon: <Share2 />, onClick: () => setDialog({ kind: "share", names: [], self: true }) });
+    if (canReceive && path !== "/") out.push({ label: t("收文件链接"), icon: <Inbox />, onClick: () => setDialog({ kind: "receive", path }) });
     const items: CtxItem[] = [];
     for (const x of out) {
       if (x.sep && (items.length === 0 || items[items.length - 1].sep)) continue;
@@ -354,6 +357,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
     if (can("copy") && !anyFixed) out.push({ label: t("复制"), icon: <ClipboardCopy />, hint: "Ctrl+C", onClick: () => toClip("copy", names) });
     if (one && !one.is_dir && isArchive(one.name) && can("archive")) out.push({ label: t("解压到…"), icon: <FileArchive />, onClick: () => setDialog({ kind: "decompress", name: one.name }) });
     if (!guest && can("share") && !anyFixed) out.push({ label: t("分享"), icon: <Share2 />, onClick: () => setDialog({ kind: "share", names }) });
+    if (one?.is_dir && canReceive) out.push({ label: t("收文件链接"), icon: <Inbox />, onClick: () => setDialog({ kind: "receive", path: join(path, one.name) }) });
     sep();
     if (can("delete") && !anyFixed) out.push({ label: t("删除"), icon: <Trash2 />, danger: true, onClick: () => setDialog({ kind: "delete", names }) });
     sep();
@@ -699,6 +703,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
             ...(data?.vault ? [{ label: t("锁定加密库"), icon: <Lock />, onClick: lockVault }] : []),
             { label: t("复制这个目录的链接"), icon: <LinkIcon />, onClick: () => copyText(location.origin + urlFromPath(path), t("已复制链接")) },
             ...(!guest && path !== "/" && can("share") ? [{ label: t("分享这个目录"), icon: <Share2 />, onClick: () => setDialog({ kind: "share", names: [], self: true }) }] : []),
+            ...(canReceive && path !== "/" ? [{ label: t("收文件链接"), icon: <Inbox />, onClick: () => setDialog({ kind: "receive", path }) }] : []),
           ]} />
           <div className="menu-sep" role="separator" />
           <div className="pref-row">
@@ -778,6 +783,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
         existing={sorted.map((x) => x.name)} goTasks={goTasks} onClose={() => { setDialog(null); watchTasks(); }} />}
       {dialog?.kind === "keys" && <KeysDialog onClose={() => setDialog(null)} />}
       {dialog?.kind === "share" && <ShareDialog paths={dialog.self ? [path] : dialog.names.map((n) => join(path, n))} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "receive" && <ReceiveDialog path={dialog.path} onClose={() => setDialog(null)} />}
       {dialog?.kind === "offline" && <OfflineDialog dir={path} goTasks={goTasks} onClose={() => { setDialog(null); watchTasks(); }} />}
       {dialog?.kind === "decompress" && <DecompressDialog path={join(path, dialog.name)} dir={path} goTasks={goTasks} onClose={() => { setDialog(null); watchTasks(); }} />}
       {dialog?.kind === "archive" && (

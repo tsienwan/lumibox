@@ -150,6 +150,13 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | GET | `/s/{id}` | 公开：`{id, has_password, unlocked, expires_at, allow_download, allow_preview, creator, title}`，失效时 404 |
 | POST | `/s/{id}/unlock` | 公开：`{password}` |
 | GET | `/s/{id}/list?path=` | 公开：`{path, items, readme}`，`items` 同文件列表，没有 `sign` |
+| GET | `/receive-links?all=1` | 自己的收文件链接（管理员加 `all=1` 看全部）：`{items:[{id, creator, path, title, has_password, expires_at, max_size, max_files, max_total, exts, files, bytes, last_at, disabled, created_at, valid, full}]}`。大小是字节数，0 表示不限；`files` 和 `bytes` 是一共收了多少 |
+| POST | `/receive-links` | `{path, title, password?, expires_at, max_size, max_files, max_total, exts, disabled}`；需要这个目录的分享和写入权限 |
+| PUT / DELETE | `/receive-links/{id}` | 修改（`password` 为 null 表示不改，空字符串表示去掉）或删除 |
+| GET | `/r/{id}` | 公开：`{title, has_password, unlocked, creator, expires_at, max_size, exts, full, left_files?, left_bytes?}`，没输密码时只有前三项；失效时 404 |
+| POST | `/r/{id}/unlock` | 公开：`{password}` |
+| POST | `/r/{id}/uploads` | 公开：`{name, size, mtime, visitor}` → `{id, chunk_size, received}`。`visitor` 是浏览器自己生成的随机串（16～64 个字符），相同的才能接着传；`bad_type`、`too_large`、`full`、`rate_limited` 表示不收的原因 |
+| PUT / POST / DELETE | `/r/{id}/uploads/{up}/{index}`、`…/{up}/complete`、`…/{up}` | 公开：传一片、提交、放弃，同分片上传。提交成功只返回 `{ok:true}`，不说存成了什么名字 |
 
 ## 管理（管理员）
 
@@ -170,7 +177,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | GET / POST | `/admin/schedules` | 定时任务。返回 `{items:[{id, kind, when, params, enabled, next, last_at, last_task, last_state, last_end, last_error, last_result, skipped_at}]}`。新建：`{kind, when, params, enabled, passphrase}`。`when`：`{every, tz}` 加上 `hours`（`hour`：1、2、3、4、6、8、12）、`at`（`day` / `week` / `month`，例如 `03:00`）、`weekday`（`week`，0 是星期日）、`day`（`month`）。`kind` 和 `params`：`index` `{paths, ignore}`；`backup` `{dst, keep}`，口令放在 `passphrase`，不返回；`sync` `{src, dst, mirror, max_delete}` |
 | PUT / DELETE | `/admin/schedules/{id}` | 修改（内容和新建一样，`passphrase` 为空表示不改）或删除 |
 | POST | `/admin/schedules/{id}/run` | 立即运行一次；上一次还没结束时返回 409 |
-| GET / PUT | `/admin/notify` | 通知设置：`{lang, off, events, channels}`。`lang` 是通知用的语言（`zh-CN` / `en`），`off` 是不要的事件；`events` 列出全部事件：`storage`、`task`、`offline`、`login`。`channels` 按渠道名给出 `{enabled, saved, config, secrets_set, host, last}`，凭据不回显，`last` 是最近一次发送的时间和错误。PUT 只改 `lang` 和 `off` |
+| GET / PUT | `/admin/notify` | 通知设置：`{lang, off, events, channels}`。`lang` 是通知用的语言（`zh-CN` / `en`），`off` 是不要的事件；`events` 列出全部事件：`storage`、`task`、`offline`、`receive`、`login`。`channels` 按渠道名给出 `{enabled, saved, config, secrets_set, host, last}`，凭据不回显，`last` 是最近一次发送的时间和错误。PUT 只改 `lang` 和 `off` |
 | PUT / DELETE | `/admin/notify/{channel}` | 保存或移除一个渠道，`{enabled, config}`。`webhook`：`url`、`auth`；`telegram`：`token`、`chat_id`；`feishu`：`url`、`secret`；`email`：`host`、`port`、`security`（`tls` / `starttls` / `none`）、`user`、`password`、`from`、`to`。凭据留空表示不改，换了接收地址的要重新填 |
 | POST | `/admin/notify/{channel}/test` | 用给出的配置（留空的凭据用已保存的）立即发一条测试通知，不保存。Webhook 收到的是 `{event, title, text, site, link, time}`，填了 `auth` 时放在 `Authorization` 请求头里；返回 2xx 算送到 |
 | GET | `/admin/activity?q=&group=&user=&before=` | 操作记录，从新到旧每页 100 条：`{items:[{id,at,user_id,user,via,client,ip,action,targets,n,detail}], next, days}`。`group` 是类别（`auth`、`file`、`share`、`user`、`storage`、`setting`、`task`），也就是 `action` 点号前面的部分；`user` 是用户编号，0 表示没有账号的；`q` 在路径、名字、说明、用户名和 IP 里找。`via`：`web` / `token` / `mcp` / `webdav` / `share` / `system`；`targets` 最多 50 个，`n` 是实际的个数。`next` 不为 0 时传给 `before` 取下一页 |
