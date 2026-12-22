@@ -69,7 +69,16 @@ export interface Me {
 /** 一条操作记录。targets 最多 50 个，n 是实际的个数；detail 按动作解释（新名字、目标目录、失败原因等）。 */
 export interface ActivityEvent { id: number; at: number; user_id: number; user: string; via: string; client: string; ip: string; action: string; targets: string[]; n: number; detail: string }
 
-export type SettingsSection = "guest" | "links" | "login" | "tasks" | "index" | "trash" | "activity";
+export type SettingsSection = "guest" | "links" | "login" | "tasks" | "index" | "trash" | "activity" | "versions" | "limits" | "traffic";
+/** 一个历史版本。mtime 是这份内容自己的修改时间，at 是被覆盖的时间，都是秒。 */
+export interface FileVersion { id: number; size: number; mtime: number; at: number }
+/** 历史版本的设置，和每个存储占了多少空间。 */
+export interface VersionUsage { count: number; days: number; storages: { mount: string; count: number; bytes: number }[] }
+/** 限速，KB/s，0 表示不限；from、to 为空表示全天。 */
+export interface TrafficRow { id?: number; name: string; in: number; out: number }
+export interface TrafficStats { days: { day: string; in: number; out: number }[]; month: { in: number; out: number }; by: { storages: TrafficRow[]; users: TrafficRow[]; sources: TrafficRow[] }; zone: string }
+export interface TrafficQuota { quota_gb: number; count: "out" | "both"; alert: number; tz: string }
+export interface Limits { download: number; upload: number; task: number; from: string; to: string; tz: string }
 export type Conflict = "skip" | "overwrite" | "rename";
 export interface ArchiveEntry { path: string; size: number; mtime: string; is_dir: boolean }
 /** 占用分析里 dir 这一层：子目录从大到小；own 是直接放在这一层的文件；top 是整个目录里最大的文件。 */
@@ -161,11 +170,15 @@ export interface GuestSettings { enabled: boolean; root: string }
 export interface LinkSettings { ttl_hours: number }
 /** 定时任务多久一次，见 internal/schedule/when.go。 */
 export interface ScheduleWhen { every: "hour" | "day" | "week" | "month"; hours?: number; at?: string; weekday?: number; day?: number; tz: string }
-export interface ScheduleParams { paths?: string[]; ignore?: string[]; src?: string; dst?: string; keep?: number; mirror?: boolean; max_delete?: number }
+export interface ScheduleParams { paths?: string[]; ignore?: string[]; src?: string; dst?: string; keep?: number; mirror?: boolean; max_delete?: number; exclude?: string[] }
 export interface ScheduleInput { kind: "index" | "backup" | "sync"; when: ScheduleWhen; params: ScheduleParams; enabled: boolean; passphrase?: string }
 export interface Schedule extends ScheduleInput {
   id: number; next: number; last_at: number; last_task: number; last_state: "" | Task["state"]; last_end: number; last_error: string; last_result: string; skipped_at: number;
+  held: number; // 同步停下来等人确认：要删几个文件
 }
+/** 同步的预演，见 internal/transfer/sync.go。 */
+export interface SyncPart { files: number; bytes: number; items: { path: string; dir: boolean; files: number; size: number }[]; more: number }
+export interface SyncPreview { add: SyncPart; update: SyncPart; delete: SyncPart; dirs: number; failed: number; errors: { path: string; error: string }[]; why: string; held: boolean; digest: string }
 /** 一个通知渠道：凭据只说有没有，host 是接收地址的主机名。 */
 export interface NotifyChannel { enabled: boolean; saved: boolean; config: Record<string, string>; secrets_set: string[]; host: string; last?: { at: number; error: string } }
 export interface NotifyConfig { lang: string; off: string[]; events: string[]; channels: Record<string, NotifyChannel> }
@@ -246,6 +259,27 @@ async function send<T>(method: string, url: string, body?: unknown): Promise<T> 
   return data as T;
 }
 
+/** 预演要比上一阵：服务器一行一个 JSON，先报看过几项，最后一行是结果。 */
+async function sendPreview(body: unknown, looked: (n: number) => void, signal: AbortSignal): Promise<SyncPreview> {
+  const lost = () => new ApiError(0, "network", t("连不上服务器"));
+  const res = await fetch(V + "/admin/schedules/preview", { method: "POST", credentials: "same-origin", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => { throw lost(); });
+  if (!res.ok || !res.body) throw errorOf(res.status, await res.json().catch(() => null), "请求失败（{status}）");
+  const rd = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  for (let buf = ""; ;) {
+    const { value, done } = await rd.read().catch(() => { throw lost(); });
+    buf += value ?? "";
+    const lines = buf.split("\n");
+    buf = lines.pop()!;
+    for (const l of lines) {
+      const v = JSON.parse(l) as { looked?: number; error?: string; result?: SyncPreview };
+      if (v.error) throw new ApiError(200, "http", t(v.error));
+      if (v.result) return v.result;
+      looked(v.looked ?? 0);
+    }
+    if (done) throw lost();
+  }
+}
+
 /** 请求体是原始字节（文件、种子、备份）时用。 */
 function callRaw<T>(method: string, url: string, body: Blob, extra: Record<string, string> = {}): Promise<T> {
   return withReauth(() => sendRaw<T>(method, url, body, extra));
@@ -303,6 +337,11 @@ export function archiveURL(archive: string, inner: string, attach = false): stri
 /** 漫画压缩包里的图片，一遍依次发来（CBR 之类不能单独取某一页的格式）。 */
 export function comicURL(path: string): string {
   return "/ad/" + encPath(path) + "?pages=1";
+}
+
+/** 文件的一个历史版本。 */
+export function versionURL(path: string, id: number, attach = false): string {
+  return "/vd/" + encPath(path) + "?" + q({ v: String(id), ...(attach ? { download: "1" } : {}) });
 }
 
 /** 分享里的文件。 */
@@ -394,6 +433,10 @@ export const api = {
   restoreTrash: (ids: number[]) => call<{ restored: string[]; failed: { id: number; name: string; error: string }[] }>("POST", V + "/fs/trash/restore", { ids }),
   purgeTrash: (ids: number[]) => call<{ failed: { id: number; name: string; error: string }[] }>("POST", V + "/fs/trash/purge", { ids }),
   emptyTrash: () => call<{ task: number }>("POST", V + "/fs/trash/empty"),
+  versions: (path: string) => call<{ items: FileVersion[]; remove: boolean }>("GET", V + "/fs/versions?" + q({ path })),
+  restoreVersion: (path: string, id: number) => call<unknown>("POST", V + "/fs/versions/restore", { path, id }),
+  removeVersion: (path: string, id: number) => call<unknown>("POST", V + "/fs/versions/remove", { path, id }),
+  versionUsage: () => call<VersionUsage>("GET", V + "/admin/versions"),
   copy: (src: string[], dst: string, conflict: Conflict) => call<{ task: number }>("POST", V + "/fs/copy", { src, dst, conflict }),
   move: (src: string[], dst: string, conflict: Conflict) => call<{ task: number }>("POST", V + "/fs/move", { src, dst, conflict }),
   batchRename: (dir: string, pairs: { from: string; to: string }[]) => call<{ task: number }>("POST", V + "/fs/batch-rename", { dir, pairs }),
@@ -401,6 +444,7 @@ export const api = {
   /** 准备打包下载：返回几分钟内有效的下载地址。skipped 是没有下载权限或需要目录密码、没有打进包里的项数。 */
   zip: (paths: string[]) => call<{ url: string; name: string; files: number; size: number; skipped: number }>("POST", V + "/fs/zip", { paths }),
   archive: (path: string) => call<{ entries: ArchiveEntry[] | null }>("GET", V + "/fs/archive?" + q({ path })),
+  compress: (paths: string[], dst: string, name: string) => call<{ task: number }>("POST", V + "/fs/compress", { paths, dst, name }),
   decompress: (path: string, dst: string, new_dir: boolean, conflict: Conflict) => call<{ task: number }>("POST", V + "/fs/decompress", { path, dst, new_dir, conflict }),
   search: (qs: string, scope: string) => call<{ hits: SearchHit[] | null; indexed: boolean }>("GET", V + "/fs/search?" + q({ q: qs, scope })),
   usage: (path: string, dir: string) => call<{ report: SpaceReport | null; task: number }>("GET", V + "/fs/usage?" + q({ path, dir })),
@@ -473,6 +517,7 @@ export const api = {
   setSite: (s: Site) => call<Site>("PUT", V + "/admin/settings/site", s),
   activity: (f: { q?: string; group?: string; user?: string; before?: number }) =>
     call<{ items: ActivityEvent[]; next: number; days: number }>("GET", V + "/admin/activity?" + q(Object.fromEntries(Object.entries(f).filter(([, v]) => v).map(([k, v]) => [k, String(v)])))),
+  traffic: () => call<TrafficStats>("GET", V + "/admin/traffic"),
   getSettings: <T,>(section: SettingsSection) => call<T>("GET", V + "/admin/settings/" + section),
   putSettings: <T,>(section: SettingsSection, v: T) => call<T>("PUT", V + "/admin/settings/" + section, v),
   oidcProviders: () => call<OIDCProvider[] | null>("GET", V + "/admin/oidc"),
@@ -481,8 +526,10 @@ export const api = {
   schedules: () => call<{ items: Schedule[] }>("GET", V + "/admin/schedules"),
   saveSchedule: (id: number, v: ScheduleInput) => call<{ items: Schedule[] }>(id ? "PUT" : "POST", V + "/admin/schedules" + (id ? "/" + id : ""), v),
   deleteSchedule: (id: number) => call<{ items: Schedule[] }>("DELETE", V + "/admin/schedules/" + id),
-  runSchedule: (id: number) => call<{ items: Schedule[] }>("POST", V + "/admin/schedules/" + id + "/run"),
+  runSchedule: (id: number, approve = "") => call<{ items: Schedule[] }>("POST", V + "/admin/schedules/" + id + "/run", { approve }),
+  previewSync: (id: number, params: ScheduleParams, looked: (n: number) => void, signal: AbortSignal) => withReauth(() => sendPreview({ id, params }, looked, signal)),
   notifyConfig: () => call<NotifyConfig>("GET", V + "/admin/notify"),
+  notifyPushKey: () => call<{ key: string }>("GET", V + "/admin/notify/push-key").then((r) => r.key),
   setNotify: (v: { lang: string; off: string[] }) => call<NotifyConfig>("PUT", V + "/admin/notify", v),
   saveNotifyChannel: (name: string, v: NotifyInput) => call<NotifyConfig>("PUT", V + "/admin/notify/" + name, v),
   removeNotifyChannel: (name: string) => call<NotifyConfig>("DELETE", V + "/admin/notify/" + name),

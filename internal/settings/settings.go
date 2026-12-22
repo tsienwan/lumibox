@@ -48,6 +48,48 @@ type Tasks struct {
 	DecompressWorkers int `json:"decompress_workers"`
 }
 
+// Limits 是经过服务器的文件内容的限速，单位 KB/s，0 表示不限。
+type Limits struct {
+	Download int64 `json:"download"` // 由服务器中转的下载
+	Upload   int64 `json:"upload"`
+	Task     int64 `json:"task"` // 后台任务
+	// 只在每天这段时间里限（“08:00”这样的写法，结束可以早于开始，表示跨过半夜），按 TZ 的时间；都为空表示全天。
+	From string `json:"from"`
+	To   string `json:"to"`
+	TZ   string `json:"tz"`
+}
+
+// Traffic 是流量统计的设置。
+type Traffic struct {
+	QuotaGB int64  `json:"quota_gb"` // 每月额度，0 表示没有
+	Count   string `json:"count"`    // 额度怎么算：只算发出去的（out），还是收发都算（both）
+	Alert   int    `json:"alert"`    // 用到百分之几时提醒
+	TZ      string `json:"tz"`       // 按哪个时区算一天，空表示服务器的时区
+}
+
+// 流量额度的算法。
+const (
+	CountOut  = "out"
+	CountBoth = "both"
+)
+
+// TrafficNotice 记着这个月的流量提醒发到哪一步了，免得重启之后又发一遍。
+type TrafficNotice struct {
+	Month string `json:"month"`
+	Level int    `json:"level"` // 提醒过的百分比
+}
+
+// Window 把时段换成从 0 点算起的分钟数和时区；全天时两个分钟数相等。
+func (l Limits) Window() (from, to int, zone *time.Location) {
+	a, err1 := time.Parse("15:04", l.From)
+	b, err2 := time.Parse("15:04", l.To)
+	zone, err3 := time.LoadLocation(l.TZ)
+	if err1 != nil || err2 != nil || err3 != nil {
+		return 0, 0, time.UTC
+	}
+	return a.Hour()*60 + a.Minute(), b.Hour()*60 + b.Minute(), zone
+}
+
 // Index 是搜索索引的设置。
 type Index struct {
 	AutoSync bool `json:"auto_sync"` // 浏览目录时顺带校正索引
@@ -56,6 +98,12 @@ type Index struct {
 // Trash 是回收站的设置。
 type Trash struct {
 	Days int `json:"days"` // 删除多少天后自动清理，0 表示不自动清理
+}
+
+// Versions 是历史版本的设置：覆盖文件时旧的那份留几份、留多久。
+type Versions struct {
+	Count int `json:"count"` // 每个文件最多留几份，0 表示不留
+	Days  int `json:"days"`  // 被覆盖多少天后清理，0 表示不按时间清理
 }
 
 // Activity 是操作记录的设置。
@@ -276,6 +324,77 @@ func (s *Store) SetTasks(v Tasks) error {
 	return s.set("tasks", v)
 }
 
+// Limits 返回限速设置；出厂不限。
+func (s *Store) Limits() Limits {
+	var v Limits
+	s.get("limits", &v)
+	return v
+}
+
+// Traffic 返回流量统计的设置；出厂没有额度。
+func (s *Store) Traffic() Traffic {
+	v := Traffic{Count: CountOut, Alert: 80}
+	s.get("traffic", &v)
+	return v
+}
+
+// SetTraffic 保存流量统计的设置。
+func (s *Store) SetTraffic(v Traffic) error {
+	if v.QuotaGB < 0 || v.QuotaGB > 1<<20 {
+		return errors.New("每月额度要在 0 到 1048576 GB 之间，0 表示没有额度")
+	}
+	if v.Count != CountOut && v.Count != CountBoth {
+		return errors.New("不认识的额度算法")
+	}
+	if v.Alert < 1 || v.Alert > 100 {
+		return errors.New("提醒线要在 1% 到 100% 之间")
+	}
+	if _, err := time.LoadLocation(v.TZ); err != nil || v.TZ == "Local" {
+		return errors.New("不认识的时区")
+	}
+	return s.set("traffic", v)
+}
+
+// TrafficNotice 返回流量提醒发到哪一步了。
+func (s *Store) TrafficNotice() (v TrafficNotice) {
+	s.get("traffic_notice", &v)
+	return v
+}
+
+// SetTrafficNotice 记下流量提醒发到哪一步了。
+func (s *Store) SetTrafficNotice(v TrafficNotice) error { return s.set("traffic_notice", v) }
+
+// 限速的范围：太小了连一段视频的开头都传不完，网盘也会当成断线。
+const (
+	minLimit = 16       // KB/s
+	maxLimit = 10 << 20 // KB/s，10 GB/s
+)
+
+// SetLimits 保存限速设置。
+func (s *Store) SetLimits(v Limits) error {
+	for _, n := range []int64{v.Download, v.Upload, v.Task} {
+		if n != 0 && (n < minLimit || n > maxLimit) {
+			return errors.New("限速最低 16 KB/s，0 表示不限")
+		}
+	}
+	if v.From == "" && v.To == "" {
+		v.TZ = ""
+		return s.set("limits", v)
+	}
+	for _, at := range []string{v.From, v.To} {
+		if _, err := time.Parse("15:04", at); err != nil || len(at) != 5 {
+			return errors.New("请填写时段的开始和结束时间")
+		}
+	}
+	if v.From == v.To {
+		return errors.New("时段的开始和结束不能是同一个时间；要全天限速就不设时段")
+	}
+	if _, err := time.LoadLocation(v.TZ); err != nil || v.TZ == "" || v.TZ == "Local" {
+		return errors.New("不认识的时区")
+	}
+	return s.set("limits", v)
+}
+
 // Index 返回索引设置。
 func (s *Store) Index() Index {
 	v := Index{AutoSync: true}
@@ -299,6 +418,27 @@ func (s *Store) SetTrash(v Trash) error {
 		return errors.New("保留天数要在 0 到 3650 之间，0 表示不自动清理")
 	}
 	return s.set("trash", v)
+}
+
+// DefaultVersions 是出厂的历史版本设置。
+func DefaultVersions() Versions { return Versions{Count: 10, Days: 30} }
+
+// Versions 返回历史版本设置。
+func (s *Store) Versions() Versions {
+	v := DefaultVersions()
+	s.get("versions", &v)
+	return v
+}
+
+// SetVersions 保存历史版本设置。
+func (s *Store) SetVersions(v Versions) error {
+	if v.Count < 0 || v.Count > 100 {
+		return errors.New("每个文件留的份数要在 0 到 100 之间，0 表示不留")
+	}
+	if v.Days < 0 || v.Days > 3650 {
+		return errors.New("保留天数要在 0 到 3650 之间，0 表示不自动清理")
+	}
+	return s.set("versions", v)
 }
 
 // Activity 返回操作记录设置；出厂保留 180 天。

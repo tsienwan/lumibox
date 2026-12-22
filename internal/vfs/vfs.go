@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -20,6 +21,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/tsienwan/lumibox/internal/driver"
+	"github.com/tsienwan/lumibox/internal/flow"
 	"github.com/tsienwan/lumibox/internal/secrets"
 )
 
@@ -57,11 +59,17 @@ type Manager struct {
 
 	cache *dirCache
 	sf    singleflight.Group
+
+	// Flow 给经过服务器的文件内容限速、计数。
+	Flow *flow.Meter
+	// Keeper 记下被覆盖的旧文件，为空时覆盖就是直接覆盖（见 replace.go）。启动时设好，之后不变。
+	Keeper    Keeper
+	replacing keyLocks // 正在替换的文件
 }
 
 // New 创建存储管理器（还没加载存储，调用 Reload）。
 func New(db *sql.DB, sec *secrets.Store, log *slog.Logger) *Manager {
-	return &Manager{db: db, secrets: sec, log: log, http: newHTTPClient(), tree: newTree(), byID: map[int64]*Mount{}, cache: newDirCache()}
+	return &Manager{db: db, secrets: sec, log: log, http: newHTTPClient(), tree: newTree(), byID: map[int64]*Mount{}, cache: newDirCache(), Flow: &flow.Meter{}}
 }
 
 // Reload 从数据库重新加载全部存储。配置没变的存储也会重建（第一版足够简单可靠）。
@@ -109,6 +117,7 @@ func (m *Manager) initMount(ctx context.Context, mt *Mount, r storageRow) {
 	if info.NoCache {
 		mt.CacheTTL = 0
 	}
+	mt.HTTP = m.http
 	d := info.New()
 	e := &env{m: m, id: r.id, info: info, config: r.config, log: m.log.With("storage", r.id, "driver", r.driver)}
 	if r.proxy != "" {
@@ -118,8 +127,9 @@ func (m *Manager) initMount(ctx context.Context, mt *Mount, r storageRow) {
 			return
 		}
 		mt.Proxy, mt.HTTP = u, newHTTPClient(u)
-		e.http = mt.HTTP
 	}
+	mt.HTTP = &http.Client{Transport: m.Flow.Transport(mt.HTTP.Transport, mt.ID)}
+	e.http = mt.HTTP
 	err := func() (err error) {
 		defer func() {
 			if p := recover(); p != nil {
@@ -139,7 +149,7 @@ func (m *Manager) initMount(ctx context.Context, mt *Mount, r storageRow) {
 	mt.Driver, mt.Status = d, StatusOK
 }
 
-// clientFor 返回路径所在存储的出站客户端：存储设了出口代理时走代理，否则用共用的。
+// clientFor 返回路径所在存储的出站客户端。
 func (m *Manager) clientFor(p string) *http.Client {
 	if mt, _ := m.resolve(Clean(p)); mt != nil && mt.HTTP != nil {
 		return mt.HTTP
@@ -449,7 +459,24 @@ func (m *Manager) Open(ctx context.Context, p string, opt driver.OpenOptions) (*
 	if l.URL == "" && l.Reader == nil {
 		return nil, errors.New("驱动没有返回可用的链接")
 	}
+	if l.Reader != nil && mt.Info.Direct {
+		l.Reader = m.fromRemote(mt.ID, l.Reader)
+	}
 	return &Opened{Link: l, ProxyOnly: mt.Info.ProxyOnly || l.URL == "", Name: path.Base(p)}, nil
+}
+
+// fromRemote 给自己建连接的存储（driver.Info.Direct）读出来的内容限速、计数；走 HTTP 的在出站客户端里限。
+func (m *Manager) fromRemote(loc int64, rr driver.RangeReader) driver.RangeReader {
+	return driver.RangeReaderFunc(func(ctx context.Context, off, length int64) (io.ReadCloser, error) {
+		rc, err := rr.ReadRange(ctx, off, length)
+		if err != nil || rc == nil {
+			return rc, err
+		}
+		return struct {
+			io.Reader
+			io.Closer
+		}{m.Flow.FromRemote(flow.At(ctx, loc), rc), rc}, nil
+	})
 }
 
 // writeTarget 找到可写的存储；挂载点本身和虚拟目录不能作为被修改的对象。
@@ -512,8 +539,12 @@ func (m *Manager) Rename(ctx context.Context, p, newName string) (Item, error) {
 	if !ok {
 		return Item{}, driver.ErrNotSupported
 	}
+	id, from, track := m.tracked(ctx, p)
 	e, err := rn.Rename(ctx, driver.Ref{Path: inner}, strings.TrimSpace(newName))
 	m.invalidate(mt, path.Dir(inner))
+	if err == nil && track {
+		m.moved(id, from, path.Join(path.Dir(Clean(p)), strings.TrimSpace(newName)))
+	}
 	return Item{Entry: e}, err
 }
 
@@ -531,8 +562,12 @@ func (m *Manager) Remove(ctx context.Context, p string) error {
 	if !ok {
 		return driver.ErrNotSupported
 	}
+	id, home, track := m.tracked(ctx, p)
 	err = rm.Remove(ctx, driver.Ref{Path: inner})
 	m.invalidate(mt, path.Dir(inner))
+	if err == nil && track {
+		m.Keeper.Gone(id, home)
+	}
 	return err
 }
 
@@ -549,10 +584,40 @@ func (m *Manager) Put(ctx context.Context, dir string, up driver.Upload) (Item, 
 	if !ok {
 		return Item{}, driver.ErrNotSupported
 	}
+	if up.Size < 0 && mt.Info.SizeFirst {
+		tmp, err := driver.NewTemp()
+		if err != nil {
+			return Item{}, err
+		}
+		defer tmp.Close()
+		if up.Size, err = io.Copy(tmp, readerFunc(func(p []byte) (int, error) {
+			if err := ctx.Err(); err != nil {
+				return 0, err
+			}
+			return up.Reader.Read(p)
+		})); err != nil {
+			return Item{}, err
+		}
+		up.Reader = io.NewSectionReader(tmp, 0, up.Size)
+	}
+	if hm, hin, keep := m.replaces(ctx, path.Join(Clean(dir), up.Name), up); keep {
+		it, ok, err := m.putKeeping(ctx, hm, hin, up)
+		if ok {
+			m.invalidate(mt, inner)
+			return it, err
+		}
+	}
+	if mt.Info.Direct {
+		up.Reader = m.Flow.ToRemote(flow.At(ctx, mt.ID), up.Reader)
+	}
 	e, err := pt.Put(ctx, driver.Ref{Path: inner}, up)
 	m.invalidate(mt, inner)
 	return Item{Entry: e}, err
 }
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 // Drivers 列出可用的驱动和它们的配置表单。
 type DriverView struct {

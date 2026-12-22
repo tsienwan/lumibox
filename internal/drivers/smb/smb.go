@@ -35,7 +35,7 @@ type Config struct {
 
 func init() {
 	driver.Register(driver.Info{
-		Slug: "smb", Name: "SMB 共享", Category: driver.CategoryProtocol, Config: Config{}, Trash: driver.TrashMove,
+		Slug: "smb", Name: "SMB 共享", Category: driver.CategoryProtocol, Config: Config{}, Trash: driver.TrashMove, Direct: true,
 		ProxyOnly: true,
 		New:       func() driver.Driver { return &SMB{} },
 	})

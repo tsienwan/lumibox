@@ -8,6 +8,7 @@ import { languages, langMode, setLang, useT, type LangMode } from "./i18n";
 import { setTheme, useTheme, type ThemeMode } from "./theme";
 import { Avatar, Backdrop, Empty, LangButton, Menu, Sheet, SiteLogo, ThemeButton, Toasts, toast, toastErr, useNarrow, useVisibleInterval } from "./components/ui";
 import { MiniPlayer } from "./components/MiniPlayer";
+import { onNotificationClick } from "./push";
 import { ReauthHost } from "./components/Reauth";
 import { Login, Setup, redirectTarget } from "./pages/Login";
 import { Files } from "./pages/Files";
@@ -28,6 +29,8 @@ const ReceiveView = lazy(() => import("./pages/ReceiveView").then((m) => ({ defa
 const ShareView = lazy(() => import("./pages/ShareView").then((m) => ({ default: m.ShareView })));
 
 export function App() {
+  const nav = useNavigate();
+  useEffect(() => onNotificationClick(nav), [nav]);
   const [boot, setBoot] = useState<Boot | null>(null);
   const [fatal, setFatal] = useState("");
   const reload = useCallback(() => api.boot().then(setBoot).catch((e) => setFatal(e.message)), []);

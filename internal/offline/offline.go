@@ -24,6 +24,8 @@ type Source struct {
 	URL     string // http(s):// 或 magnet:?xt=…
 	Torrent []byte // .torrent 文件内容（URL 为空时）
 	Name    string // 显示用
+	// Wrap 包住内置下载收到的内容（限速），可以为空。外部的下载工具自己上网，这里管不到。
+	Wrap func(io.Reader) io.Reader
 }
 
 // State 是任务所处的阶段。

@@ -52,6 +52,8 @@ type Info struct {
 	LinkBinding Binding
 	IDBased     bool      // 按 ID 定位：驱动自己缓存路径到 ID 的解析
 	Trash       TrashKind // 删除之后还能不能找回来（见 TrashKind）
+	Direct      bool      // 自己建连接，不用 Env.HTTP（SFTP、FTP、SMB）：限速由上层包在读写的内容上
+	SizeFirst   bool      // 上传之前要知道大小：不知道时上层先落成临时文件
 	New         func() Driver
 }
 

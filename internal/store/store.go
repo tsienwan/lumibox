@@ -369,6 +369,31 @@ var migrations = []string{
 		wall  INTEGER NOT NULL,
 		seen  INTEGER NOT NULL
 	) WITHOUT ROWID;`,
+
+	// 18：被覆盖的旧版本：文件在存储的回收站目录里，见 internal/versions。
+	`CREATE TABLE versions (
+		id     INTEGER PRIMARY KEY,
+		loc_id INTEGER NOT NULL,
+		path   TEXT    NOT NULL,
+		token  TEXT    NOT NULL UNIQUE,
+		name   TEXT    NOT NULL,
+		size   INTEGER NOT NULL,
+		mtime  INTEGER NOT NULL,
+		at     INTEGER NOT NULL,
+		state  INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE INDEX idx_versions_path ON versions(loc_id, path, id);`,
+
+	// 19：经过服务器的流量，按天累计，见 internal/traffic。
+	`CREATE TABLE traffic (
+		day       TEXT    NOT NULL,
+		loc_id    INTEGER NOT NULL,
+		user_id   INTEGER NOT NULL,
+		source    TEXT    NOT NULL,
+		bytes_in  INTEGER NOT NULL,
+		bytes_out INTEGER NOT NULL,
+		PRIMARY KEY (day, loc_id, user_id, source)
+	) WITHOUT ROWID;`,
 }
 
 // Open 打开（必要时创建）数据库并执行未执行过的迁移；要改结构时先留一份快照（见 snapshot.go）。

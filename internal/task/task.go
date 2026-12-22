@@ -12,6 +12,8 @@ import (
 	"runtime/debug"
 	"sync"
 	"time"
+
+	"github.com/tsienwan/lumibox/internal/flow"
 )
 
 // 任务状态。
@@ -284,7 +286,7 @@ func (m *Manager) schedule(kind string) {
 }
 
 func (m *Manager) start(kind string, id, creator int64, params json.RawMessage, cp string) {
-	ctx, cancel := context.WithCancel(m.ctx)
+	ctx, cancel := context.WithCancel(flow.With(m.ctx, flow.Tag{User: creator, Source: flow.Task}))
 	h := &Handle{m: m, ID: id, CreatorID: creator, params: params, checkpoint: cp}
 	m.db.QueryRow(`SELECT done_items, total_items, done_bytes, total_bytes FROM tasks WHERE id = ?`, id).Scan(&h.doneItems, &h.total, &h.doneBytes, &h.totBytes)
 	m.db.QueryRow(`SELECT COUNT(*) FROM task_failures WHERE task_id = ?`, id).Scan(&h.failures)

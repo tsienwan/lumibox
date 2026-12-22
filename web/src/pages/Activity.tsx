@@ -18,8 +18,9 @@ const actions = (t: T): Record<string, string> => ({
   "auth.passkey_add": t("添加 Passkey"), "auth.passkey_remove": t("删除 Passkey"), "auth.app_add": t("新建应用密码"), "auth.app_remove": t("吊销应用密码"),
   "auth.token_add": t("新建 API 令牌"), "auth.token_remove": t("吊销 API 令牌"), "auth.oidc_link": t("绑定单点登录"), "auth.oidc_unlink": t("解绑单点登录"),
   "auth.session_revoke": t("让设备退出登录"),
-  "file.upload": t("上传"), "file.receive": t("用收文件链接上传"), "file.mkdir": t("新建文件夹"), "file.rename": t("重命名"), "file.copy": t("复制"), "file.move": t("移动"), "file.extract": t("解压"),
+  "file.upload": t("上传"), "file.receive": t("用收文件链接上传"), "file.mkdir": t("新建文件夹"), "file.rename": t("重命名"), "file.copy": t("复制"), "file.move": t("移动"), "file.extract": t("解压"), "file.compress": t("压缩"),
   "file.offline": t("离线下载"), "file.trash": t("移到回收站"), "file.delete": t("删除"), "file.restore": t("从回收站恢复"), "file.purge": t("彻底删除"), "file.empty": t("清空回收站"),
+  "file.version_restore": t("换回历史版本"), "file.version_remove": t("删除历史版本"),
   "share.create": t("创建分享"), "share.update": t("修改分享"), "share.delete": t("删除分享"),
   "share.receive_create": t("创建收文件链接"), "share.receive_update": t("修改收文件链接"), "share.receive_delete": t("删除收文件链接"),
   "user.create": t("新建用户"), "user.update": t("修改用户"), "user.delete": t("删除用户"), "user.group_save": t("保存用户组"), "user.group_delete": t("删除用户组"),
@@ -51,13 +52,13 @@ const details = (t: T): Record<string, Record<string, string>> => ({
   "user.update": { password: t("重设了密码") },
   "user.rule_save": { allow: t("允许"), deny: t("禁止") }, "user.rule_delete": { allow: t("允许"), deny: t("禁止") },
   "setting.schedule": { enabled: t("启用"), disabled: t("停用") }, "file.trash": { sync: t("定时同步") },
-  "setting.save": { webhook: "Webhook", telegram: "Telegram", feishu: t("飞书"), email: t("邮件") },
+  "setting.save": { webhook: "Webhook", telegram: "Telegram", feishu: t("飞书"), email: t("邮件"), push: t("手机和电脑") },
   "storage.update": { enabled: t("启用"), disabled: t("停用") },
 });
 
 const sections = (t: T): Record<string, string> => ({
   site: t("站点"), logo: t("站点标志"), guest: t("访客"), login: t("登录有效期"), links: t("签名链接"), tasks: t("任务并发"), index: t("搜索索引"),
-  notify: t("通知"), trash: t("回收站保留时间"), activity: t("操作记录保留时间"), oidc: t("单点登录"), offline: t("离线下载"), update: t("升级方式"),
+  notify: t("通知"), trash: t("回收站保留时间"), activity: t("操作记录保留时间"), versions: t("历史版本"), limits: t("限速"), traffic: t("每月额度"), oidc: t("单点登录"), offline: t("离线下载"), update: t("升级方式"),
 });
 
 /** 对象是哪些：一个写名字，多个写第一个和总数。 */
@@ -75,7 +76,7 @@ function objects(t: T, e: ActivityEvent): string {
 function describe(t: T, e: ActivityEvent): string {
   const what = objects(t, e);
   const detail = details(t)[e.action]?.[e.detail] ?? (e.action.startsWith("task.") ? taskKinds(t)[e.detail] : undefined) ?? e.detail;
-  if (["file.rename", "file.copy", "file.move", "file.extract"].includes(e.action) && detail) return what + " → " + detail;
+  if (["file.rename", "file.copy", "file.move", "file.extract", "file.compress"].includes(e.action) && detail) return what + " → " + detail;
   if (e.action === "file.offline" && detail) return detail + " → " + what;
   if (e.action === "auth.fail" && e.n > 1) return [detail, what, t("连续 {n} 次", { n: e.n })].filter(Boolean).join(" · ");
   return [what, detail].filter(Boolean).join(" · ");

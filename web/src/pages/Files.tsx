@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
-  ArrowDown, ArrowLeft, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, Folder, Plus, X, CircleAlert, ClipboardCopy, ClipboardPaste, Copy, CloudDownload, Download, Ellipsis, ExternalLink, Eye, FileArchive, FolderInput, FolderOpen, FolderDown,
+  ArrowDown, ArrowLeft, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, Folder, Plus, X, CircleAlert, ClipboardCopy, ClipboardPaste, Copy, CloudDownload, Download, Ellipsis, ExternalLink, Eye, FileArchive, FolderArchive, FolderInput, FolderOpen, FolderDown,
   FolderPlus, FolderUp, House, LayoutGrid, Lock, Link as LinkIcon, List as ListIcon, LoaderCircle, LogIn, Pencil, PencilLine, RefreshCw, Search, Share2,
   ChartPie, CopyMinus, ImagePlus, Images, Inbox, Info, ListChecks, Scissors, Settings2, Terminal, Trash2, Upload, UploadCloud,
 } from "lucide-react";
@@ -10,12 +10,12 @@ import { DetailsDialog } from "./files/DetailsDialog";
 import { api, archiveURL, hasThumb, saveContent, signedURL, thumbURL, type ApiError, type Item, type ListReply, type SearchHit } from "../api";
 import { useT } from "../i18n";
 import { FileIcon } from "../fileicon";
-import { isArchive, join, parentOf, pathFromURL, urlFromPath } from "../paths";
+import { isArchive, join, parentOf, pathFromURL, splitExt, urlFromPath } from "../paths";
 import { ContextMenu, Empty, Md, Modal, Sheet, SheetItems, copyText, fmtSize, fmtTime, toast, toastErr, type CtxItem, Menu, useNarrow } from "../components/ui";
 import { GridView, ListView, parseSort, sortItems, type DragHandlers, type SortState } from "../components/FileList";
 import { ReceiveDialog } from "../components/ReceiveDialog";
 import { ShareDialog } from "../components/ShareDialog";
-import { BatchRenameDialog, CopyMoveDialog, DecompressDialog, DeleteDialog, NameDialog, OfflineDialog, TransferConfirm, UnlockForm, VaultUnlockForm } from "./files/dialogs";
+import { BatchRenameDialog, CompressDialog, CopyMoveDialog, DecompressDialog, DeleteDialog, NameDialog, OfflineDialog, TransferConfirm, UnlockForm, VaultUnlockForm } from "./files/dialogs";
 import { useVaultIdle } from "./files/vault";
 import { UsageDialog } from "./files/UsageDialog";
 import { DupsDialog } from "./files/DupsDialog";
@@ -42,7 +42,7 @@ function save(k: string, v: unknown) { try { localStorage.setItem(k, JSON.string
 type Dialog =
   | { kind: "mkdir" } | { kind: "rename"; item: Item } | { kind: "delete"; names: string[] }
   | { kind: "copy" | "move" | "batch"; names: string[] } | { kind: "share"; names: string[]; self?: boolean } | { kind: "receive"; path: string } | { kind: "offline" }
-  | { kind: "decompress"; name: string } | { kind: "archive"; item: Item } | { kind: "details"; item: Item } | { kind: "keys" } | { kind: "storage"; path: string; mode: "edit" | "icon" }
+  | { kind: "decompress"; name: string } | { kind: "compress"; names: string[] } | { kind: "archive"; item: Item } | { kind: "details"; item: Item } | { kind: "keys" } | { kind: "storage"; path: string; mode: "edit" | "icon" }
   | { kind: "usage" | "dups"; path: string } | { kind: "links"; names: string[] }
   | { kind: "xfer"; mode: "copy" | "move"; from: string; names: string[]; to: string; fromClip?: boolean };
 
@@ -385,6 +385,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
     if (can("move") && !anyFixed) out.push({ label: t("剪切"), icon: <Scissors />, hint: "Ctrl+X", onClick: () => toClip("cut", names) });
     if (can("copy") && !anyFixed) out.push({ label: t("复制"), icon: <ClipboardCopy />, hint: "Ctrl+C", onClick: () => toClip("copy", names) });
     if (one && !one.is_dir && isArchive(one.name) && can("archive")) out.push({ label: t("解压到…"), icon: <FileArchive />, onClick: () => setDialog({ kind: "decompress", name: one.name }) });
+    if (can("copy") && can("read") && !anyFixed && !(one && !one.is_dir && isArchive(one.name))) out.push({ label: t("压缩到…"), icon: <FolderArchive />, onClick: () => setDialog({ kind: "compress", names }) });
     if (!guest && can("share") && !anyFixed) out.push({ label: t("分享"), icon: <Share2 />, onClick: () => setDialog({ kind: "share", names }) });
     if (one?.is_dir && canReceive) out.push({ label: t("收文件链接"), icon: <Inbox />, onClick: () => setDialog({ kind: "receive", path: join(path, one.name) }) });
     if (one?.is_dir) out.push(...cleanupItems(join(path, one.name)));
@@ -800,7 +801,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
       </Suspense>}
       {dialog?.kind === "links" && <LinksDialog paths={dialog.names.map((n) => join(path, n))} onClose={() => setDialog(null)} />}
       {dialog?.kind === "details" && <DetailsDialog dir={path} item={dialog.item} admin={admin} guest={guest} onClose={() => setDialog(null)}
-        onEditStorage={editStorage} onChangeIcon={changeIcon} />}
+        onEditStorage={editStorage} onChangeIcon={changeIcon} onChanged={() => refresh(true)} />}
       {dialog?.kind === "mkdir" && <NameDialog title={t("新建文件夹")} initial="" action={t("新建")} onClose={() => setDialog(null)}
         onSubmit={async (name) => { await api.mkdir(path, name); toast(t("已新建文件夹")); refresh(true); }} />}
       {dialog?.kind === "rename" && <NameDialog title={t("重命名")} initial={dialog.item.name} action={t("保存")} onClose={() => setDialog(null)}
@@ -828,6 +829,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
       {dialog?.kind === "dups" && <DupsDialog path={dialog.path} days={data?.trash_days} onClose={() => setDialog(null)} onChanged={() => refresh(true)}
         goTrash={() => nav("/@trash")} onOpen={(dir, focus) => { setDialog(null); nav(urlFromPath(dir), { state: { focus } }); }} />}
       {dialog?.kind === "offline" && <OfflineDialog dir={path} goTasks={goTasks} onClose={() => { setDialog(null); watchTasks(); }} />}
+      {dialog?.kind === "compress" && <CompressDialog dir={path} names={dialog.names} initial={dialog.names.length > 1 ? segs[segs.length - 1] ?? t("压缩包") : byName.get(dialog.names[0])?.is_dir ? dialog.names[0] : splitExt(dialog.names[0])[0]} goTasks={goTasks} onClose={() => { setDialog(null); watchTasks(); }} />}
       {dialog?.kind === "decompress" && <DecompressDialog path={join(path, dialog.name)} dir={path} goTasks={goTasks} onClose={() => { setDialog(null); watchTasks(); }} />}
       {dialog?.kind === "archive" && (
         <ArchiveView path={join(path, dialog.item.name)} item={dialog.item} download={fileURL(dialog.item, true)} canExtract={can("archive")}

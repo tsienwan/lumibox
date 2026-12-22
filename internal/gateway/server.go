@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/tsienwan/lumibox/internal/access"
@@ -42,9 +43,11 @@ import (
 	"github.com/tsienwan/lumibox/internal/share"
 	"github.com/tsienwan/lumibox/internal/task"
 	"github.com/tsienwan/lumibox/internal/thumb"
+	"github.com/tsienwan/lumibox/internal/traffic"
 	"github.com/tsienwan/lumibox/internal/transfer"
 	"github.com/tsienwan/lumibox/internal/trash"
 	"github.com/tsienwan/lumibox/internal/update"
+	"github.com/tsienwan/lumibox/internal/versions"
 	"github.com/tsienwan/lumibox/internal/vfs"
 )
 
@@ -77,7 +80,9 @@ type Deps struct {
 	Transfer *transfer.Service
 	Search   *search.Index
 	Trash    *trash.Store     // 为空时按数据库和存储自己建一个
+	Versions *versions.Store  // 为空时按数据库和存储自己建一个
 	Activity *activity.Store  // 为空时按数据库自己建一个
+	Traffic  *traffic.Store   // 为空时按数据库自己建一个
 	Notify   *notify.Notifier // 为空时自己建一个
 	Schedule *schedule.Store  // 为空时按数据库自己建一个
 	Secrets  *secrets.Store
@@ -117,6 +122,8 @@ type Server struct {
 	vaults    vaultLocks   // 加密库的解锁状态
 	reports   reportStore  // 占用分析、查重、照片视图的结果
 	photos    photoJobs    // 正在看的照片视图
+
+	trafficZone atomic.Pointer[time.Location] // 按哪个时区算一天的流量
 }
 
 // New 创建 HTTP 服务。Static 为空表示前端还没构建。
@@ -137,6 +144,12 @@ func New(cfg Config, d Deps) *Server {
 		s.Trash = trash.New(d.DB, d.FS, d.Log)
 	}
 	s.Trash.Days = func() int { return d.Settings.Trash().Days }
+	if s.Versions == nil {
+		s.Versions = versions.New(d.DB, d.FS, d.Log)
+	}
+	s.Versions.Policy = d.Settings.Versions
+	s.Trash.Purged = s.Versions.Purged
+	d.FS.Keeper = s.Versions
 	if s.Receive == nil {
 		s.Receive = receive.New(d.DB)
 	}
@@ -144,6 +157,13 @@ func New(cfg Config, d Deps) *Server {
 		s.Activity = activity.New(d.DB, d.Log)
 	}
 	s.Activity.Days = func() int { return d.Settings.Activity().Days }
+	if s.Traffic == nil {
+		s.Traffic = traffic.New(d.DB, d.Log)
+	}
+	s.applyTrafficZone()
+	s.Traffic.Zone = s.trafficZone.Load
+	s.Traffic.Flushed = s.checkTraffic
+	d.FS.Flow.Count = s.Traffic.Add
 	if s.Notify == nil {
 		s.Notify = notify.New(context.Background(), d.Settings, d.Secrets, cfg.PublicURL, d.Log)
 	}
@@ -161,6 +181,7 @@ func New(cfg Config, d Deps) *Server {
 	d.Tasks.Register(kindUsage, 2, s.runUsage)
 	d.Tasks.Register(kindDups, 1, s.runDups)
 	d.Tasks.Register(kindHash, 2, s.runHash)
+	d.Tasks.Register(kindCompress, 1, s.runCompress)
 	if d.Transfer != nil {
 		d.Transfer.RegisterSync(d.Tasks, s.syncer())
 	}
@@ -173,6 +194,7 @@ func New(cfg Config, d Deps) *Server {
 		}}
 	s.cleanUploads()
 	s.applyLoginPolicy()
+	s.applyLimits()
 	s.routes()
 	return s
 }
@@ -198,6 +220,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/auth/reauth/passkey", s.api(s.handleReauthPasskey, loggedIn))
 	m.HandleFunc("POST /api/v1/auth/sudo", s.api(s.sudo(s.handleSudoCheck), loggedIn))
 	m.HandleFunc("GET /theme.css", s.handleThemeCSS)
+	m.HandleFunc("GET /manifest.webmanifest", s.handleManifest)
 
 	// 个人设置
 	m.HandleFunc("GET /api/v1/me", s.api(s.handleMe, loggedIn))
@@ -240,6 +263,9 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/fs/trash/restore", s.apiT(s.logged("file.restore", s.handleTrashRestore), loggedIn, withToken))
 	m.HandleFunc("POST /api/v1/fs/trash/purge", s.api(s.logged("file.purge", s.handleTrashPurge), loggedIn))
 	m.HandleFunc("POST /api/v1/fs/trash/empty", s.api(s.logged("file.empty", s.handleTrashEmpty), loggedIn))
+	m.HandleFunc("GET /api/v1/fs/versions", s.apiT(s.handleVersions, viewer, withToken))
+	m.HandleFunc("POST /api/v1/fs/versions/restore", s.apiT(s.logged("file.version_restore", s.handleVersionRestore), viewer, withToken))
+	m.HandleFunc("POST /api/v1/fs/versions/remove", s.api(s.logged("file.version_remove", s.handleVersionRemove), viewer))
 	m.HandleFunc("PUT /api/v1/fs/upload", s.apiT(s.logged("file.upload", s.handleUpload), viewer, withToken))
 	m.HandleFunc("POST /api/v1/fs/upload/init", s.apiT(s.handleUploadInit, viewer, withToken))
 	m.HandleFunc("PUT /api/v1/fs/upload/{id}/{index}", s.apiT(s.handleUploadChunk, viewer, withToken))
@@ -254,6 +280,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/fs/video", s.api(s.handleVideoStreams, viewer))
 	m.HandleFunc("GET /api/v1/fs/video/play", s.api(s.handleVideoPlay, viewer))
 	m.HandleFunc("GET /api/v1/fs/video/seg", s.api(s.handleVideoSeg, viewer))
+	m.HandleFunc("POST /api/v1/fs/compress", s.apiT(s.logged("file.compress", s.handleCompress), loggedIn, withToken))
 	m.HandleFunc("POST /api/v1/fs/decompress", s.apiT(s.logged("file.extract", s.handleDecompress), loggedIn, withToken))
 	m.HandleFunc("GET /api/v1/fs/search", s.apiT(s.handleSearch, viewer, withToken))
 	m.HandleFunc("GET /api/v1/fs/photos", s.api(s.handlePhotos, loggedIn))
@@ -273,6 +300,7 @@ func (s *Server) routes() {
 		m.HandleFunc(method+" /d/{path...}", s.apiT(s.handleDownload(false), signedOrViewer, withToken))
 		m.HandleFunc(method+" /p/{path...}", s.apiT(s.handleDownload(true), signedOrViewer, withToken))
 		m.HandleFunc(method+" /ad/{path...}", s.apiT(s.handleArchiveEntry, signedOrViewer, withToken))
+		m.HandleFunc(method+" /vd/{path...}", s.apiT(s.handleVersionFile, viewer, withToken))
 		m.HandleFunc(method+" /t/{path...}", s.apiT(s.handleThumb, signedOrViewer, withToken))
 		m.HandleFunc(method+" /sd/{id}/{path...}", s.api(s.handleShareDownload, anyone))
 	}
@@ -333,12 +361,16 @@ func (s *Server) routes() {
 	m.HandleFunc("DELETE /api/v1/admin/storages/{id}", s.api(s.logged("storage.delete", s.handleDeleteStorage), adminOnly))
 	m.HandleFunc("GET /api/v1/admin/settings/{section}", s.apiT(s.handleGetSection, adminOnly, settingsToken))
 	m.HandleFunc("PUT /api/v1/admin/settings/{section}", s.apiT(s.logged("setting.save", s.handleSetSection), adminOnly, settingsToken))
+	m.HandleFunc("GET /api/v1/admin/traffic", s.api(s.handleTraffic, adminOnly))
+	m.HandleFunc("GET /api/v1/admin/versions", s.api(s.handleVersionUsage, adminOnly))
 	m.HandleFunc("GET /api/v1/admin/schedules", s.api(s.handleSchedules, adminOnly))
 	m.HandleFunc("POST /api/v1/admin/schedules", s.api(s.logged("setting.schedule", s.handleSaveSchedule), adminOnly))
+	m.HandleFunc("POST /api/v1/admin/schedules/preview", s.api(s.handlePreviewSync, adminOnly))
 	m.HandleFunc("PUT /api/v1/admin/schedules/{id}", s.api(s.logged("setting.schedule", s.handleSaveSchedule), adminOnly))
 	m.HandleFunc("DELETE /api/v1/admin/schedules/{id}", s.api(s.logged("setting.schedule_delete", s.handleDeleteSchedule), adminOnly))
 	m.HandleFunc("POST /api/v1/admin/schedules/{id}/run", s.api(s.logged("setting.schedule_run", s.handleRunSchedule), adminOnly))
 	m.HandleFunc("GET /api/v1/admin/notify", s.api(s.handleGetNotify, adminOnly))
+	m.HandleFunc("GET /api/v1/admin/notify/push-key", s.api(s.handlePushKey, adminOnly))
 	m.HandleFunc("PUT /api/v1/admin/notify", s.api(s.logged("setting.save", s.handleSetNotify), adminOnly))
 	m.HandleFunc("PUT /api/v1/admin/notify/{channel}", s.api(s.logged("setting.save", s.handleSaveNotifyChannel), adminOnly))
 	m.HandleFunc("DELETE /api/v1/admin/notify/{channel}", s.api(s.logged("setting.save", s.handleDeleteNotifyChannel), adminOnly))
@@ -394,7 +426,7 @@ func isFilePath(p string) bool {
 	if p == "/mcp" || p == "/healthz" {
 		return true
 	}
-	for _, pre := range []string{"/d/", "/p/", "/ad/", "/sd/", dav.Prefix + "/"} {
+	for _, pre := range []string{"/d/", "/p/", "/ad/", "/vd/", "/sd/", dav.Prefix + "/"} {
 		if strings.HasPrefix(p, pre) {
 			return true
 		}
@@ -644,7 +676,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeErr(w, http.StatusForbidden, "forbidden", "没有权限")
 	case errors.Is(err, linksign.ErrBadSignature):
 		writeErr(w, http.StatusForbidden, "bad_signature", err.Error())
-	case errors.Is(err, driver.ErrNotFound), errors.Is(err, share.ErrNotFound), errors.Is(err, receive.ErrNotFound), errors.Is(err, task.ErrNotFound):
+	case errors.Is(err, driver.ErrNotFound), errors.Is(err, share.ErrNotFound), errors.Is(err, receive.ErrNotFound), errors.Is(err, task.ErrNotFound), errors.Is(err, versions.ErrNotFound):
 		writeErr(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, driver.ErrExists), errors.Is(err, share.ErrIDTaken):
 		writeErr(w, http.StatusConflict, "exists", err.Error())
@@ -723,6 +755,24 @@ func (s *Server) handleThemeCSS(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, s.Settings.Site().CustomCSS)
 }
 
+// handleManifest 说明这个网站可以加到主屏幕、像应用一样打开：iPhone 上这样才能收推送。
+// 名字是站点名，图标和浏览器标签上的一样。
+func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
+	name, icon := s.Settings.Site().Title, "/apple-touch-icon.png"
+	if name == "" { // 不登录也能拿到这份说明，所以没设站点名时写域名，不写程序名
+		if name, _, _ = net.SplitHostPort(r.Host); name == "" {
+			name = r.Host
+		}
+	}
+	if v := s.Settings.LogoVersion(); v > 0 {
+		icon = "/api/v1/site/logo?v=" + strconv.FormatInt(v, 36)
+	}
+	w.Header().Set("Content-Type", "application/manifest+json")
+	w.Header().Set("Cache-Control", "no-cache")
+	json.NewEncoder(w).Encode(map[string]any{"name": name, "short_name": name, "start_url": "/", "scope": "/", "display": "standalone",
+		"icons": []map[string]string{{"src": icon, "sizes": "180x180", "type": "image/png"}}})
+}
+
 func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -740,6 +790,8 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 			if strings.HasPrefix(p, "assets/") {
 				// 文件名带内容哈希，内容变了地址就变，可以一直缓存。
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else if p == "sw.js" {
+				w.Header().Set("Cache-Control", "no-cache") // 收推送的后台脚本，换版本要马上更新
 			} else {
 				// 图标这类不带哈希的文件：缓存一天，换版本后最多晚一天更新。
 				w.Header().Set("Cache-Control", "public, max-age=86400")

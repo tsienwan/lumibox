@@ -173,13 +173,13 @@ func (h *HTTP) Add(_ context.Context, src Source, dir string) (string, error) {
 	h.mu.Lock()
 	h.tasks[id] = t
 	h.mu.Unlock()
-	go h.run(ctx, t, u, dir)
+	go h.run(ctx, t, u, dir, src.Wrap)
 	return id, nil
 }
 
-func (h *HTTP) run(ctx context.Context, t *httpTask, u *url.URL, dir string) {
+func (h *HTTP) run(ctx context.Context, t *httpTask, u *url.URL, dir string, wrap func(io.Reader) io.Reader) {
 	defer close(t.done)
-	err := h.download(ctx, t, u, dir)
+	err := h.download(ctx, t, u, dir, wrap)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.st.Speed = 0
@@ -206,7 +206,7 @@ func (h *HTTP) run(ctx context.Context, t *httpTask, u *url.URL, dir string) {
 // stallTimeout 是下载中允许多久收不到数据。对方发完响应头就不再发数据时，不能让任务一直挂在“下载中”。
 var stallTimeout = 2 * time.Minute
 
-func (h *HTTP) download(ctx context.Context, t *httpTask, u *url.URL, dir string) (err error) {
+func (h *HTTP) download(ctx context.Context, t *httpTask, u *url.URL, dir string, wrap func(io.Reader) io.Reader) (err error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	watchdog := time.AfterFunc(stallTimeout, func() { cancel(errStalled) })
@@ -252,6 +252,9 @@ func (h *HTTP) download(ctx context.Context, t *httpTask, u *url.URL, dir string
 	var body io.Reader = resp.Body
 	if h.cfg.MaxSize > 0 {
 		body = io.LimitReader(resp.Body, h.cfg.MaxSize+1)
+	}
+	if wrap != nil {
+		body = wrap(body)
 	}
 	n, err := io.Copy(f, &progressReader{r: body, t: t, kick: func() { watchdog.Reset(stallTimeout) }})
 	if err != nil {

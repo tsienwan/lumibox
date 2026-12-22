@@ -66,12 +66,14 @@ export function PreviewDialog({ onClose, ...props }: PreviewProps & { onClose: (
     return () => window.removeEventListener("keydown", onKey);
   }, [close, go]);
 
-  // 关闭页面前，有没保存的改动时让浏览器提醒。
+  // 关闭页面前，有没保存的改动时让浏览器提醒；点了通知要去别的页面时（push.ts）先问。
   useEffect(() => {
     const onBefore = (e: BeforeUnloadEvent) => { if (dirty.current?.()) e.preventDefault(); };
+    const onLeave = (e: Event) => { if (!canLeave()) e.preventDefault(); };
     window.addEventListener("beforeunload", onBefore);
-    return () => window.removeEventListener("beforeunload", onBefore);
-  }, []);
+    window.addEventListener("leavepage", onLeave);
+    return () => { window.removeEventListener("beforeunload", onBefore); window.removeEventListener("leavepage", onLeave); };
+  }, [canLeave]);
 
   // 打开时把焦点移进预览（关闭按钮上），关闭后还给原来的元素；Tab 不会走到后面被挡住的列表上。
   const wrap = useRef<HTMLDivElement>(null);

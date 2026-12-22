@@ -5,6 +5,7 @@ import { api, type Schedule, type ScheduleInput, type ScheduleWhen } from "../ap
 import { currentLang, useT } from "../i18n";
 import { DirField } from "../components/DirField";
 import { Select } from "../components/Select";
+import { SyncPreviewDialog } from "./SyncPreview";
 import { Confirm, Empty, Modal, PageHead, Pills, SwitchRow, fmtUnix, toast, toastErr, useVisibleInterval } from "../components/ui";
 
 type T = (s: string, vars?: Record<string, string | number>) => string;
@@ -46,6 +47,7 @@ export function Schedules() {
   const [list, setList] = useState<Schedule[] | null>(null);
   const [err, setErr] = useState("");
   const [edit, setEdit] = useState<Schedule | "new" | null>(null);
+  const [review, setReview] = useState<Schedule | null>(null);
   const [acting, setActing] = useState(false);
   const load = useCallback(() => api.schedules().then((r) => { setList(r.items); setErr(""); }, (e) => setErr((e as Error).message)), []);
   useEffect(() => { load(); }, [load]);
@@ -81,11 +83,13 @@ export function Schedules() {
                     <div className="rows-main">
                       <b>{title(t, s)}</b>
                       <span className="muted">{whenText(t, s.when)}{s.enabled ? " · " + t("下次 {time}", { time: fmtUnix(s.next) }) : " · " + t("已停用")}</span>
-                      {(s.last_at > 0 || busy(s)) && <span className={s.last_state === "failed" ? "crit-text" : "muted"}>{last(s)}</span>}
+                      {s.held > 0 && !busy(s) ? <span className="warn-text">{t("要从目标里删 {n} 个文件，先停下来等你确认", { n: s.held })}</span>
+                        : (s.last_at > 0 || busy(s)) && <span className={s.last_state === "failed" ? "crit-text" : "muted"}>{last(s)}</span>}
                       {s.skipped_at > 0 && <span className="muted">{t("{time} 那次跳过了：前一次还没结束", { time: fmtUnix(s.skipped_at) })}</span>}
                     </div>
                     <div className="rows-acts">
-                      <button className="btn sm" disabled={acting || busy(s)} onClick={() => act(() => api.runSchedule(s.id))}>{t("立即运行")}</button>
+                      {s.held > 0 && !busy(s) ? <button className="btn sm primary" disabled={acting} onClick={() => setReview(s)}>{t("看看并确认")}</button>
+                        : <button className="btn sm" disabled={acting || busy(s)} onClick={() => act(() => api.runSchedule(s.id))}>{t("立即运行")}</button>}
                       <button className="icon-btn sm" onClick={() => setEdit(s)} aria-label={t("修改 {name}", { name: title(t, s) })} title={t("修改")}><Pencil /></button>
                     </div>
                     <input type="checkbox" className="switch" checked={s.enabled} disabled={acting} aria-label={t("启用 {name}", { name: title(t, s) })}
@@ -97,6 +101,7 @@ export function Schedules() {
           </section>
         </div>
       </div>
+      {review && <SyncPreviewDialog id={review.id} params={review.params} onClose={() => setReview(null)} onRun={async (approve) => { setList((await api.runSchedule(review.id, approve)).items); setReview(null); }} />}
       {edit && <EditDialog key={edit === "new" ? 0 : edit.id} s={edit === "new" ? null : edit} onClose={() => setEdit(null)} onSaved={(l) => { setList(l); setEdit(null); }} />}
     </>
   );
@@ -120,6 +125,8 @@ function EditDialog({ s, onClose, onSaved }: { s: Schedule | null; onClose: () =
   const [ignore, setIgnore] = useState((p.ignore ?? []).join("\n"));
   const [saving, setSaving] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [exclude, setExclude] = useState((p.exclude ?? []).join("\n"));
+  const [previewing, setPreviewing] = useState(false);
 
   const int = (v: string, max: number) => { const n = Number(v); return Number.isInteger(n) && n >= 1 && n <= max; };
   const okDir = (v: string) => v.trim().startsWith("/");
@@ -127,10 +134,10 @@ function EditDialog({ s, onClose, onSaved }: { s: Schedule | null; onClose: () =
     kind === "sync" ? !okDir(src) || !okDir(dst) || (mirror && !int(maxDelete, 100000))
       : kind === "backup" ? !okDir(dst) || !int(keep, 365) || (s ? pass.length > 0 && pass.length < 8 : pass.length < 8)
         : !lines(paths).length);
+  const params: ScheduleInput["params"] = kind === "sync" ? { src: src.trim(), dst: dst.trim(), mirror, max_delete: mirror ? Number(maxDelete) : 0, exclude: lines(exclude) }
+    : kind === "backup" ? { dst: dst.trim(), keep: Number(keep) } : { paths: lines(paths), ignore: lines(ignore) };
   const save = async () => {
     setSaving(true);
-    const params: ScheduleInput["params"] = kind === "sync" ? { src: src.trim(), dst: dst.trim(), mirror, max_delete: mirror ? Number(maxDelete) : 0 }
-      : kind === "backup" ? { dst: dst.trim(), keep: Number(keep) } : { paths: lines(paths), ignore: lines(ignore) };
     try {
       const r = await api.saveSchedule(s?.id ?? 0, { kind, when, params, enabled: s?.enabled ?? true, ...(kind === "backup" && pass ? { passphrase: pass } : {}) });
       toast(t("已保存")); onSaved(r.items);
@@ -143,10 +150,12 @@ function EditDialog({ s, onClose, onSaved }: { s: Schedule | null; onClose: () =
     return <Confirm title={t("删除定时任务")} action={t("删除")} danger onClose={() => setRemoving(false)} onConfirm={async () => { const r = await api.deleteSchedule(s.id); toast(t("已删除")); onSaved(r.items); }}>
       <p>{t("以后不再自动运行。已经存下的备份和同步过去的文件都留着。")}</p></Confirm>;
   }
+  if (previewing) return <SyncPreviewDialog id={s?.id ?? 0} params={params} onClose={() => setPreviewing(false)} />;
   return (
     <Modal title={s ? ks[kind].label : t("新建定时任务")} onClose={onClose} foot={<>
       {s && <button className="btn danger" disabled={saving} onClick={() => setRemoving(true)}><Trash2 />{t("删除")}</button>}
       <span className="grow" />
+      {kind === "sync" && <button className="btn" disabled={bad || saving} onClick={() => setPreviewing(true)}>{t("预演")}</button>}
       <button className="btn primary" disabled={bad || saving} onClick={save}>{t("保存")}</button>
     </>}>
       <form className="form-grid" onSubmit={(e) => { e.preventDefault(); if (!bad && !saving) save(); }}>
@@ -154,11 +163,16 @@ function EditDialog({ s, onClose, onSaved }: { s: Schedule | null; onClose: () =
         {kind === "sync" && <>
           <DirField id="sc-src" label={t("源目录")} value={src} onChange={setSrc} required />
           <DirField id="sc-dst" label={t("目标目录")} value={dst} onChange={setDst} required hint={t("只从源到目标：新增的和改过的复制过去，目标里原有的不动。")} />
+          <div className="field full">
+            <label htmlFor="sc-exclude">{t("跳过哪些")}</label>
+            <textarea id="sc-exclude" className="textarea mono" rows={2} value={exclude} onChange={(e) => setExclude(e.target.value)} spellCheck={false} placeholder={"*.tmp\n" + t("缓存/")} />
+            <span className="hint">{t("一行一条：*.tmp 是任何一层里的，缓存/ 是所有叫这个名字的目录，/照片/草稿 从源目录算起。跳过的两边都不动，不复制也不删。")}</span>
+          </div>
           <div className="full"><SwitchRow checked={mirror} onChange={setMirror} label={t("也删掉源里没有的")} hint={t("目标里多出来的移到回收站，让两边一样。")} /></div>
           {mirror && <div className="field full">
             <label htmlFor="sc-max">{t("一次最多删")}</label>
             <div className="inline-num"><input id="sc-max" className="input" type="number" min={1} max={100000} value={maxDelete} onChange={(e) => setMaxDelete(e.target.value)} /><span>{t("个文件")}</span></div>
-            <span className="hint">{t("超过这个数就一个都不删，任务报失败，等你确认。源目录是空的或者有内容没同步成功时也不删。")}</span>
+            <span className="hint">{t("超过这个数，或者超过目标里文件的一半，就先一个都不删，发通知等你确认。源目录是空的或者有内容没同步成功时也不删。")}</span>
           </div>}
         </>}
         {kind === "backup" && <>

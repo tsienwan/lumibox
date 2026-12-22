@@ -184,7 +184,23 @@ func (s *Server) syncer() transfer.Syncer {
 			e := activity.Event{Via: activity.ViaSystem, Action: "file.trash", Targets: paths, Detail: transfer.KindSync}
 			by(&e, u)
 			s.Activity.Add(e)
+		},
+		Held: func(id int64, n int) {
+			if s.syncHeld(id) != n {
+				s.Schedule.SetState(id, syncState{n})
+			}
 		}}
+}
+
+// syncState 记着定时同步停下来等人确认的有几个文件。
+type syncState struct {
+	Held int `json:"held"`
+}
+
+func (s *Server) syncHeld(id int64) int {
+	var st syncState
+	s.Schedule.State(id, &st)
+	return st.Held
 }
 
 // ---- 接口 ----
@@ -194,7 +210,18 @@ func (s *Server) handleSchedules(w http.ResponseWriter, _ *http.Request, _ *auth
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, map[string]any{"items": list})
+	type view struct {
+		schedule.Schedule
+		Held int `json:"held"` // 同步停下来等人确认：要删几个文件
+	}
+	out := make([]view, len(list))
+	for i, sc := range list {
+		out[i].Schedule = sc
+		if sc.Kind == transfer.KindSync {
+			out[i].Held = s.syncHeld(sc.ID)
+		}
+	}
+	return writeJSON(w, map[string]any{"items": out})
 }
 
 func scheduleID(r *http.Request) (int64, error) {
@@ -274,6 +301,9 @@ func (s *Server) resetSchedule(old, now schedule.Schedule) {
 	var a, b dirs
 	json.Unmarshal(old.Params, &a)
 	json.Unmarshal(now.Params, &b)
+	if now.Kind == transfer.KindSync && string(old.Params) != string(now.Params) {
+		s.Schedule.SetState(now.ID, syncState{}) // 设置改了，下一次重新看
+	}
 	if old.ID == 0 || a == b {
 		return
 	}
@@ -290,6 +320,7 @@ func (s *Server) scheduleParams(r *http.Request, u *auth.User, kind string, raw 
 	var in struct {
 		Paths     []string `json:"paths"`
 		Ignore    []string `json:"ignore"`
+		Exclude   []string `json:"exclude"`
 		Src       string   `json:"src"`
 		Dst       string   `json:"dst"`
 		Keep      int      `json:"keep"`
@@ -366,6 +397,10 @@ func (s *Server) scheduleParams(r *http.Request, u *auth.User, kind string, raw 
 			}
 			p.MaxDelete = in.MaxDelete
 		}
+		if _, err := transfer.ParseExcludes(in.Exclude); err != nil {
+			return nil, badRequest(err.Error())
+		}
+		p.Exclude = in.Exclude
 		return p, nil
 	}
 	return nil, badRequest("不认识的任务类型")
@@ -393,13 +428,73 @@ func (s *Server) handleRunSchedule(w http.ResponseWriter, r *http.Request, _ *au
 	if err != nil {
 		return err
 	}
+	var in struct {
+		Approve string `json:"approve"` // 看过预演之后同意删的那一份清单，见 transfer.SyncParams
+	}
+	if r.ContentLength != 0 {
+		if err := readJSON(r, &in); err != nil {
+			return err
+		}
+	}
 	sc, err := s.Schedule.Get(id)
 	if err == nil {
-		_, err = s.Schedule.RunNow(id)
+		_, err = s.Schedule.RunNow(id, func(sc *schedule.Schedule) {
+			var p transfer.SyncParams
+			if in.Approve != "" && sc.Kind == transfer.KindSync && json.Unmarshal(sc.Params, &p) == nil {
+				p.Approve = in.Approve
+				sc.Params, _ = json.Marshal(p)
+			}
+		})
 	}
 	if err != nil {
 		return scheduleErr(err)
 	}
 	note(r).Targets = []string{scheduleTitle(sc)}
 	return s.handleSchedules(w, r, nil)
+}
+
+// handlePreviewSync 预演一次同步：列出会新增、更新、删除哪些，不动任何文件。
+// 大目录要比上好几分钟，边比边报看了多少项：一行一个 JSON，最后一行是结果或者错误；页面关掉就停。
+func (s *Server) handlePreviewSync(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	var in struct {
+		ID     int64           `json:"id"` // 正在改哪个定时任务，新建时是 0
+		Params json.RawMessage `json:"params"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	raw, err := s.scheduleParams(r, u, transfer.KindSync, in.Params)
+	if err != nil {
+		return err
+	}
+	p := raw.(transfer.SyncParams)
+	// 以前同步过什么记在定时任务名下；换了目录的不算。
+	if sc, err := s.Schedule.Get(in.ID); err == nil && sc.Kind == transfer.KindSync {
+		var old transfer.SyncParams
+		if json.Unmarshal(sc.Params, &old) == nil && old.Src == p.Src && old.Dst == p.Dst {
+			p.Schedule = sc.ID
+		}
+	}
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
+	enc, rc := json.NewEncoder(w), http.NewResponseController(w)
+	seen, last := 0, time.Time{}
+	res, err := s.Transfer.PreviewSync(r.Context(), u, p, s.DB, func(g string) bool {
+		return s.Access.Decide(u, g, access.Read) == nil && s.checkPassword(r, u, path.Dir(g)) == nil
+	}, func(n int) {
+		if seen += n; time.Since(last) > 500*time.Millisecond {
+			last = time.Now()
+			enc.Encode(map[string]int{"looked": seen})
+			rc.Flush()
+		}
+	})
+	if err != nil {
+		if r.Context().Err() == nil {
+			enc.Encode(map[string]string{"error": err.Error()})
+		}
+		return nil
+	}
+	enc.Encode(map[string]any{"result": res})
+	return nil
 }

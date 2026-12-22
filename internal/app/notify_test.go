@@ -1,7 +1,13 @@
 package app
 
 import (
+	"crypto/ecdh"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -87,5 +93,60 @@ func TestNotifyEndToEnd(t *testing.T) {
 	}
 	if g.sec.Has("notify/webhook/url") || g.sec.Has("notify/webhook/auth") {
 		t.Error("移除后凭据还在")
+	}
+}
+
+// 设备推送：只有管理员能打开和看到；地址不回显、不进操作记录，也不能填别处的地址。
+func TestNotifyDevice(t *testing.T) {
+	g := newGW(t)
+	g.auth.CreateUser("bob", "password1", "user", "/")
+	admin, bob := g.login("admin"), g.login("bob")
+	if code, _ := bob.do("GET", "/api/v1/admin/notify/push-key", nil); code != 403 {
+		t.Errorf("普通用户：%d", code)
+	}
+	code, out := admin.do("GET", "/api/v1/admin/notify/push-key", nil)
+	if k, _ := out["key"].(string); code != 200 || len(k) != 87 {
+		t.Fatalf("%d %v", code, out)
+	}
+	key, _ := ecdh.P256().GenerateKey(rand.Reader)
+	b64 := base64.RawURLEncoding.EncodeToString
+	in := func(endpoint string) (string, map[string]any) {
+		sum := sha256.Sum256([]byte(endpoint))
+		return "/api/v1/admin/notify/push-" + hex.EncodeToString(sum[:8]), map[string]any{"enabled": true,
+			"config": map[string]string{"device": "iPhone", "endpoint": endpoint, "p256dh": b64(key.PublicKey().Bytes()), "auth": b64(make([]byte, 16))}}
+	}
+	for _, u := range []string{"https://192.0.2.1/push/abcdefgh", "http://127.0.0.1/push/abcdefgh", "https://push.example.com/abcdefgh"} {
+		p, v := in(u)
+		if code, _ := admin.do("PUT", p, v); code != 400 {
+			t.Errorf("%s：%d", u, code)
+		}
+	}
+	p, v := in("https://web.push.apple.com/ENDPOINTSECRET")
+	if code, _ := bob.do("PUT", p, v); code != 403 {
+		t.Errorf("普通用户：%d", code)
+	}
+	code, out = admin.do("PUT", p, v)
+	if b, _ := json.Marshal(out); code != 200 || strings.Contains(string(b), "SECRET") || !strings.Contains(string(b), `"host":"web.push.apple.com"`) {
+		t.Fatalf("%d %s", code, b)
+	}
+	// 只关掉：不用再交一次地址。
+	if code, out := admin.do("PUT", p, map[string]any{"enabled": false, "config": map[string]string{"device": "iPhone"}}); code != 200 {
+		t.Errorf("%d %v", code, out)
+	}
+	for _, r := range g.activity(admin, "?group=setting") {
+		if s := strings.Join(r.targets, "") + r.detail; s != "notifypush" {
+			t.Errorf("操作记录：%+v", r)
+		}
+	}
+	if code, _ := admin.do("DELETE", p, nil); code != 200 {
+		t.Errorf("%d", code)
+	}
+	resp, err := http.Get(g.ts.URL + "/manifest.webmanifest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if b, _ := io.ReadAll(resp.Body); resp.StatusCode != 200 || strings.Contains(string(b), "Lumibox") || !strings.Contains(string(b), `"name":"127.0.0.1"`) {
+		t.Errorf("没登录时不能看到程序名：%d %s", resp.StatusCode, b)
 	}
 }

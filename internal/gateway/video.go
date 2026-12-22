@@ -206,13 +206,15 @@ func (s *Server) handleVideoSeg(w http.ResponseWriter, r *http.Request, u *auth.
 	if e < time.Now().Unix() || !httpURL(up) || !s.Signer.CheckMAC(q.Get("s"), "video-seg", subjectOf(u), g, key, up, exp) {
 		return &apiError{status: http.StatusForbidden, code: "forbidden", msg: "播放地址无效或已过期，请重新打开视频"}
 	}
+	r = s.carry(r, u, g)
 	src, err := s.videoSource(r, g, key)
 	if err != nil {
 		return err
 	}
+	out := s.FS.Flow.Writer(r.Context(), w)
 	ck := g + "\x00" + key
 	// 顺带预取后面几个分片；这个分片已经预取（或正在预取）时等它取完直接给。
-	s.videos.ahead.ahead(ck, up, s.videoSegFetcher(g, src))
+	s.videos.ahead.ahead(ck, up, s.videoSegFetcher(r.Context(), g, src))
 	if r.Header.Get("Range") == "" {
 		if e := s.videos.ahead.get(ck, up); e != nil {
 			select {
@@ -226,7 +228,7 @@ func (s *Server) handleVideoSeg(w http.ResponseWriter, r *http.Request, u *auth.
 				h.Set("Content-Type", safeMediaType(e.ctype))
 				h.Set("Content-Length", strconv.Itoa(len(e.body)))
 				h.Set("Cache-Control", "private, max-age=300")
-				w.Write(e.body)
+				out.Write(e.body)
 				return nil
 			}
 		}
@@ -263,7 +265,7 @@ func (s *Server) handleVideoSeg(w http.ResponseWriter, r *http.Request, u *auth.
 	}
 	h.Set("Cache-Control", "private, max-age=300")
 	w.WriteHeader(resp.StatusCode)
-	copyWatched(w, resp.Body, stall)
+	copyWatched(out, resp.Body, stall)
 	return nil
 }
 
@@ -316,7 +318,16 @@ func (s *Server) videoFetch(r *http.Request, g string, src *driver.VideoSource, 
 		resp.Body.Close()
 		return nil, &apiError{status: http.StatusBadGateway, code: "upstream", msg: "网盘的播放地址返回了错误（" + strconv.Itoa(resp.StatusCode) + "），可能已经过期，请重新打开视频"}
 	}
+	resp.Body = s.fromVideo(r.Context(), resp.Body)
 	return resp, nil
+}
+
+// fromVideo 给从播放地址收到的内容限速：它们不走存储的出站客户端。
+func (s *Server) fromVideo(ctx context.Context, b io.ReadCloser) io.ReadCloser {
+	return struct {
+		io.Reader
+		io.Closer
+	}{s.FS.Flow.FromRemote(ctx, b), b}
 }
 
 func httpURL(s string) bool {

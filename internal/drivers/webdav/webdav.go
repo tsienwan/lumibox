@@ -64,16 +64,16 @@ func (w *WebDAV) Init(ctx context.Context, env driver.Env) error {
 		tr = http.DefaultTransport
 	}
 	if w.cfg.InsecureTLS {
-		ht, ok := tr.(*http.Transport)
+		ct, ok := driver.CloneTransport(tr, func(ht *http.Transport) {
+			if ht.TLSClientConfig == nil {
+				ht.TLSClientConfig = &tls.Config{}
+			}
+			ht.TLSClientConfig.InsecureSkipVerify = true
+		})
 		if !ok {
 			return errors.New("当前的出站连接不支持跳过证书校验")
 		}
-		ht = ht.Clone()
-		if ht.TLSClientConfig == nil {
-			ht.TLSClientConfig = &tls.Config{}
-		}
-		ht.TLSClientConfig.InsecureSkipVerify = true
-		tr = ht
+		tr = ct
 	}
 	w.client = &http.Client{
 		Transport: tr,
@@ -509,8 +509,15 @@ func (w *WebDAV) Put(ctx context.Context, dir driver.Ref, up driver.Upload) (dri
 	if size < 0 {
 		size = -1
 	}
+	// 没传完就停了的，有的服务器会留下半个文件。用新的上下文清理：原来的可能已经取消了。
+	clean := func() {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		w.delete(cctx, w.full(tmp), false)
+	}
 	resp, err := w.do(ctx, http.MethodPut, w.href(w.full(tmp), false), nil, ctxReader{ctx, up.Reader}, size, nil)
 	if err != nil {
+		clean()
 		return driver.Entry{}, err
 	}
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
@@ -523,10 +530,7 @@ func (w *WebDAV) Put(ctx context.Context, dir driver.Ref, up driver.Upload) (dri
 	drain(resp)
 	e, err := w.transfer(ctx, "MOVE", tmp, dst, up.Overwrite)
 	if err != nil {
-		// 用新的上下文清理：原来的可能已经取消了。
-		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-		w.delete(cctx, w.full(tmp), false)
-		cancel()
+		clean()
 		return driver.Entry{}, err
 	}
 	return e, nil

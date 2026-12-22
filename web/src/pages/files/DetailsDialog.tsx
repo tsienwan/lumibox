@@ -8,21 +8,23 @@ import { join } from "../../paths";
 import { FileIcon, kindLabel } from "../../fileicon";
 import { Modal, copyText, fmtSize, fmtTime, toastErr } from "../../components/ui";
 import { useTask } from "./cleanup";
+import { VersionList } from "./VersionList";
 
-export function DetailsDialog({ dir, item, admin, guest, onClose, onEditStorage, onChangeIcon }: {
+export function DetailsDialog({ dir, item, admin, guest, onClose, onEditStorage, onChangeIcon, onChanged }: {
   dir: string; item: Item; admin: boolean; guest: boolean; onClose: () => void;
-  onEditStorage: (path: string) => void; onChangeIcon: (path: string) => void;
+  onEditStorage: (path: string) => void; onChangeIcon: (path: string) => void; onChanged: () => void;
 }) {
   const t = useT();
   const full = join(dir, item.name);
   const [info, setInfo] = useState<Item>(item);
+  const [rev, setRev] = useState(0); // 换回了旧版本，重新取一次信息
   // 列表里的项可能不带校验值，文件再问一次服务器；失败就用列表里的信息。
   useEffect(() => {
     if (item.is_dir) return;
     let live = true;
     api.stat(full).then((x) => { if (live) setInfo({ ...item, ...x }); }).catch(() => {});
     return () => { live = false; };
-  }, [full]);
+  }, [full, rev]);
   const status = info.status === "ok" || !info.status ? t("正常") : info.status === "disabled" ? t("已停用") : t("出错");
   const rows: [string, ReactNode][] = [
     [t("类型"), kindLabel(info)],
@@ -45,13 +47,14 @@ export function DetailsDialog({ dir, item, admin, guest, onClose, onEditStorage,
       </div>
       <dl className="details">
         {rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
-        {!info.is_dir && <Hashes path={full} item={info} can={!guest && !!info.sign} />}
+        {!info.is_dir && <Hashes key={rev} path={full} item={info} can={!guest && !!info.sign} />}
         {/* 完整路径只读，不放输入框；旁边一个小按钮复制。 */}
         <div><dt>{t("完整路径")}</dt><dd className="details-path">
           <span className="mono">{full}</span>
           <button type="button" className="icon-btn sm" onClick={() => copyText(full)} aria-label={t("复制完整路径")} title={t("复制完整路径")}><Copy /></button>
         </dd></div>
       </dl>
+      {!info.is_dir && <VersionList path={full} item={info} onRestored={() => { setRev((n) => n + 1); onChanged(); }} />}
     </Modal>
   );
 }

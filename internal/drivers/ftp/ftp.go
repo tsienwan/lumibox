@@ -36,7 +36,7 @@ type Config struct {
 
 func init() {
 	driver.Register(driver.Info{
-		Slug: "ftp", Name: "FTP", Category: driver.CategoryProtocol, Config: Config{}, Trash: driver.TrashMove,
+		Slug: "ftp", Name: "FTP", Category: driver.CategoryProtocol, Config: Config{}, Trash: driver.TrashMove, Direct: true,
 		ProxyOnly: true,
 		New:       func() driver.Driver { return &FTP{} },
 	})

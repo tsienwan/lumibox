@@ -5,6 +5,7 @@ import { api, type NotifyChannel, type NotifyConfig } from "../api";
 import { useT } from "../i18n";
 import { Card, SaveBtn } from "../components/SettingsCard";
 import { Select } from "../components/Select";
+import { DevicesCard } from "./Devices";
 import { Confirm, Empty, Modal, Pills, SwitchRow, fmtUnix, toast, toastErr } from "../components/ui";
 
 type T = (s: string, vars?: Record<string, string | number>) => string;
@@ -42,6 +43,7 @@ const events = (t: T): Record<string, { label: string; hint?: string }> => ({
   offline: { label: t("离线下载完成") },
   receive: { label: t("有人用链接传来了文件"), hint: t("接连传来的合成一条，一分钟没有新的就发。") },
   login: { label: t("有人连着猜密码"), hint: t("同一个地址连着 5 次没有通过验证。") },
+  traffic: { label: t("本月流量快用完了"), hint: t("在“流量和限速”里填了每月额度才会有，到提醒线和用完时各一次。") },
 });
 
 const empty: Record<string, Record<string, string>> = { email: { port: "465", security: "tls" } };
@@ -74,6 +76,7 @@ export function NotifySection() {
   };
   return (
     <>
+      <DevicesCard cfg={cfg} onChange={setCfg} />
       <section className="glass" aria-label={t("通知渠道")}>
         <div className="card-head"><h2>{t("通知渠道")}</h2></div>
         <ul className="rows" role="list">

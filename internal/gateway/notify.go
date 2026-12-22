@@ -25,7 +25,7 @@ import (
 // taskNames 是各种任务在通知里的叫法。
 var taskNames = map[string]string{
 	transfer.KindCopy: "复制", transfer.KindMove: "移动", transfer.KindRename: "批量重命名", transfer.KindDecompress: "解压",
-	transfer.KindOffline: "离线下载", search.KindIndex: "建立索引", kindTrash: "清空回收站", kindBackup: "备份", transfer.KindSync: "同步",
+	transfer.KindOffline: "离线下载", search.KindIndex: "建立索引", kindTrash: "清空回收站", kindBackup: "备份", kindCompress: "压缩", transfer.KindSync: "同步",
 	kindUsage: "占用分析", kindDups: "找重复文件", kindHash: "算校验值",
 }
 
@@ -41,6 +41,15 @@ func (s *Server) notifyTask(d task.Done) {
 	user := "—"
 	if u, err := s.Auth.UserByID(d.CreatorID); err == nil {
 		user = u.Name
+	}
+	if d.State == task.Failed && d.Kind == transfer.KindSync {
+		var p transfer.SyncParams
+		json.Unmarshal(d.Params, &p)
+		if n := s.syncHeld(p.Schedule); n > 0 {
+			s.Notify.Send(notify.Task, "", 0, "/@admin/schedules", "同步停下来等你确认", "{title}\n要从目标里删 {n} 个文件，比平常多，先一个都没删。在“定时任务”里看过是哪些再决定。",
+				"title", d.Title, "n", strconv.Itoa(n))
+			return
+		}
 	}
 	if d.State == task.Failed {
 		s.Notify.Send(notify.Task, "", 0, "/@tasks", "{kind}失败", "{title}\n提交的人：{user}\n原因：{err}",
@@ -145,7 +154,7 @@ func (s *Server) handleSaveNotifyChannel(w http.ResponseWriter, r *http.Request,
 	if err := s.Notify.Save(r.PathValue("channel"), in.Enabled, in.Config); err != nil {
 		return notifyErr(err)
 	}
-	note(r).Targets, note(r).Detail = []string{"notify"}, r.PathValue("channel")
+	note(r).Targets, note(r).Detail = []string{"notify"}, channelNote(r.PathValue("channel"))
 	return s.handleGetNotify(w, r, nil)
 }
 
@@ -153,8 +162,25 @@ func (s *Server) handleDeleteNotifyChannel(w http.ResponseWriter, r *http.Reques
 	if err := s.Notify.Remove(r.PathValue("channel")); err != nil {
 		return notifyErr(err)
 	}
-	note(r).Targets, note(r).Detail = []string{"notify"}, r.PathValue("channel")
+	note(r).Targets, note(r).Detail = []string{"notify"}, channelNote(r.PathValue("channel"))
 	return s.handleGetNotify(w, r, nil)
+}
+
+// handlePushKey 返回浏览器打开推送时要的公钥。
+func (s *Server) handlePushKey(w http.ResponseWriter, _ *http.Request, _ *auth.User) error {
+	key, err := s.Notify.PushKey()
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, map[string]string{"key": key})
+}
+
+// channelNote 是操作记录里写的渠道：哪台设备不用写出来。
+func channelNote(name string) string {
+	if notify.IsPush(name) {
+		return "push"
+	}
+	return name
 }
 
 // handleTestNotify 用填写的内容（留空的凭据用已保存的）立即发一条，不保存。

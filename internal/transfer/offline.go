@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/tsienwan/lumibox/internal/access"
 	"github.com/tsienwan/lumibox/internal/driver"
+	"github.com/tsienwan/lumibox/internal/flow"
 	"github.com/tsienwan/lumibox/internal/offline"
 	"github.com/tsienwan/lumibox/internal/task"
 )
@@ -80,7 +82,9 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 		h.SaveCheckpoint(string(b))
 	}
 	if cp.Handle == "" {
-		hd, err := tool.Add(ctx, offline.Source{URL: p.URL, Torrent: p.Torrent, Name: p.Name}, toolDir)
+		ctx := flow.At(ctx, s.FS.Bottom(path.Join(p.Dst, "*")))
+		hd, err := tool.Add(ctx, offline.Source{URL: p.URL, Torrent: p.Torrent, Name: p.Name,
+			Wrap: func(r io.Reader) io.Reader { return s.FS.Flow.FromRemote(ctx, r) }}, toolDir)
 		if err != nil {
 			return err
 		}

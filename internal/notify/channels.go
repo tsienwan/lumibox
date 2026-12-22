@@ -51,6 +51,22 @@ type channel struct {
 	send  func(ctx context.Context, cfg map[string]string, m Message) error
 }
 
+// lookup 返回一种渠道的定义；每台设备的推送各是一个渠道，共用一份。
+func lookup(name string) (channel, bool) {
+	if IsPush(name) {
+		return pushChannel, true
+	}
+	ch, ok := channels[name]
+	return ch, ok
+}
+
+// pushChannel 是一台设备的推送（见 webpush.go）。gone 记着推送服务说它已经失效。
+var pushChannel = channel{
+	fields: []field{{"device", false, true}, {"gone", false, false}, {"endpoint", true, true}, {"p256dh", true, true}, {"auth", true, true}},
+	moved:  func(_, in map[string]string) bool { return in["endpoint"] != "" },
+	check:  checkPush,
+}
+
 var channels = map[string]channel{
 	Webhook: {
 		// 地址本身常常就是凭据（带令牌的路径或参数），所以也放凭据库。
@@ -140,7 +156,8 @@ func secretName(ch, field string) string { return "notify/" + ch + "/" + field }
 // config 把凭据库里的凭据补进配置，只在发送前取。
 func (n *Notifier) config(name string, plain map[string]string) map[string]string {
 	cfg := map[string]string{}
-	for _, f := range channels[name].fields {
+	ch, _ := lookup(name)
+	for _, f := range ch.fields {
 		if !f.Secret {
 			cfg[f.Name] = plain[f.Name]
 		} else if b, err := n.secrets.Get(secretName(name, f.Name)); err == nil {
@@ -152,7 +169,7 @@ func (n *Notifier) config(name string, plain map[string]string) map[string]strin
 
 // merge 把填写的内容和已经保存的凭据合起来并检查。凭据留空表示不改；换了接收地址的要重新填。
 func (n *Notifier) merge(name string, in map[string]string) (map[string]string, error) {
-	ch, ok := channels[name]
+	ch, ok := lookup(name)
 	if !ok {
 		return nil, ErrNoChannel
 	}
@@ -171,6 +188,9 @@ func (n *Notifier) merge(name string, in map[string]string) (map[string]string, 
 			return nil, errors.New("请把必填的内容填完整")
 		}
 	}
+	if IsPush(name) && pushName(cfg["endpoint"]) != name {
+		return nil, errors.New("推送地址和设备对不上")
+	}
 	return cfg, ch.check(cfg)
 }
 
@@ -188,7 +208,14 @@ type View struct {
 func (n *Notifier) Views() map[string]View {
 	saved := n.set.Notify().Channels
 	out := map[string]View{}
-	for name, ch := range channels {
+	names := slices.Clone(Channels)
+	for name := range saved {
+		if IsPush(name) {
+			names = append(names, name)
+		}
+	}
+	for _, name := range names {
+		ch, _ := lookup(name)
 		c, ok := saved[name]
 		v := View{Enabled: c.Enabled, Saved: ok, Config: map[string]string{}, SecretsSet: []string{}}
 		for _, f := range ch.fields {
@@ -199,8 +226,11 @@ func (n *Notifier) Views() map[string]View {
 				v.SecretsSet = append(v.SecretsSet, f.Name)
 			}
 		}
-		if ok && slices.Contains(v.SecretsSet, "url") {
-			if u, err := url.Parse(n.config(name, nil)["url"]); err == nil {
+		for _, f := range []string{"url", "endpoint"} {
+			if !ok || !slices.Contains(v.SecretsSet, f) {
+				continue
+			}
+			if u, err := url.Parse(n.config(name, nil)[f]); err == nil {
 				v.Host = u.Hostname()
 			}
 		}
@@ -220,8 +250,21 @@ func (n *Notifier) Save(name string, enabled bool, in map[string]string) error {
 	if err != nil {
 		return err
 	}
+	saved := n.set.Notify().Channels
+	if _, old := saved[name]; IsPush(name) && !old {
+		devices := 0
+		for k := range saved {
+			if IsPush(k) {
+				devices++
+			}
+		}
+		if devices >= maxDevices {
+			return fmt.Errorf("最多 %d 台设备，先移除不用的", maxDevices)
+		}
+	}
 	plain := map[string]string{}
-	for _, f := range channels[name].fields {
+	ch, _ := lookup(name)
+	for _, f := range ch.fields {
 		if !f.Secret {
 			plain[f.Name] = cfg[f.Name]
 			continue
@@ -243,7 +286,7 @@ func (n *Notifier) Save(name string, enabled bool, in map[string]string) error {
 
 // Remove 删掉一个渠道和它的凭据。
 func (n *Notifier) Remove(name string) error {
-	ch, ok := channels[name]
+	ch, ok := lookup(name)
 	if !ok {
 		return ErrNoChannel
 	}

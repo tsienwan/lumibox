@@ -19,6 +19,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/activity"
 	"github.com/tsienwan/lumibox/internal/auth"
 	"github.com/tsienwan/lumibox/internal/driver"
+	"github.com/tsienwan/lumibox/internal/flow"
 	"github.com/tsienwan/lumibox/internal/httpsec"
 	"github.com/tsienwan/lumibox/internal/meta"
 	"github.com/tsienwan/lumibox/internal/vfs"
@@ -77,7 +78,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	h := &webdav.Handler{
 		Prefix:     Prefix,
-		FileSystem: &fsys{s: s, cred: cred, ip: s.ClientIP(r)},
+		FileSystem: &fsys{s: s, cred: cred, ip: s.ClientIP(r), inside: r.Method == "COPY"},
 		LockSystem: s.locks,
 	}
 	h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), credKey, cred)))
@@ -87,6 +88,8 @@ type fsys struct {
 	s    *Server
 	cred *auth.AppCredential
 	ip   string
+	// inside 表示内容不经过客户端：COPY 是服务器自己读出来再写进去。
+	inside bool
 }
 
 // done 在写操作之后调用：通知改动，做成了的写一条操作记录。
@@ -353,6 +356,25 @@ func (d *dir) Readdir(count int) ([]os.FileInfo, error) {
 	return out, nil
 }
 
+// carry 给要传的内容写上来历（见 internal/flow）。
+func (f *fsys) carry(ctx context.Context, g string) context.Context {
+	return flow.With(ctx, flow.Tag{User: f.cred.User.ID, Source: flow.WebDAV, Loc: f.s.FS.Bottom(g)})
+}
+
+func (f *fsys) toClient(ctx context.Context, r io.Reader) io.Reader {
+	if f.inside {
+		return r
+	}
+	return f.s.FS.Flow.ToClient(ctx, r)
+}
+
+func (f *fsys) fromClient(ctx context.Context, r io.Reader) io.Reader {
+	if f.inside {
+		return r
+	}
+	return f.s.FS.Flow.FromClient(ctx, r)
+}
+
 // ---- 读文件 ----
 
 type file struct {
@@ -364,6 +386,7 @@ type file struct {
 	done func()
 	off  int64
 	cur  io.ReadCloser
+	body io.Reader // cur 包上限速
 }
 
 func (r *file) Stat() (os.FileInfo, error)         { return info{r.it, path.Base(r.g)}, nil }
@@ -375,6 +398,7 @@ func (r *file) Read(p []byte) (int, error) {
 		return 0, io.EOF
 	}
 	if r.rr == nil {
+		r.ctx = r.f.carry(r.ctx, r.g)
 		rr, _, done, err := r.f.s.FS.RangeReaderFor(r.ctx, r.g)
 		if err != nil {
 			return 0, mapErr(err)
@@ -386,9 +410,9 @@ func (r *file) Read(p []byte) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		r.cur = rc
+		r.cur, r.body = rc, r.f.toClient(r.ctx, rc)
 	}
-	n, err := r.cur.Read(p)
+	n, err := r.body.Read(p)
 	r.off += int64(n)
 	return n, err
 }
@@ -436,7 +460,7 @@ type writer struct {
 }
 
 func newWriter(ctx context.Context, f *fsys, g string) *writer {
-	return &writer{f: f, g: g, ctx: ctx}
+	return &writer{f: f, g: g, ctx: f.carry(ctx, g)}
 }
 
 func (w *writer) start() {
@@ -444,7 +468,7 @@ func (w *writer) start() {
 		pr, pw := io.Pipe()
 		w.pw, w.errc = pw, make(chan error, 1)
 		go func() {
-			_, err := w.f.s.FS.Put(w.ctx, path.Dir(w.g), driver.Upload{Name: path.Base(w.g), Size: -1, Reader: pr, Overwrite: true, ModTime: time.Now()})
+			_, err := w.f.s.FS.Put(w.ctx, path.Dir(w.g), driver.Upload{Name: path.Base(w.g), Size: -1, Reader: w.f.fromClient(w.ctx, pr), Overwrite: true, ModTime: time.Now()})
 			pr.CloseWithError(err)
 			w.errc <- err
 		}()

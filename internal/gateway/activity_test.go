@@ -16,6 +16,7 @@ var unlogged = map[string]string{
 	"POST /api/v1/auth/refresh":                "页面定期续登录",
 	"POST /api/v1/auth/reauth":                 "只是再验证一次身份，没通过的由 verifyIdentity 记",
 	"POST /api/v1/auth/reauth/passkey":         "同上",
+	"POST /api/v1/admin/schedules/preview":     "只比较，不动任何文件",
 	"POST /api/v1/auth/sudo":                   "只检查，不改东西",
 	"POST /api/v1/me/totp/begin":               "绑定的第一步，做完由 finish 记",
 	"POST /api/v1/me/passkeys/begin":           "同上",

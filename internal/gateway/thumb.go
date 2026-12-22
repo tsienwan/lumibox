@@ -13,6 +13,7 @@ import (
 
 	"github.com/tsienwan/lumibox/internal/access"
 	"github.com/tsienwan/lumibox/internal/auth"
+	"github.com/tsienwan/lumibox/internal/flow"
 	"github.com/tsienwan/lumibox/internal/thumb"
 )
 
@@ -52,7 +53,9 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request, u *auth.Use
 		return err
 	}
 	// 网盘自己给了缩略图的，从它那里取（又小又快）；否则从原图生成，只认常见的图片格式。
+	r = s.carry(r, ru, g)
 	src := func(ctx context.Context) (io.ReadCloser, error) {
+		ctx = flow.Copy(ctx, r.Context()) // 几个人等同一张图时，算在先来的那个人头上
 		if it.Thumb != "" {
 			if rc, err := s.FS.HTTPRangeReader(g, it.Thumb, nil).ReadRange(ctx, 0, -1); err == nil && rc != nil {
 				return rc, nil
@@ -105,7 +108,7 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request, u *auth.Use
 	if r.Method == http.MethodHead {
 		return nil
 	}
-	_, err = w.Write(b)
+	_, err = s.FS.Flow.Writer(r.Context(), w).Write(b)
 	return err
 }
 

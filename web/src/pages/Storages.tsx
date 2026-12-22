@@ -328,7 +328,7 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
         {(trashKind === "move" || trashKind === "copy") && (
           <div className="full">
             <SwitchRow checked={trash} onChange={setTrash} label={t("删除的文件先放进回收站")}
-              hint={trashKind === "copy" ? t("这类存储移动文件要整份复制，删除大文件会比较慢，还会多占空间，产生请求费用。") : t("放在这个存储自己的 .lumibox-trash 目录里，过期后自动清理。关掉后删除就不能恢复。")} />
+              hint={trashKind === "copy" ? t("这类存储移动文件要整份复制，删除大文件会比较慢，还会多占空间，产生请求费用。") : t("放在这个存储自己的 .lumibox-trash 目录里，过期后自动清理。关掉后删除就不能恢复，覆盖文件也不留历史版本。")} />
           </div>
         )}
         {/* 只有走 HTTP 的对象存储和网盘会用它；SFTP、FTP、SMB 这类直接连接的协议用不上 */}

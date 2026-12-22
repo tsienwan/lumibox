@@ -2,8 +2,10 @@ package gateway
 
 import (
 	"archive/zip"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -145,25 +147,59 @@ func (s *Server) handleZipDownload(w http.ResponseWriter, r *http.Request, u *au
 	h.Set("Content-Type", "application/zip")
 	h.Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(plan.name))
 	h.Set("Cache-Control", "no-store")
-	s.writeZip(w, r, plan)
+	ctx := s.carry(r, u, "").Context()
+	out := s.FS.Flow.Writer(ctx, w)
+	if err := s.writeZip(ctx, out, plan, zipHooks{start: func(e zipEntry) { out.At(s.FS.Bottom(e.g)) }}); err != nil {
+		// 已经开始发了，只能中断连接，让浏览器知道没下完。
+		if ctx.Err() == nil {
+			s.Log.Warn("打包下载中断", "err", err)
+		}
+		panic(http.ErrAbortHandler)
+	}
 	return nil
 }
 
-// zipPlan 按用户当前的权限把要打包的内容走一遍。
-// 选中的每一项本身必须看得见、能读（目录要能进去），所在目录和目录本身的密码要已经解锁，否则整个请求失败；
-// 往下走时，隐藏的和看不见的项直接略过，没有下载权限的文件、没有解锁的密码目录也不打进包里，只计数。
+// zipPlan 按用户当前的权限把要打包下载的内容走一遍，maxBytes 是 0 时不限总大小。没有下载权限的文件、没有解锁的密码目录不打进包里，只计数。
 func (s *Server) zipPlan(r *http.Request, u *auth.User, paths []string, maxBytes int64) (*zipPlan, error) {
-	ctx := r.Context()
+	roots := make([]string, len(paths))
+	for i, up := range paths {
+		g, err := access.Join(u, up)
+		if err != nil {
+			return nil, err
+		}
+		roots[i] = vfs.Clean(g)
+	}
+	return s.zipCollect(r.Context(), u, roots, zipRules{
+		maxEntries: zipMaxEntries, maxBytes: maxBytes,
+		// 下面单独设了密码、还没解锁的目录不打进包里（和在列表里点进去一样要密码）。
+		enter: func(g string) error { return s.checkPassword(r, u, g) },
+		read:  func(g string) error { return s.Access.Decide(u, g, access.Read) },
+	})
+}
+
+// zipRules 是走一遍时的限制和判定。
+type zipRules struct {
+	maxEntries int
+	maxBytes   int64                     // 0 表示不限
+	enter      func(g string) error      // 能不能进这个目录
+	read       func(g string) error      // 能不能把这个文件放进去
+	skipped    func(g string, err error) // 略过了看得见、但进不去或者不能放进去的一项，可以为空
+}
+
+// zipCollect 把要打包的内容走一遍，roots 是选中的各项（全局路径）。
+// 选中的每一项本身必须看得见、能读（目录要能进去），所在目录和目录本身的密码要已经解锁，否则整个失败；
+// 往下走时，隐藏的和看不见的项直接略过，不能放进去的也略过，只计数。
+func (s *Server) zipCollect(ctx context.Context, u *auth.User, roots []string, rules zipRules) (*zipPlan, error) {
 	p := &zipPlan{}
 	used := map[string]bool{}
 	parents := map[string]bool{}
 	var walk func(g, name string) error
 	add := func(e zipEntry) error {
-		if len(p.entries) >= zipMaxEntries {
+		if len(p.entries) >= rules.maxEntries {
 			return errZipTooMany
 		}
 		if !e.dir {
-			if maxBytes > 0 && p.size+e.size > maxBytes {
+			if rules.maxBytes > 0 && p.size+e.size > rules.maxBytes {
 				return errZipTooBig
 			}
 			p.files++
@@ -171,6 +207,12 @@ func (s *Server) zipPlan(r *http.Request, u *auth.User, paths []string, maxBytes
 		}
 		p.entries = append(p.entries, e)
 		return nil
+	}
+	skip := func(g string, err error) {
+		p.skipped++
+		if rules.skipped != nil {
+			rules.skipped(g, err)
+		}
 	}
 	walk = func(g, name string) error {
 		if err := ctx.Err(); err != nil {
@@ -192,9 +234,8 @@ func (s *Server) zipPlan(r *http.Request, u *auth.User, paths []string, maxBytes
 			}
 			cn := name + "/" + it.Name
 			if it.IsDir {
-				// 下面单独设了密码、还没解锁的目录不打进包里（和在列表里点进去一样要密码）。
-				if s.checkPassword(r, u, child) != nil {
-					p.skipped++
+				if err := rules.enter(child); err != nil {
+					skip(child, err)
 					continue
 				}
 				if err := add(zipEntry{name: cn, g: child, dir: true, mtime: it.ModTime}); err != nil {
@@ -205,8 +246,8 @@ func (s *Server) zipPlan(r *http.Request, u *auth.User, paths []string, maxBytes
 				}
 				continue
 			}
-			if s.Access.Decide(u, child, access.Read) != nil {
-				p.skipped++
+			if err := rules.read(child); err != nil {
+				skip(child, err)
 				continue
 			}
 			if err := add(zipEntry{name: cn, g: child, size: it.Size, mtime: it.ModTime, hashes: it.Hashes}); err != nil {
@@ -215,12 +256,7 @@ func (s *Server) zipPlan(r *http.Request, u *auth.User, paths []string, maxBytes
 		}
 		return nil
 	}
-	for _, up := range paths {
-		g, err := access.Join(u, up)
-		if err != nil {
-			return nil, err
-		}
-		g = vfs.Clean(g)
+	for _, g := range roots {
 		if g == "/" || !s.Access.CanSee(u, g) {
 			return nil, access.ErrDenied
 		}
@@ -228,7 +264,7 @@ func (s *Server) zipPlan(r *http.Request, u *auth.User, paths []string, maxBytes
 		if !u.IsAdmin() && s.Meta.Resolve(dir).Hidden(path.Base(g)) {
 			return nil, access.ErrDenied
 		}
-		if err := s.checkPassword(r, u, dir); err != nil {
+		if err := rules.enter(dir); err != nil {
 			return nil, err
 		}
 		it, err := s.FS.Stat(ctx, g)
@@ -250,7 +286,7 @@ func (s *Server) zipPlan(r *http.Request, u *auth.User, paths []string, maxBytes
 		}
 		used[name] = true
 		if !it.IsDir {
-			if err := s.Access.Decide(u, g, access.Read); err != nil {
+			if err := rules.read(g); err != nil {
 				return nil, err
 			}
 			if err := add(zipEntry{name: name, g: g, size: it.Size, mtime: it.ModTime, hashes: it.Hashes}); err != nil {
@@ -258,7 +294,7 @@ func (s *Server) zipPlan(r *http.Request, u *auth.User, paths []string, maxBytes
 			}
 			continue
 		}
-		if err := s.checkPassword(r, u, g); err != nil {
+		if err := rules.enter(g); err != nil {
 			return nil, err
 		}
 		if err := add(zipEntry{name: name, g: g, dir: true, mtime: it.ModTime}); err != nil {
@@ -270,7 +306,7 @@ func (s *Server) zipPlan(r *http.Request, u *auth.User, paths []string, maxBytes
 	}
 	// 只选了一项时用它的名字；选了一个目录里的几项时用这个目录的名字。
 	switch {
-	case len(paths) == 1:
+	case len(roots) == 1:
 		p.name = strings.TrimSuffix(p.entries[0].name, "/")
 	case len(parents) == 1:
 		for d := range parents {
@@ -284,57 +320,78 @@ func (s *Server) zipPlan(r *http.Request, u *auth.User, paths []string, maxBytes
 	return p, nil
 }
 
-// writeZip 把计划里的内容写成 zip。客户端断开时读写都会出错，随即停止。
-// 打开失败的文件跳过，最后在包里列出来；读到一半出错就中断连接，让浏览器知道下载失败，而不是留下一个缺了内容的包。
-func (s *Server) writeZip(w http.ResponseWriter, r *http.Request, p *zipPlan) {
-	ctx := r.Context()
+// zipHooks 是写包的过程里要通知的事，都可以为空。
+type zipHooks struct {
+	start  func(e zipEntry)            // 开始写一个文件的内容
+	read   func(n int64)               // 又读了多少字节
+	done   func(e zipEntry)            // 写完一个文件
+	failed func(e zipEntry, err error) // 一个文件打不开，跳过了
+}
+
+// writeZip 把计划里的内容写成 zip。打开失败的文件跳过，最后在包里列出来；
+// 读到一半出错就整个失败，不留下一个缺了内容的包。
+func (s *Server) writeZip(ctx context.Context, w io.Writer, p *zipPlan, on zipHooks) error {
 	zw := zip.NewWriter(w)
 	var failed []string
 	for _, e := range p.entries {
-		if ctx.Err() != nil {
-			return
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		if e.dir {
 			if _, err := zw.CreateHeader(&zip.FileHeader{Name: e.name + "/", Modified: e.mtime, Method: zip.Store}); err != nil {
-				return
+				return err
 			}
 			continue
 		}
-		rc, done, err := s.openForZip(r, e.g)
+		rc, done, err := s.openForZip(ctx, e.g)
 		if err != nil {
 			if ctx.Err() != nil {
-				return
+				return ctx.Err()
 			}
 			failed = append(failed, e.name)
+			if on.failed != nil {
+				on.failed(e, err)
+			}
 			continue
 		}
 		fw, err := zw.CreateHeader(&zip.FileHeader{Name: e.name, Modified: e.mtime, Method: zipMethod(e.name, e.size)})
 		if err == nil {
-			_, err = io.Copy(fw, rc)
+			if on.start != nil { // 开始新的一个时，上一个还压着没写的才写出去
+				on.start(e)
+			}
+			src := io.Reader(rc)
+			if on.read != nil {
+				src = progress{rc, on.read}
+			}
+			_, err = io.Copy(fw, src)
 		}
 		rc.Close()
 		done()
 		if err != nil {
-			if ctx.Err() == nil {
-				s.Log.Warn("打包下载中断", "path", e.g, "err", err)
-			}
-			panic(http.ErrAbortHandler)
+			return fmt.Errorf("%s：%w", e.name, err)
+		}
+		if on.done != nil {
+			on.done(e)
 		}
 	}
 	if len(failed) > 0 {
-		if fw, err := zw.Create(zipFailedName); err == nil {
-			io.WriteString(fw, "下面这些文件读取失败，没有打进包里：\r\n\r\n"+strings.Join(failed, "\r\n")+"\r\n")
+		fw, err := zw.Create(zipFailedName)
+		if err != nil {
+			return err
+		}
+		if _, err := io.WriteString(fw, "下面这些文件读取失败，没有打进包里：\r\n\r\n"+strings.Join(failed, "\r\n")+"\r\n"); err != nil {
+			return err
 		}
 	}
-	zw.Close()
+	return zw.Close()
 }
 
-func (s *Server) openForZip(r *http.Request, g string) (io.ReadCloser, func(), error) {
-	rr, _, done, err := s.FS.RangeReaderFor(r.Context(), g)
+func (s *Server) openForZip(ctx context.Context, g string) (io.ReadCloser, func(), error) {
+	rr, _, done, err := s.FS.RangeReaderFor(ctx, g)
 	if err != nil {
 		return nil, nil, err
 	}
-	rc, err := rr.ReadRange(r.Context(), 0, -1)
+	rc, err := rr.ReadRange(ctx, 0, -1)
 	if err != nil {
 		done()
 		return nil, nil, err

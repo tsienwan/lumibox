@@ -103,7 +103,7 @@ func TestRun(t *testing.T) {
 	if sc := get(); sc.LastState != task.Waiting || sc.SkippedAt != at("12-03 03:00:00").Unix() {
 		t.Errorf("要记下跳过了：%+v", sc)
 	}
-	if _, err := s.RunNow(id); !errors.Is(err, ErrBusy) {
+	if _, err := s.RunNow(id, nil); !errors.Is(err, ErrBusy) {
 		t.Errorf("手动也不能同时跑两个：%v", err)
 	}
 	sc := get()
