@@ -1611,4 +1611,5 @@ export default {
   "没有这个单点登录提供方": "No such single sign-on provider",
   "这个分享不允许下载": "Downloads aren't allowed for this share",
   "这个分享需要密码": "This share needs a password",
+  "这个文件正在写进存储，请稍等": "This file is being saved to storage. Please wait.",
 } as Record<string, string>;

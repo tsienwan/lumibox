@@ -1,9 +1,9 @@
 package gateway
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +18,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/access"
 	"github.com/tsienwan/lumibox/internal/auth"
 	"github.com/tsienwan/lumibox/internal/driver"
+	"github.com/tsienwan/lumibox/internal/vfs"
 )
 
 // 分片上传：分片先落在数据目录的 uploads/<编号>/ 里，全部到齐后按顺序拼起来流式写进存储。
@@ -25,18 +26,27 @@ import (
 const chunkSize = 8 << 20
 
 type uploadSession struct {
-	id       string
-	uid      int64
-	dir      string // 全局路径
-	name     string
-	size     int64
-	mtime    int64
-	over     bool
-	chunks   int
-	received map[int]bool
-	created  time.Time
+	id     string
+	uid    int64
+	dir    string // 全局路径
+	name   string
+	size   int64
+	mtime  int64
+	chunks int
+
+	// 同一个文件可能有几个请求同时在碰这个会话：几个分片并行传、刷新页面后续传、两个标签页、取消。下面这些都在 mu 里读写。
 	mu       sync.Mutex
+	over     bool
+	received map[int]bool
+	active   time.Time          // 最近一次收到分片或续传的时间
+	saving   context.CancelFunc // 正在写进存储；不为空时不再收分片，也不能再提交一次
+	closed   bool               // 已经写完或取消，临时文件归最后一个用它的人删
 }
+
+var (
+	errUploadGone   = &apiError{http.StatusNotFound, "not_found", "上传会话不存在或已过期"}
+	errUploadSaving = &apiError{http.StatusConflict, "upload_saving", "这个文件正在写进存储，请稍等"}
+)
 
 func (s *Server) uploadDir(id string) string { return filepath.Join(s.cfg.DataDir, "uploads", id) }
 
@@ -48,15 +58,38 @@ func (s *Server) cleanUploads() {
 	go func() {
 		for range time.Tick(time.Hour) {
 			s.upMu.Lock()
-			for id, u := range s.uploads {
-				if time.Since(u.created) > 24*time.Hour {
-					delete(s.uploads, id)
-					os.RemoveAll(s.uploadDir(id))
+			var idle []*uploadSession
+			for _, u := range s.uploads {
+				u.mu.Lock()
+				if u.saving == nil && time.Since(u.active) > 24*time.Hour {
+					idle = append(idle, u)
 				}
+				u.mu.Unlock()
 			}
 			s.upMu.Unlock()
+			for _, u := range idle {
+				s.closeUpload(u)
+			}
 		}
 	}()
+}
+
+// closeUpload 结束一个上传会话并删掉它的分片。正在写进存储的先叫停，由写的那一边收尾删文件（它还开着分片）。
+func (s *Server) closeUpload(ses *uploadSession) {
+	s.upMu.Lock()
+	if s.uploads[ses.id] == ses {
+		delete(s.uploads, ses.id)
+	}
+	s.upMu.Unlock()
+	ses.mu.Lock()
+	ses.closed = true
+	saving := ses.saving
+	ses.mu.Unlock()
+	if saving != nil {
+		saving()
+		return
+	}
+	os.RemoveAll(s.uploadDir(ses.id))
 }
 
 func (s *Server) handleUploadInit(w http.ResponseWriter, r *http.Request, u *auth.User) error {
@@ -87,32 +120,94 @@ func (s *Server) handleUploadInit(w http.ResponseWriter, r *http.Request, u *aut
 	if chunks == 0 {
 		chunks = 1
 	}
+	ses, received, err := s.openUpload(&uploadSession{uid: u.ID, dir: g, name: in.Name, size: in.Size, mtime: in.MTime, over: in.Overwrite, chunks: chunks})
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, map[string]any{"id": ses.id, "chunk_size": chunkSize, "received": received})
+}
+
+// openUpload 找到同一个人、同一目录、同名同大小的未完成会话接着传，没有就新建。返回已经收到的分片。
+func (s *Server) openUpload(want *uploadSession) (*uploadSession, []int, error) {
 	s.upMu.Lock()
 	defer s.upMu.Unlock()
 	for _, ses := range s.uploads {
-		if ses.uid == u.ID && ses.dir == g && ses.name == in.Name && ses.size == in.Size {
-			ses.over = in.Overwrite
-			return writeJSON(w, map[string]any{"id": ses.id, "chunk_size": chunkSize, "received": ses.receivedList()})
+		if ses.uid == want.uid && ses.dir == want.dir && ses.name == want.name && ses.size == want.size {
+			if received, ok := ses.resume(want.over); ok {
+				return ses, received, nil
+			}
 		}
 	}
 	b := make([]byte, 16)
 	rand.Read(b)
-	id := hex.EncodeToString(b)
-	if err := os.MkdirAll(s.uploadDir(id), 0o700); err != nil {
-		return err
+	want.id = hex.EncodeToString(b)
+	if err := os.MkdirAll(s.uploadDir(want.id), 0o700); err != nil {
+		return nil, nil, err
 	}
-	ses := &uploadSession{id: id, uid: u.ID, dir: g, name: in.Name, size: in.Size, mtime: in.MTime, over: in.Overwrite, chunks: chunks, received: map[int]bool{}, created: time.Now()}
-	s.uploads[id] = ses
-	return writeJSON(w, map[string]any{"id": id, "chunk_size": chunkSize, "received": []int{}})
+	want.received, want.active = map[int]bool{}, time.Now()
+	s.uploads[want.id] = want
+	return want, []int{}, nil
 }
 
-func (ses *uploadSession) receivedList() []int {
+// resume 接着传：更新“要不要覆盖”，返回已经收到的分片。会话刚被取消或写完时返回 false。
+func (ses *uploadSession) resume(over bool) ([]int, bool) {
+	ses.mu.Lock()
+	defer ses.mu.Unlock()
+	if ses.closed {
+		return nil, false
+	}
+	if ses.saving == nil {
+		ses.over = over
+	}
+	ses.active = time.Now()
 	out := []int{}
 	for i := range ses.received {
 		out = append(out, i)
 	}
 	sort.Ints(out)
-	return out
+	return out, true
+}
+
+// accept 把传完的分片文件 tmp 放到位并记下来。
+func (ses *uploadSession) accept(idx int, tmp, dst string) error {
+	ses.mu.Lock()
+	defer ses.mu.Unlock()
+	switch {
+	case ses.closed:
+		return errUploadGone
+	case ses.saving != nil:
+		return errUploadSaving
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		return err
+	}
+	ses.received[idx], ses.active = true, time.Now()
+	return nil
+}
+
+// beginSave 在分片收齐时占住会话，开始写进存储；同一时间只有一个请求能写。over 是这一次要不要覆盖。
+func (ses *uploadSession) beginSave(cancel context.CancelFunc) (over bool, err error) {
+	ses.mu.Lock()
+	defer ses.mu.Unlock()
+	switch {
+	case ses.closed:
+		return false, errUploadGone
+	case ses.saving != nil:
+		return false, errUploadSaving
+	}
+	if missing := ses.chunks - len(ses.received); missing > 0 {
+		return false, badRequest(fmt.Sprintf("还有 %d 个分片没有收到", missing))
+	}
+	ses.saving = cancel
+	return ses.over, nil
+}
+
+// endSave 放开会话。没写成的留着分片，可以再提交一次；期间被取消的报告出去，由调用方删文件。
+func (ses *uploadSession) endSave() (closed bool) {
+	ses.mu.Lock()
+	defer ses.mu.Unlock()
+	ses.saving, ses.active = nil, time.Now()
+	return ses.closed
 }
 
 func (s *Server) session(r *http.Request, u *auth.User) (*uploadSession, error) {
@@ -120,9 +215,15 @@ func (s *Server) session(r *http.Request, u *auth.User) (*uploadSession, error) 
 	defer s.upMu.Unlock()
 	ses := s.uploads[r.PathValue("id")]
 	if ses == nil || ses.uid != u.ID {
-		return nil, &apiError{http.StatusNotFound, "not_found", "上传会话不存在或已过期"}
+		return nil, errUploadGone
 	}
 	return ses, nil
+}
+
+func (ses *uploadSession) isClosed() bool {
+	ses.mu.Lock()
+	defer ses.mu.Unlock()
+	return ses.closed
 }
 
 func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request, u *auth.User) error {
@@ -140,6 +241,9 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request, u *au
 	}
 	f, err := os.CreateTemp(s.uploadDir(ses.id), "part-*")
 	if err != nil {
+		if ses.isClosed() {
+			return errUploadGone
+		}
 		return err
 	}
 	n, err := io.Copy(f, io.LimitReader(r.Body, want+1))
@@ -151,12 +255,10 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request, u *au
 		}
 		return err
 	}
-	if err := os.Rename(f.Name(), filepath.Join(s.uploadDir(ses.id), strconv.Itoa(idx))); err != nil {
+	if err := ses.accept(idx, f.Name(), filepath.Join(s.uploadDir(ses.id), strconv.Itoa(idx))); err != nil {
+		os.Remove(f.Name())
 		return err
 	}
-	ses.mu.Lock()
-	ses.received[idx] = true
-	ses.mu.Unlock()
 	return writeJSON(w, map[string]bool{"ok": true})
 }
 
@@ -209,43 +311,56 @@ func (s *Server) handleUploadComplete(w http.ResponseWriter, r *http.Request, u 
 	if err != nil {
 		return err
 	}
-	ses.mu.Lock()
-	missing := ses.chunks - len(ses.received)
-	ses.mu.Unlock()
-	if missing > 0 {
-		return badRequest(fmt.Sprintf("还有 %d 个分片没有收到", missing))
-	}
-	// 权限可能在上传期间变了：再判定一次。
-	if err := s.Access.Decide(u, ses.dir, access.Write); err != nil {
-		return err
-	}
-	if ses.over {
-		if _, err := s.FS.Stat(r.Context(), path.Join(ses.dir, ses.name)); err == nil {
-			if err := s.Access.Decide(u, path.Join(ses.dir, ses.name), access.Delete); err != nil {
-				return err
-			}
-		}
-	}
-	chunks := &chunkReader{dir: s.uploadDir(ses.id), n: ses.chunks}
-	defer chunks.Close()
-	up := driver.Upload{Name: ses.name, Size: ses.size, Overwrite: ses.over, Reader: chunks}
-	if ses.mtime > 0 {
-		up.ModTime = time.UnixMilli(ses.mtime)
-	}
-	it, err := s.FS.Put(r.Context(), ses.dir, up)
-	chunks.Close()
-	if err != nil {
-		if errors.Is(err, driver.ErrExists) {
+	it, err := s.saveUpload(r.Context(), ses, func(over bool) error {
+		// 权限可能在上传期间变了：再判定一次。
+		if err := s.Access.Decide(u, ses.dir, access.Write); err != nil {
 			return err
 		}
+		if over {
+			if _, err := s.FS.Stat(r.Context(), path.Join(ses.dir, ses.name)); err == nil {
+				return s.Access.Decide(u, path.Join(ses.dir, ses.name), access.Delete)
+			}
+		}
+		return nil
+	})
+	if err != nil {
 		return err
 	}
-	s.upMu.Lock()
-	delete(s.uploads, ses.id)
-	s.upMu.Unlock()
-	os.RemoveAll(s.uploadDir(ses.id))
-	s.changed(path.Join(ses.dir, ses.name))
 	return writeJSON(w, it)
+}
+
+// saveUpload 把收齐的分片按顺序写进存储。check 在占住会话之后、动手之前再核对一次权限。
+// 写成了就结束会话；没写成的留着分片，可以再提交一次。
+func (s *Server) saveUpload(ctx context.Context, ses *uploadSession, check func(over bool) error) (vfs.Item, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	over, err := ses.beginSave(cancel)
+	if err != nil {
+		return vfs.Item{}, err
+	}
+	it, err := func() (vfs.Item, error) {
+		if err := check(over); err != nil {
+			return vfs.Item{}, err
+		}
+		chunks := &chunkReader{dir: s.uploadDir(ses.id), n: ses.chunks}
+		defer chunks.Close()
+		up := driver.Upload{Name: ses.name, Size: ses.size, Overwrite: over, Reader: chunks}
+		if ses.mtime > 0 {
+			up.ModTime = time.UnixMilli(ses.mtime)
+		}
+		return s.FS.Put(ctx, ses.dir, up)
+	}()
+	closed := ses.endSave()
+	if err != nil {
+		if closed { // 写到一半被取消
+			os.RemoveAll(s.uploadDir(ses.id))
+			return it, errUploadGone
+		}
+		return it, err
+	}
+	s.closeUpload(ses)
+	s.changed(path.Join(ses.dir, ses.name))
+	return it, nil
 }
 
 func (s *Server) handleUploadAbort(w http.ResponseWriter, r *http.Request, u *auth.User) error {
@@ -253,9 +368,6 @@ func (s *Server) handleUploadAbort(w http.ResponseWriter, r *http.Request, u *au
 	if err != nil {
 		return err
 	}
-	s.upMu.Lock()
-	delete(s.uploads, ses.id)
-	s.upMu.Unlock()
-	os.RemoveAll(s.uploadDir(ses.id))
+	s.closeUpload(ses)
 	return writeJSON(w, map[string]bool{"ok": true})
 }
