@@ -4,6 +4,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.1.38
+
+- **Faster to open**: the page's scripts and styles are now compressed with Brotli, so the first visit (and the first one after each upgrade) downloads about 20% less. The components for HEIC images and PDF previews are smaller too; HEIC decoding is down by about a quarter. This applies over HTTPS; plain `http://` with an IP address still uses gzip.
+- These files are compressed at build time, so the server no longer does it on the fly; the program file is about 5 MB larger as a result.
+
 ## v0.1.37
 
 - **App passwords and API tokens can be limited to several folders**: choose "Specific folders" when creating one and add as many folders as you need (up to 20). A folder includes everything inside it, so its subfolders don't need to be added: duplicates and folders already included are refused with an explanation, and adding a folder that contains chosen subfolders tells you first and then merges them into one entry. Existing app passwords and tokens keep working.
