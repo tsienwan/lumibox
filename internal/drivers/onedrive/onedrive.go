@@ -36,7 +36,7 @@ type Config struct {
 
 func init() {
 	driver.Register(driver.Info{
-		Slug: "onedrive", Name: "OneDrive", Category: driver.CategoryCloud, Config: Config{},
+		Slug: "onedrive", Name: "OneDrive", Category: driver.CategoryCloud, Config: Config{}, Trash: driver.TrashNative,
 		New: func() driver.Driver { return &OneDrive{} },
 	})
 }

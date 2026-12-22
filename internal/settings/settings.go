@@ -52,6 +52,11 @@ type Index struct {
 	AutoSync bool `json:"auto_sync"` // 浏览目录时顺带校正索引
 }
 
+// Trash 是回收站的设置。
+type Trash struct {
+	Days int `json:"days"` // 删除多少天后自动清理，0 表示不自动清理
+}
+
 // Offline 是离线下载的设置。各工具的配置另存（凭据进凭据库）。
 type Offline struct {
 	Default string                     `json:"default"`
@@ -256,6 +261,21 @@ func (s *Store) Index() Index {
 
 // SetIndex 保存索引设置。
 func (s *Store) SetIndex(v Index) error { return s.set("index", v) }
+
+// Trash 返回回收站设置；出厂保留 30 天。
+func (s *Store) Trash() Trash {
+	v := Trash{Days: 30}
+	s.get("trash", &v)
+	return v
+}
+
+// SetTrash 保存回收站设置。
+func (s *Store) SetTrash(v Trash) error {
+	if v.Days < 0 || v.Days > 3650 {
+		return errors.New("保留天数要在 0 到 3650 之间，0 表示不自动清理")
+	}
+	return s.set("trash", v)
+}
 
 // Offline 返回离线下载设置。
 func (s *Store) Offline() Offline {

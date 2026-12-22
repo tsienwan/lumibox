@@ -36,7 +36,8 @@ type Server struct {
 	FS       *vfs.Manager
 	Meta     *meta.Store // 目录密码和隐藏规则：WebDAV 客户端没法输入目录密码，设了密码的目录对非管理员不可见
 	ClientIP func(*http.Request) string
-	OnChange func(p string) // 写操作之后通知（更新搜索索引等）
+	OnChange func(p string)                                          // 写操作之后通知（更新搜索索引等）
+	Remove   func(ctx context.Context, u *auth.User, p string) error // 删除：能放回收站的先放回收站
 	locks    webdav.LockSystem
 	once     sync.Once
 }
@@ -171,9 +172,7 @@ func (f *fsys) RemoveAll(ctx context.Context, name string) error {
 	if err := f.whole(g); err != nil {
 		return err
 	}
-	err = f.s.FS.Remove(ctx, g)
-	f.changed(g)
-	return mapErr(err)
+	return mapErr(f.s.Remove(ctx, f.cred.User, g))
 }
 
 func (f *fsys) Rename(ctx context.Context, oldName, newName string) error {

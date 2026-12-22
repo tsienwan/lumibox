@@ -163,12 +163,17 @@ func (a *Alias) Rename(ctx context.Context, obj driver.Ref, name string) (driver
 	return a.r.Rename(ctx, r, name)
 }
 
-// Remove 删除（不能删引用本身）。
-func (a *Alias) Remove(ctx context.Context, obj driver.Ref) error {
+// Forward 实现 driver.Forwarder：要删除的对象实际在哪里（不能删引用本身）。
+func (a *Alias) Forward(obj driver.Ref) (string, error) {
 	if strings.Count(strings.Trim(path.Clean("/"+obj.Path), "/"), "/") == 0 {
-		return errors.New("引用的目录请在存储设置里移除")
+		return "", errors.New("引用的目录请在存储设置里移除")
 	}
-	r, err := a.writable(obj.Path)
+	return a.writable(obj.Path)
+}
+
+// Remove 删除。
+func (a *Alias) Remove(ctx context.Context, obj driver.Ref) error {
+	r, err := a.Forward(obj)
 	if err != nil {
 		return err
 	}

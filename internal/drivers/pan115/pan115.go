@@ -31,7 +31,7 @@ type Config struct {
 
 func init() {
 	driver.Register(driver.Info{
-		Slug: "115-open", Name: "115 网盘（开放平台）", Category: driver.CategoryCloud, Config: Config{},
+		Slug: "115-open", Name: "115 网盘（开放平台）", Category: driver.CategoryCloud, Config: Config{}, Trash: driver.TrashNative,
 		IDBased: true,
 		// 下载地址绑定取地址时用的 User-Agent。
 		LinkBinding: driver.BindUA,

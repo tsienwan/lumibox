@@ -24,6 +24,7 @@ type gwEnv struct {
 	ts     *httptest.Server
 	metas  *meta.Store
 	shares *share.Store
+	days   int // 回收站保留天数（见 bin）
 }
 
 func newGW(t *testing.T, conf ...func(*gateway.Config)) *gwEnv {

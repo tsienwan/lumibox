@@ -277,6 +277,27 @@ var migrations = []string{
 		INSERT INTO search_fts(search_fts, rowid, name) VALUES ('delete', old.id, old.name);
 		INSERT INTO search_fts(rowid, name) VALUES (new.id, new.name);
 	END;`,
+
+	// 13：回收站。storages.trash 是每个存储的开关（空表示按存储类型的默认）；trash 一行一项：
+	// storage_id 和 path 是原来的位置（存储编号加存储内路径，挂载路径改了也对得上），
+	// loc_id 和 token 是现在放在哪个存储的回收站的哪个子目录（经别名删除时和 storage_id 不同）；
+	// lost 表示数据库里没有它的来历、在存储里找到后补上的，只给管理员看
+	`ALTER TABLE storages ADD COLUMN trash TEXT NOT NULL DEFAULT '';
+	CREATE TABLE trash (
+		id         INTEGER PRIMARY KEY AUTOINCREMENT,
+		storage_id INTEGER NOT NULL,
+		path       TEXT    NOT NULL,
+		loc_id     INTEGER NOT NULL,
+		token      TEXT    NOT NULL UNIQUE,
+		name       TEXT    NOT NULL,
+		is_dir     INTEGER NOT NULL DEFAULT 0,
+		size       INTEGER NOT NULL DEFAULT 0,
+		mtime      INTEGER NOT NULL DEFAULT 0,
+		user_id    INTEGER NOT NULL DEFAULT 0,
+		deleted_at INTEGER NOT NULL,
+		lost       INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE INDEX trash_deleted ON trash(deleted_at);`,
 }
 
 // Open 打开（必要时创建）数据库并执行未执行过的迁移；要改结构时先留一份快照（见 snapshot.go）。

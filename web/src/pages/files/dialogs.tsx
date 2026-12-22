@@ -2,7 +2,7 @@
 import { Select } from "../../components/Select";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronRight, CircleAlert, Fingerprint, Folder, FolderOpen, House, LoaderCircle, Lock, LockOpen, Trash2 } from "lucide-react";
-import { api, type ApiError, type Conflict, type Tool } from "../../api";
+import { api, type ApiError, type Conflict, type DeleteMode, type Tool } from "../../api";
 import { getAssertion, passkeySupported } from "../../webauthn";
 import { t, useT } from "../../i18n";
 import { join, splitExt } from "../../paths";
@@ -42,18 +42,25 @@ export function NameDialog({ title, initial, action, onClose, onSubmit }: { titl
   );
 }
 
-export function DeleteDialog({ names, onClose, onConfirm }: { names: string[]; onClose: () => void; onConfirm: () => Promise<void> }) {
+/** 删除确认。mode 说明这里删除会怎样；能放回收站时可以选择不放、直接彻底删除。 */
+export function DeleteDialog({ names, mode = "permanent", days = 0, onClose, onConfirm }: { names: string[]; mode?: DeleteMode; days?: number; onClose: () => void; onConfirm: (permanent: boolean) => Promise<void> }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
+  const [forever, setForever] = useState(false);
+  const note = mode === "native" ? t("会放进网盘自带的回收站，要恢复的话到网盘里操作。")
+    : mode === "trash" && !forever ? (days ? t("会移到回收站，{n} 天内可以恢复。", { n: days }) : t("会移到回收站，可以恢复。"))
+    : t("删除后不能恢复。目录会连同里面的内容一起删除。");
+  const safe = mode === "native" || (mode === "trash" && !forever);
   return (
     <Modal title={t("删除")} onClose={onClose} foot={<>
-      <button className="btn" onClick={onClose}>{t("取消")}</button>
-      <button className="btn danger-solid" disabled={busy} onClick={async () => { setBusy(true); try { await onConfirm(); onClose(); } catch (e) { toastErr(e); } finally { setBusy(false); } }}>
-        <Trash2 />{t("删除")}
+      <button className="btn" autoFocus onClick={onClose}>{t("取消")}</button>
+      <button className="btn danger-solid" disabled={busy} onClick={async () => { setBusy(true); try { await onConfirm(forever); onClose(); } catch (e) { toastErr(e); } finally { setBusy(false); } }}>
+        <Trash2 />{forever ? t("彻底删除") : t("删除")}
       </button>
     </>}>
       <p>{names.length === 1 ? t("要删除“{name}”吗？", { name: names[0] }) : t("要删除这 {n} 项吗？", { n: names.length })}</p>
-      <div className="note warn"><CircleAlert /><span>{t("删除后不能恢复。目录会连同里面的内容一起删除。")}</span></div>
+      <div className={"note" + (safe ? "" : " warn")}>{safe ? <Trash2 /> : <CircleAlert />}<span>{note}</span></div>
+      {mode === "trash" && <label className="check"><input type="checkbox" checked={forever} onChange={(e) => setForever(e.target.checked)} /><span>{t("不放回收站，直接彻底删除")}</span></label>}
     </Modal>
   );
 }

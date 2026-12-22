@@ -41,7 +41,7 @@ type Config struct {
 
 func init() {
 	driver.Register(driver.Info{
-		Slug: "quark-open", Name: "夸克网盘（开放平台）", Category: driver.CategoryCloud, Config: Config{},
+		Slug: "quark-open", Name: "夸克网盘（开放平台）", Category: driver.CategoryCloud, Config: Config{}, Trash: driver.TrashNative,
 		// 下载地址要带上应用和令牌组成的 Cookie，只能由服务器代理。
 		ProxyOnly: true,
 		IDBased:   true,

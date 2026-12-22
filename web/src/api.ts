@@ -23,21 +23,30 @@ export interface Item {
   sign?: string;
 }
 export interface DirMeta { readme?: string; header?: string; sort?: string; view?: string }
-export interface ListReply { path: string; items: Item[]; write: boolean; perms?: string[]; meta?: DirMeta; vault?: { path: string; lock_after: number } | null }
+export interface ListReply { path: string; items: Item[]; write: boolean; perms?: string[]; meta?: DirMeta; vault?: { path: string; lock_after: number } | null;
+  /** 在这里删除会怎样：trash 移到 Lumibox 的回收站，native 进网盘自带的回收站，permanent 不能恢复。 */
+  delete?: DeleteMode; trash_days?: number }
+export type DeleteMode = "trash" | "native" | "permanent";
+/** 回收站里的一项。path 是原来的位置；lost 是不清楚原来在哪里、只给管理员看的。 */
+export interface TrashItem { id: number; path: string; name: string; is_dir: boolean; size: number; mtime: number; deleted_at: number; by?: string; lost?: boolean }
 export interface Field {
   name: string; label: string; type: "string" | "number" | "bool" | "select" | "text";
   default?: string; options?: string[]; required?: boolean; secret?: boolean; help?: string;
   /** 凭据可以随机生成："auto" 新建时预先填好（留空服务器也会生成），"offer" 只给一个生成按钮。 */
   generate?: "auto" | "offer";
 }
-export interface DriverInfo { slug: string; name: string; category: string; fields: Field[] }
+export interface DriverInfo { slug: string; name: string; category: string; fields: Field[]; trash: TrashKind }
+/** 存储的删除方式：move、copy 可以由 Lumibox 放回收站（copy 要整份复制，默认不放），native 自带回收站，none 不支持。 */
+export type TrashKind = "none" | "native" | "move" | "copy";
 export interface Storage {
   id: number; mount_path: string; driver: string; config: Record<string, unknown>; secrets_set: string[];
   remark: string; icon: string; order: number; cache_ttl: number; disabled: boolean; groups: number[]; quota?: Quota;
   /** 出口代理的地址、用户名；密码不回显，只报告设了没有。 */
   proxy?: string; proxy_user?: string; proxy_password_set?: boolean; status: string; error?: string;
+  /** 回收站设置：空表示按存储类型的默认。 */
+  trash?: "" | "on" | "off"; trash_kind?: TrashKind;
 }
-export type StorageInput = Omit<Storage, "id" | "secrets_set" | "status" | "error" | "quota" | "proxy_password_set"> & {
+export type StorageInput = Omit<Storage, "id" | "secrets_set" | "status" | "error" | "quota" | "proxy_password_set" | "trash_kind"> & {
   quota?: Quota;
   /** 出口代理的密码：留空表示不修改。 */
   proxy_password?: string;
@@ -57,6 +66,7 @@ export interface Me {
   oidc_links: string[] | null; providers: Provider[] | null;
 }
 
+export type SettingsSection = "guest" | "links" | "login" | "tasks" | "index" | "trash";
 export type Conflict = "skip" | "overwrite" | "rename";
 export interface ArchiveEntry { path: string; size: number; mtime: string; is_dir: boolean }
 export interface SearchHit { path: string; name: string; is_dir: boolean; size: number; mtime: string }
@@ -310,7 +320,12 @@ export const api = {
   stat: (path: string) => call<Item>("GET", V + "/fs/stat?" + q({ path })),
   mkdir: (path: string, name: string) => call<Item>("POST", V + "/fs/mkdir", { path, name }),
   rename: (path: string, name: string) => call<Item>("POST", V + "/fs/rename", { path, name }),
-  remove: (paths: string[]) => call<{ failed: { path: string; error: string }[] | null }>("POST", V + "/fs/remove", { paths }),
+  /** permanent 表示不进回收站。failed 里带 trash 的是没能移进回收站、原来的文件没有动。 */
+  remove: (paths: string[], permanent = false) => call<{ failed: { path: string; error: string; trash?: boolean }[]; trashed: number[] }>("POST", V + "/fs/remove", { paths, permanent }),
+  trash: (name: string, before = 0) => call<{ items: TrashItem[]; next: number; locked: boolean; days: number }>("GET", V + "/fs/trash?" + q({ ...(name ? { q: name } : {}), ...(before ? { before: String(before) } : {}) })),
+  restoreTrash: (ids: number[]) => call<{ restored: string[]; failed: { id: number; name: string; error: string }[] }>("POST", V + "/fs/trash/restore", { ids }),
+  purgeTrash: (ids: number[]) => call<{ failed: { id: number; name: string; error: string }[] }>("POST", V + "/fs/trash/purge", { ids }),
+  emptyTrash: () => call<{ task: number }>("POST", V + "/fs/trash/empty"),
   copy: (src: string[], dst: string, conflict: Conflict) => call<{ task: number }>("POST", V + "/fs/copy", { src, dst, conflict }),
   move: (src: string[], dst: string, conflict: Conflict) => call<{ task: number }>("POST", V + "/fs/move", { src, dst, conflict }),
   batchRename: (dir: string, pairs: { from: string; to: string }[]) => call<{ task: number }>("POST", V + "/fs/batch-rename", { dir, pairs }),
@@ -373,8 +388,8 @@ export const api = {
   // ---- 管理：设置 ----
   site: () => call<Site>("GET", V + "/admin/settings/site"),
   setSite: (s: Site) => call<Site>("PUT", V + "/admin/settings/site", s),
-  getSettings: <T,>(section: "guest" | "links" | "login" | "tasks" | "index") => call<T>("GET", V + "/admin/settings/" + section),
-  putSettings: <T,>(section: "guest" | "links" | "login" | "tasks" | "index", v: T) => call<T>("PUT", V + "/admin/settings/" + section, v),
+  getSettings: <T,>(section: SettingsSection) => call<T>("GET", V + "/admin/settings/" + section),
+  putSettings: <T,>(section: SettingsSection, v: T) => call<T>("PUT", V + "/admin/settings/" + section, v),
   oidcProviders: () => call<OIDCProvider[] | null>("GET", V + "/admin/oidc"),
   setOIDCProviders: (list: OIDCProvider[]) => call<unknown>("PUT", V + "/admin/oidc", list),
   offlineConfig: () => call<OfflineConfig>("GET", V + "/admin/offline"),

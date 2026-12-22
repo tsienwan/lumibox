@@ -20,6 +20,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/driver"
 	"github.com/tsienwan/lumibox/internal/meta"
 	"github.com/tsienwan/lumibox/internal/transfer"
+	"github.com/tsienwan/lumibox/internal/trash"
 	"github.com/tsienwan/lumibox/internal/vfs"
 )
 
@@ -328,7 +329,8 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request, u *auth.User
 		}
 	}
 	writable := s.Access.Decide(u, g, access.Write) == nil && s.FS.Writable(g)
-	return writeJSON(w, map[string]any{"path": access.Strip(u, g), "items": out, "write": writable, "perms": perms, "meta": eff, "vault": s.vaultInfo(u, g)})
+	return writeJSON(w, map[string]any{"path": access.Strip(u, g), "items": out, "write": writable, "perms": perms, "meta": eff, "vault": s.vaultInfo(u, g),
+		"delete": s.FS.ChildDeleteMode(g), "trash_days": s.Settings.Trash().Days})
 }
 
 func (s *Server) handleStat(w http.ResponseWriter, r *http.Request, u *auth.User) error {
@@ -407,7 +409,8 @@ func (s *Server) handleRename(w http.ResponseWriter, r *http.Request, u *auth.Us
 
 func (s *Server) handleRemove(w http.ResponseWriter, r *http.Request, u *auth.User) error {
 	var in struct {
-		Paths []string `json:"paths"`
+		Paths     []string `json:"paths"`
+		Permanent bool     `json:"permanent"` // 不进回收站，直接彻底删除
 	}
 	if err := readJSON(r, &in); err != nil {
 		return err
@@ -430,16 +433,20 @@ func (s *Server) handleRemove(w http.ResponseWriter, r *http.Request, u *auth.Us
 	type failure struct {
 		Path  string `json:"path"`
 		Error string `json:"error"`
+		// Trash 表示是没能移进回收站：原来的文件没有动，可以改成彻底删除。
+		Trash bool `json:"trash,omitempty"`
 	}
-	failed := []failure{}
+	failed, trashed := []failure{}, []int64{}
 	for _, g := range targets {
-		if err := s.FS.Remove(r.Context(), g); err != nil {
-			failed = append(failed, failure{access.Strip(u, g), err.Error()})
-		} else {
-			s.changed(g)
+		id, err := s.deletePath(r.Context(), u, g, in.Permanent)
+		if err != nil {
+			var me *trash.MoveError
+			failed = append(failed, failure{access.Strip(u, g), err.Error(), errors.As(err, &me)})
+		} else if id != 0 {
+			trashed = append(trashed, id)
 		}
 	}
-	return writeJSON(w, map[string]any{"failed": failed})
+	return writeJSON(w, map[string]any{"failed": failed, "trashed": trashed})
 }
 
 func checkName(n string) error {

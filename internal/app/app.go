@@ -179,6 +179,7 @@ func Run(cfg Config, static fs.FS) error {
 	srv := gateway.New(gateway.Config{PublicURL: cfg.PublicURL, AltOrigins: altOrigins, TrustedProxies: proxies, Dev: cfg.Dev, Version: cfg.Version, DataDir: cfg.DataDir},
 		gateway.Deps{DB: db, Auth: au, Access: acc, FS: fsys, Settings: st, Meta: metas, Signer: signer, Shares: share.New(db),
 			Tasks: tasks, Transfer: xfer, Search: idx, Secrets: sec, Log: log, Static: static, Updater: updater})
+	go srv.Trash.Run(ctx)
 	tc := st.Tasks()
 	xfer.Register(tasks, tc.TransferWorkers)
 	xfer.RegisterDecompress(tasks, tc.DecompressWorkers)

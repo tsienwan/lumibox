@@ -216,7 +216,7 @@ func init() {
 	for _, p := range presets() {
 		p := p
 		driver.Register(driver.Info{
-			Slug: p.slug, Name: p.name, Category: driver.CategoryObject, Config: p.cfg,
+			Slug: p.slug, Name: p.name, Category: driver.CategoryObject, Config: p.cfg, Trash: driver.TrashCopy,
 			New: func() driver.Driver { return &presetDriver{build: p.build} },
 		})
 	}

@@ -640,7 +640,7 @@ var mcpTools = map[string]mcpTool{
 		run: func(s *Server, r *http.Request, c *auth.MCPCredential, args json.RawMessage) (any, error) {
 			return s.mcpTransfer(c, args, true)
 		}},
-	"delete": {title: "删除", desc: "删除文件或目录（目录连同内容）。删除后不能恢复，调用前请向用户确认。", kind: mcpWrite, destructive: true,
+	"delete": {title: "删除", desc: "删除文件或目录（目录连同内容）。存储支持回收站的会先移进回收站（结果里的 in_trash），可以在网页上恢复；其他的直接删除。调用前请向用户确认。", kind: mcpWrite, destructive: true,
 		schema: obj(map[string]any{"paths": strList("要删除的文件或目录")}, "paths"),
 		run: func(s *Server, r *http.Request, c *auth.MCPCredential, args json.RawMessage) (any, error) {
 			a, err := decode[struct {
@@ -663,16 +663,19 @@ var mcpTools = map[string]mcpTool{
 				}
 				targets = append(targets, g)
 			}
-			deleted, failed := []string{}, map[string]string{}
+			deleted, inTrash, failed := []string{}, []string{}, map[string]string{}
 			for _, g := range targets {
-				if err := s.FS.Remove(r.Context(), g); err != nil {
-					failed[access.Strip(c.User, g)] = err.Error()
-				} else {
-					deleted = append(deleted, access.Strip(c.User, g))
-					s.changed(g)
+				p := access.Strip(c.User, g)
+				switch id, err := s.deletePath(r.Context(), c.User, g, false); {
+				case err != nil:
+					failed[p] = err.Error()
+				case id != 0:
+					inTrash = append(inTrash, p)
+				default:
+					deleted = append(deleted, p)
 				}
 			}
-			return map[string]any{"deleted": deleted, "failed": failed}, nil
+			return map[string]any{"deleted": deleted, "in_trash": inTrash, "failed": failed}, nil
 		}},
 	"offline_download": {title: "离线下载", desc: "让服务器把 http(s) 地址或磁力链下载到指定目录（后台任务）。", kind: mcpWrite,
 		schema: obj(map[string]any{"urls": strList("http(s) 地址或磁力链"), "destination": str("保存到哪个目录"), "tool": str("下载工具，留空用默认工具")}, "urls", "destination"),

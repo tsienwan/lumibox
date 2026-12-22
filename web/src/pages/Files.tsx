@@ -141,6 +141,17 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
     return data.write && ["write", "rename", "delete", "copy", "move"].includes(a);
   }, [data]);
   const writable = can("write");
+  // 撤销删除：提示还在的时候人可能已经去了别的目录，所以刷新的是当时所在的目录。
+  const refreshNow = useRef(refresh);
+  refreshNow.current = refresh;
+  const undoDelete = async (ids: number[]) => {
+    try {
+      const r = await api.restoreTrash(ids);
+      if (r.failed.length) toast(t("{n} 项没有恢复：{err}", { n: r.failed.length, err: t(r.failed[0].error) }), "err");
+      else toast(t("已恢复 {n} 项", { n: r.restored.length }));
+      refreshNow.current(true);
+    } catch (e) { toastErr(e); }
+  };
   const goTasks = guest ? undefined : () => nav("/@tasks");
 
   const editStorage = (p: string) => setDialog({ kind: "storage", path: p, mode: "edit" });
@@ -750,12 +761,12 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
         onSubmit={async (name) => { await api.mkdir(path, name); toast(t("已新建文件夹")); refresh(true); }} />}
       {dialog?.kind === "rename" && <NameDialog title={t("重命名")} initial={dialog.item.name} action={t("保存")} onClose={() => setDialog(null)}
         onSubmit={async (name) => { await api.rename(join(path, dialog.item.name), name); setSel(new Set()); refresh(true); }} />}
-      {dialog?.kind === "delete" && <DeleteDialog names={dialog.names} onClose={() => setDialog(null)}
-        onConfirm={async () => {
-          const r = await api.remove(dialog.names.map((n) => join(path, n)));
-          const failed = r.failed ?? [];
+      {dialog?.kind === "delete" && <DeleteDialog names={dialog.names} mode={data?.delete} days={data?.trash_days} onClose={() => setDialog(null)}
+        onConfirm={async (permanent) => {
+          const { failed, trashed } = await api.remove(dialog.names.map((n) => join(path, n)), permanent);
           if (failed.length) toast(t("{n} 项没有删除：{err}", { n: failed.length, err: t(failed[0].error) }), "err");
-          else toast(t("已删除"));
+          else if (trashed.length && !guest) toast(t("已移到回收站"), "ok", { label: t("撤销"), run: () => undoDelete(trashed) });
+          else toast(trashed.length ? t("已移到回收站") : t("已删除"));
           setSel(new Set()); refresh(true);
         }} />}
       {(dialog?.kind === "copy" || dialog?.kind === "move") && <CopyMoveDialog mode={dialog.kind} dir={path} names={dialog.names} goTasks={goTasks}

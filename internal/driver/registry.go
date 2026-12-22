@@ -27,6 +27,20 @@ const (
 	BindUA
 )
 
+// TrashKind 说明在这个存储里删除文件意味着什么，决定要不要由 Lumibox 先移进回收站。
+type TrashKind uint8
+
+const (
+	// TrashNone：删除就没了，也不适合由 Lumibox 放进回收站（移动不可靠，或者对方怎么处理不清楚）。
+	TrashNone TrashKind = iota
+	// TrashNative：存储自带回收站，Remove 会放进去。
+	TrashNative
+	// TrashMove：没有自带回收站，移动只是改个位置：默认先移进 Lumibox 的回收站。
+	TrashMove
+	// TrashCopy：没有自带回收站，移动要整份复制（对象存储）：默认直接删除，管理员可以打开回收站。
+	TrashCopy
+)
+
 // Info 是驱动的静态能力声明。上层只看这些声明决策，任何地方都不按驱动名写特例。
 type Info struct {
 	Slug        string   // 固定短名，存进数据库，永不改
@@ -36,7 +50,8 @@ type Info struct {
 	ProxyOnly   bool     // 只能代理，不能 302
 	NoCache     bool     // 目录不缓存
 	LinkBinding Binding
-	IDBased     bool // 按 ID 定位：驱动自己缓存路径到 ID 的解析
+	IDBased     bool      // 按 ID 定位：驱动自己缓存路径到 ID 的解析
+	Trash       TrashKind // 删除之后还能不能找回来（见 TrashKind）
 	New         func() Driver
 }
 

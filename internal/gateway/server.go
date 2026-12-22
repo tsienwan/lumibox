@@ -5,6 +5,7 @@ package gateway
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -38,6 +39,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/task"
 	"github.com/tsienwan/lumibox/internal/thumb"
 	"github.com/tsienwan/lumibox/internal/transfer"
+	"github.com/tsienwan/lumibox/internal/trash"
 	"github.com/tsienwan/lumibox/internal/update"
 	"github.com/tsienwan/lumibox/internal/vfs"
 )
@@ -69,6 +71,7 @@ type Deps struct {
 	Tasks    *task.Manager
 	Transfer *transfer.Service
 	Search   *search.Index
+	Trash    *trash.Store // 为空时按数据库和存储自己建一个
 	Secrets  *secrets.Store
 	Log      *slog.Logger
 	Static   fs.FS
@@ -117,7 +120,16 @@ func New(cfg Config, d Deps) *Server {
 	if s.videoHTTP == nil {
 		s.videoHTTP = offline.SafeClient(cfg.Dev)
 	}
-	s.dav = &dav.Server{Auth: d.Auth, Access: d.Access, FS: d.FS, Meta: d.Meta, ClientIP: s.clientIP, OnChange: s.changed}
+	if s.Trash == nil {
+		s.Trash = trash.New(d.DB, d.FS, d.Log)
+	}
+	s.Trash.Days = func() int { return d.Settings.Trash().Days }
+	d.Tasks.Register(kindTrash, 1, s.runEmptyTrash)
+	s.dav = &dav.Server{Auth: d.Auth, Access: d.Access, FS: d.FS, Meta: d.Meta, ClientIP: s.clientIP, OnChange: s.changed,
+		Remove: func(ctx context.Context, u *auth.User, p string) error {
+			_, err := s.deletePath(ctx, u, p, false)
+			return err
+		}}
 	s.cleanUploads()
 	s.applyLoginPolicy()
 	s.routes()
@@ -183,6 +195,10 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/fs/mkdir", s.apiT(s.handleMkdir, viewer, withToken))
 	m.HandleFunc("POST /api/v1/fs/rename", s.apiT(s.handleRename, viewer, withToken))
 	m.HandleFunc("POST /api/v1/fs/remove", s.apiT(s.handleRemove, viewer, withToken))
+	m.HandleFunc("GET /api/v1/fs/trash", s.apiT(s.handleTrash, loggedIn, withToken))
+	m.HandleFunc("POST /api/v1/fs/trash/restore", s.apiT(s.handleTrashRestore, loggedIn, withToken))
+	m.HandleFunc("POST /api/v1/fs/trash/purge", s.api(s.handleTrashPurge, loggedIn))
+	m.HandleFunc("POST /api/v1/fs/trash/empty", s.api(s.handleTrashEmpty, loggedIn))
 	m.HandleFunc("PUT /api/v1/fs/upload", s.apiT(s.handleUpload, viewer, withToken))
 	m.HandleFunc("POST /api/v1/fs/upload/init", s.apiT(s.handleUploadInit, viewer, withToken))
 	m.HandleFunc("PUT /api/v1/fs/upload/{id}/{index}", s.apiT(s.handleUploadChunk, viewer, withToken))
@@ -557,7 +573,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeErr(w, http.StatusConflict, "exists", err.Error())
 	case errors.Is(err, driver.ErrNotSupported):
 		writeErr(w, http.StatusNotImplemented, "not_supported", err.Error())
-	case errors.Is(err, vfs.ErrMountPoint), errors.Is(err, vfs.ErrVirtual), errors.Is(err, share.ErrBadID), errors.Is(err, archive.ErrUnsupported), errors.Is(err, archive.ErrEncrypted):
+	case errors.Is(err, vfs.ErrMountPoint), errors.Is(err, vfs.ErrVirtual), errors.Is(err, vfs.ErrTrashName), errors.Is(err, share.ErrBadID), errors.Is(err, archive.ErrUnsupported), errors.Is(err, archive.ErrEncrypted):
 		writeErr(w, http.StatusBadRequest, "bad_target", err.Error())
 	case errors.Is(err, vfs.ErrBroken):
 		writeErr(w, http.StatusBadGateway, "storage_error", err.Error())
@@ -701,5 +717,12 @@ func (s *Server) changed(global string) {
 	if s.Search == nil {
 		return
 	}
-	s.changes.push(global, s.indexOne)
+	s.changes.push(global, false, s.indexOne)
+}
+
+// changedTree 同 changed，目录连同下面的内容一起更新（整个目录从回收站恢复之后）。
+func (s *Server) changedTree(global string) {
+	if s.Search != nil {
+		s.changes.push(global, true, s.indexOne)
+	}
 }

@@ -39,6 +39,7 @@ type Mount struct {
 	Status   string
 	Error    string
 	CacheTTL time.Duration
+	Trash    string // 回收站设置：TrashDefault、TrashOn 或 TrashOff
 	// Proxy 不为空时，这个存储的出站请求（驱动的接口调用、服务器代取的下载和视频）都经这个代理发出；
 	// HTTP 是走这个代理的客户端。Proxy 里带着代理的用户名和密码，只能交给 HTTP 客户端，不能显示、记日志或报错时带出来。
 	Proxy *url.URL
@@ -65,6 +66,11 @@ type StorageView struct {
 	ProxyPasswordSet bool   `json:"proxy_password_set"`
 	Status           string `json:"status"`
 	Error            string `json:"error,omitempty"`
+	// Trash 是回收站设置：空表示按存储类型的默认，on 打开，off 关掉。
+	Trash string `json:"trash"`
+	// TrashKind 说明这个存储的删除方式：native 自带回收站，move 和 copy 可以由 Lumibox 放回收站
+	// （copy 移动要整份复制，默认不放），none 不支持。
+	TrashKind string `json:"trash_kind"`
 }
 
 // StorageInput 是管理页提交的存储配置。凭据字段留空表示不修改。
@@ -86,6 +92,8 @@ type StorageInput struct {
 	ProxyUser *string `json:"proxy_user,omitempty"`
 	// ProxyPassword 是出口代理的密码，存进凭据库：为空或空串表示不修改。
 	ProxyPassword *string `json:"proxy_password,omitempty"`
+	// Trash 是回收站设置（见 StorageView）：为空表示不修改。
+	Trash *string `json:"trash,omitempty"`
 }
 
 type storageRow struct {
@@ -101,6 +109,39 @@ type storageRow struct {
 	quota     string
 	proxy     string
 	proxyUser string
+	trash     string
+}
+
+const storageCols = `id, mount_path, driver, config, remark, icon, sort_order, cache_ttl, disabled, quota, proxy, proxy_user, trash`
+
+func (r *storageRow) scan(scan func(...any) error) error {
+	var dis int
+	err := scan(&r.id, &r.mountPath, &r.driver, &r.config, &r.remark, &r.icon, &r.order, &r.cacheTTL, &dis, &r.quota, &r.proxy, &r.proxyUser, &r.trash)
+	r.disabled = dis != 0
+	return err
+}
+
+func validTrash(v *string, old string) (string, error) {
+	if v == nil {
+		return old, nil
+	}
+	switch *v {
+	case TrashDefault, TrashOn, TrashOff:
+		return *v, nil
+	}
+	return "", errors.New("回收站设置不对")
+}
+
+func trashKindName(k driver.TrashKind) string {
+	switch k {
+	case driver.TrashNative:
+		return "native"
+	case driver.TrashMove:
+		return "move"
+	case driver.TrashCopy:
+		return "copy"
+	}
+	return "none"
 }
 
 func secretName(id int64, field string) string { return fmt.Sprintf("storage/%d/%s", id, field) }
@@ -123,7 +164,7 @@ func (m *Manager) ListStorages() ([]StorageView, error) {
 
 func (m *Manager) view(r storageRow) StorageView {
 	v := StorageView{ID: r.id, MountPath: r.mountPath, Driver: r.driver, Remark: r.remark, Icon: r.icon, Order: r.order,
-		CacheTTL: r.cacheTTL, Disabled: r.disabled, Config: map[string]any{}, SecretsSet: []string{}, Groups: m.storageGroups(r.id), Quota: parseQuota(r.quota), Proxy: r.proxy}
+		CacheTTL: r.cacheTTL, Disabled: r.disabled, Config: map[string]any{}, SecretsSet: []string{}, Groups: m.storageGroups(r.id), Quota: parseQuota(r.quota), Proxy: r.proxy, Trash: r.trash}
 	if r.proxy != "" {
 		v.ProxyUser = r.proxyUser
 		v.ProxyPasswordSet = r.proxyUser != "" && m.secrets.Has(proxySecretName(r.id))
@@ -149,10 +190,15 @@ func (m *Manager) view(r storageRow) StorageView {
 		v.Config[k] = val
 	}
 	m.mu.RLock()
-	if mt := m.byID[r.id]; mt != nil {
+	mt := m.byID[r.id]
+	if mt != nil {
 		v.Status, v.Error = mt.status()
 	}
 	m.mu.RUnlock()
+	v.TrashKind = trashKindName(m.trashKind(mt, 0))
+	if ok && (mt == nil || mt.Driver == nil) {
+		v.TrashKind = trashKindName(info.Trash) // 停用或没加载成功的，先按存储类型说
+	}
 	if r.disabled {
 		v.Status = StatusDisabled
 	}
@@ -160,7 +206,7 @@ func (m *Manager) view(r storageRow) StorageView {
 }
 
 func (m *Manager) loadRows() ([]storageRow, error) {
-	rs, err := m.db.Query(`SELECT id, mount_path, driver, config, remark, icon, sort_order, cache_ttl, disabled, quota, proxy, proxy_user FROM storages ORDER BY sort_order, mount_path`)
+	rs, err := m.db.Query(`SELECT ` + storageCols + ` FROM storages ORDER BY sort_order, mount_path`)
 	if err != nil {
 		return nil, err
 	}
@@ -168,11 +214,9 @@ func (m *Manager) loadRows() ([]storageRow, error) {
 	var out []storageRow
 	for rs.Next() {
 		var r storageRow
-		var dis int
-		if err := rs.Scan(&r.id, &r.mountPath, &r.driver, &r.config, &r.remark, &r.icon, &r.order, &r.cacheTTL, &dis, &r.quota, &r.proxy, &r.proxyUser); err != nil {
+		if err := r.scan(rs.Scan); err != nil {
 			return nil, err
 		}
-		r.disabled = dis != 0
 		out = append(out, r)
 	}
 	return out, rs.Err()
@@ -180,13 +224,10 @@ func (m *Manager) loadRows() ([]storageRow, error) {
 
 func (m *Manager) loadRow(id int64) (storageRow, error) {
 	var r storageRow
-	var dis int
-	err := m.db.QueryRow(`SELECT id, mount_path, driver, config, remark, icon, sort_order, cache_ttl, disabled, quota, proxy, proxy_user FROM storages WHERE id = ?`, id).
-		Scan(&r.id, &r.mountPath, &r.driver, &r.config, &r.remark, &r.icon, &r.order, &r.cacheTTL, &dis, &r.quota, &r.proxy, &r.proxyUser)
+	err := r.scan(m.db.QueryRow(`SELECT `+storageCols+` FROM storages WHERE id = ?`, id).Scan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, errors.New("存储不存在")
 	}
-	r.disabled = dis != 0
 	return r, err
 }
 
@@ -209,7 +250,7 @@ func validMountPath(p string) (string, error) {
 		return p, nil
 	}
 	for _, s := range strings.Split(strings.Trim(p, "/"), "/") {
-		if s == "" || s == "." || s == ".." || strings.ContainsRune(s, 0) {
+		if s == "" || s == "." || s == ".." || strings.ContainsRune(s, 0) || trashName(s) {
 			return "", errors.New("挂载路径不合法")
 		}
 	}
@@ -328,8 +369,12 @@ func (m *Manager) CreateStorage(ctx context.Context, in StorageInput) (StorageVi
 	if err != nil {
 		return StorageView{}, err
 	}
-	res, err := m.db.Exec(`INSERT INTO storages(mount_path, driver, config, remark, icon, sort_order, cache_ttl, disabled, quota, proxy, proxy_user, created_at, updated_at)
-		VALUES (?, ?, '{}', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, mp, in.Driver, in.Remark, icon, in.Order, in.CacheTTL, b2i(in.Disabled), quota, px.addr, px.user, now, now)
+	trash, err := validTrash(in.Trash, TrashDefault)
+	if err != nil {
+		return StorageView{}, err
+	}
+	res, err := m.db.Exec(`INSERT INTO storages(mount_path, driver, config, remark, icon, sort_order, cache_ttl, disabled, quota, proxy, proxy_user, trash, created_at, updated_at)
+		VALUES (?, ?, '{}', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, mp, in.Driver, in.Remark, icon, in.Order, in.CacheTTL, b2i(in.Disabled), quota, px.addr, px.user, trash, now, now)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return StorageView{}, errors.New("这个挂载路径已经有存储了")
@@ -387,6 +432,10 @@ func (m *Manager) UpdateStorage(ctx context.Context, id int64, in StorageInput) 
 	if err != nil {
 		return StorageView{}, err
 	}
+	trash, err := validTrash(in.Trash, old.trash)
+	if err != nil {
+		return StorageView{}, err
+	}
 	var oldCfg map[string]any
 	json.Unmarshal([]byte(old.config), &oldCfg)
 	cfg, err := m.prepareConfig(id, info, in.Config, oldCfg)
@@ -403,8 +452,8 @@ func (m *Manager) UpdateStorage(ctx context.Context, id int64, in StorageInput) 
 	if in.Quota != nil {
 		quota = quotaJSON(*in.Quota)
 	}
-	_, err = m.db.Exec(`UPDATE storages SET mount_path = ?, config = ?, remark = ?, icon = ?, sort_order = ?, cache_ttl = ?, disabled = ?, quota = ?, proxy = ?, proxy_user = ?, updated_at = ? WHERE id = ?`,
-		mp, cfg, in.Remark, icon, in.Order, in.CacheTTL, b2i(in.Disabled), quota, px.addr, px.user, time.Now().Unix(), id)
+	_, err = m.db.Exec(`UPDATE storages SET mount_path = ?, config = ?, remark = ?, icon = ?, sort_order = ?, cache_ttl = ?, disabled = ?, quota = ?, proxy = ?, proxy_user = ?, trash = ?, updated_at = ? WHERE id = ?`,
+		mp, cfg, in.Remark, icon, in.Order, in.CacheTTL, b2i(in.Disabled), quota, px.addr, px.user, trash, time.Now().Unix(), id)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return StorageView{}, errors.New("这个挂载路径已经有存储了")

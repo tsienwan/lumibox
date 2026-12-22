@@ -74,7 +74,7 @@ func (m *Manager) Reload(ctx context.Context) {
 	t := newTree()
 	byID := map[int64]*Mount{}
 	for _, r := range rows {
-		mt := &Mount{ID: r.id, Path: r.mountPath, Slug: r.driver, Icon: r.icon, CacheTTL: time.Duration(r.cacheTTL) * time.Second}
+		mt := &Mount{ID: r.id, Path: r.mountPath, Slug: r.driver, Icon: r.icon, Trash: r.trash, CacheTTL: time.Duration(r.cacheTTL) * time.Second}
 		byID[r.id] = mt
 		if r.disabled {
 			mt.Status = StatusDisabled
@@ -250,6 +250,9 @@ func (m *Manager) List(ctx context.Context, p string, refresh bool) ([]Item, err
 // 拿列表去对账（例如更新搜索索引）的调用方要看它，不能把没列出来的当成已经删掉的。
 func (m *Manager) ListPartial(ctx context.Context, p string, refresh bool) (items []Item, missing, err error) {
 	p = Clean(p)
+	if err := guard(ctx, p); err != nil {
+		return nil, nil, err
+	}
 	m.mu.RLock()
 	virt, isNode := m.tree.virtualChildren(p)
 	mt, inner := m.tree.lookup(p)
@@ -295,7 +298,7 @@ func (m *Manager) ListPartial(ctx context.Context, p string, refresh bool) (item
 		out = append(out, v)
 	}
 	for _, e := range real {
-		if !seen[e.Name] {
+		if !seen[e.Name] && (!trashName(e.Name) || isTrusted(ctx)) {
 			out = append(out, Item{Entry: e})
 		}
 	}
@@ -328,6 +331,9 @@ func (m *Manager) listMount(ctx context.Context, mt *Mount, inner string, refres
 // Stat 取单个对象的信息。
 func (m *Manager) Stat(ctx context.Context, p string) (Item, error) {
 	p = Clean(p)
+	if err := guard(ctx, p); err != nil {
+		return Item{}, err
+	}
 	m.mu.RLock()
 	_, isNode := m.tree.virtualChildren(p)
 	mt, inner := m.tree.lookup(p)
@@ -381,6 +387,9 @@ type Opened struct {
 // Open 取文件的访问方式。
 func (m *Manager) Open(ctx context.Context, p string, opt driver.OpenOptions) (*Opened, error) {
 	p = Clean(p)
+	if err := guard(ctx, p); err != nil {
+		return nil, err
+	}
 	mt, inner := m.resolve(p)
 	if err := m.usable(mt); err != nil {
 		return nil, err
@@ -429,6 +438,9 @@ func (m *Manager) Writable(p string) bool {
 
 // Mkdir 新建目录。
 func (m *Manager) Mkdir(ctx context.Context, parent, name string) (Item, error) {
+	if err := errors.Join(guard(ctx, parent), guardName(ctx, name)); err != nil {
+		return Item{}, err
+	}
 	mt, inner, err := m.writeTarget(parent, false)
 	if err != nil {
 		return Item{}, err
@@ -444,6 +456,9 @@ func (m *Manager) Mkdir(ctx context.Context, parent, name string) (Item, error) 
 
 // Rename 改名。
 func (m *Manager) Rename(ctx context.Context, p, newName string) (Item, error) {
+	if err := errors.Join(guard(ctx, p), guardName(ctx, newName)); err != nil {
+		return Item{}, err
+	}
 	mt, inner, err := m.writeTarget(p, true)
 	if err != nil {
 		return Item{}, err
@@ -457,8 +472,12 @@ func (m *Manager) Rename(ctx context.Context, p, newName string) (Item, error) {
 	return Item{Entry: e}, err
 }
 
-// Remove 删除文件或目录。
+// Remove 直接删除文件或目录，不经过 Lumibox 的回收站（存储自带回收站的，由存储放进去）。
+// 用户的删除走 internal/trash，它按 DeleteMode 决定先移进回收站还是调用这里。
 func (m *Manager) Remove(ctx context.Context, p string) error {
+	if err := guard(ctx, p); err != nil {
+		return err
+	}
 	mt, inner, err := m.writeTarget(p, true)
 	if err != nil {
 		return err
@@ -474,6 +493,9 @@ func (m *Manager) Remove(ctx context.Context, p string) error {
 
 // Put 上传文件到目录 dir。
 func (m *Manager) Put(ctx context.Context, dir string, up driver.Upload) (Item, error) {
+	if err := errors.Join(guard(ctx, dir), guardName(ctx, up.Name)); err != nil {
+		return Item{}, err
+	}
 	mt, inner, err := m.writeTarget(dir, false)
 	if err != nil {
 		return Item{}, err
@@ -493,13 +515,15 @@ type DriverView struct {
 	Name     string         `json:"name"`
 	Category string         `json:"category"`
 	Fields   []driver.Field `json:"fields"`
+	// Trash 说明这类存储能不能由 Lumibox 放回收站（见 StorageView.TrashKind）。
+	Trash string `json:"trash"`
 }
 
 // Drivers 返回全部驱动。
 func Drivers() []DriverView {
 	var out []DriverView
 	for _, i := range driver.All() {
-		out = append(out, DriverView{Slug: i.Slug, Name: i.Name, Category: string(i.Category), Fields: driver.Fields(i.Config)})
+		out = append(out, DriverView{Slug: i.Slug, Name: i.Name, Category: string(i.Category), Fields: driver.Fields(i.Config), Trash: trashKindName(i.Trash)})
 	}
 	return out
 }
@@ -574,6 +598,9 @@ func SortItems(items []Item) {
 // VideoStreams 列出网盘转码好的清晰度；存储不支持时返回 nil。
 func (m *Manager) VideoStreams(ctx context.Context, p string) ([]driver.VideoStream, error) {
 	p = Clean(p)
+	if err := guard(ctx, p); err != nil {
+		return nil, err
+	}
 	mt, inner := m.resolve(p)
 	if err := m.usable(mt); err != nil {
 		return nil, err
@@ -588,6 +615,9 @@ func (m *Manager) VideoStreams(ctx context.Context, p string) ([]driver.VideoStr
 // VideoSource 取某个清晰度的播放来源。
 func (m *Manager) VideoSource(ctx context.Context, p, key string) (*driver.VideoSource, error) {
 	p = Clean(p)
+	if err := guard(ctx, p); err != nil {
+		return nil, err
+	}
 	mt, inner := m.resolve(p)
 	if err := m.usable(mt); err != nil {
 		return nil, err

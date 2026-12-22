@@ -38,7 +38,7 @@ type Config struct {
 
 func init() {
 	driver.Register(driver.Info{
-		Slug: "baidu", Name: "百度网盘", Category: driver.CategoryCloud, Config: Config{},
+		Slug: "baidu", Name: "百度网盘", Category: driver.CategoryCloud, Config: Config{}, Trash: driver.TrashNative,
 		// 下载地址必须带特定的 User-Agent，浏览器做不到，只能由服务器代理。
 		ProxyOnly: true,
 		New:       func() driver.Driver { return &Baidu{} },

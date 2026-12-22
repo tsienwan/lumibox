@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -29,6 +30,7 @@ type env struct {
 	t     *testing.T
 	ctx   context.Context
 	dir   string
+	db    *sql.DB
 	fs    *vfs.Manager
 	auth  *auth.Service
 	acc   *access.Engine
@@ -55,7 +57,7 @@ func newEnv(t *testing.T) *env {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	e := &env{t: t, ctx: ctx, dir: dir, sec: sec}
+	e := &env{t: t, ctx: ctx, dir: dir, db: db, sec: sec}
 	e.fs = vfs.New(db, sec, log)
 	e.auth = auth.New(db)
 	e.auth.SetSecrets(sec)

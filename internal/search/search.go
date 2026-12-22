@@ -243,6 +243,26 @@ func likeEscape(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
 
+// AddTree 把目录 root 连同下面的内容写进索引（整个目录从回收站恢复之后调用）。中途出错就到此为止，靠重建索引补齐。
+func (x *Index) AddTree(ctx context.Context, root string) error {
+	it, err := x.fs.Stat(ctx, root)
+	if err != nil {
+		return err
+	}
+	x.Upsert(root, it.IsDir, it.Size, it.ModTime)
+	if !it.IsDir {
+		return nil
+	}
+	start := time.Now()
+	return x.fs.WalkDirs(ctx, root, func(dir string, items []vfs.Item, listErr error) ([]vfs.Item, error) {
+		cs, err := x.diff(dir, items, listErr == nil, start)
+		if err != nil {
+			return nil, err
+		}
+		return items, x.apply(cs)
+	})
+}
+
 // run 执行建索引任务：逐个目录和索引对账。某个存储或子目录列不出来时记进任务的失败项、接着走别的，
 // 它原来的条目留着不动——存储只是暂时连不上，不该让它的文件从搜索里消失。
 func (x *Index) run(ctx context.Context, h *task.Handle) error {

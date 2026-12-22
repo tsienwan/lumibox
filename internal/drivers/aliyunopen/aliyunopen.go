@@ -39,7 +39,7 @@ type Config struct {
 
 func init() {
 	driver.Register(driver.Info{
-		Slug: "aliyun-open", Name: "阿里云盘（开放平台）", Category: driver.CategoryCloud, Config: Config{},
+		Slug: "aliyun-open", Name: "阿里云盘（开放平台）", Category: driver.CategoryCloud, Config: Config{}, Trash: driver.TrashNative,
 		IDBased: true,
 		New:     func() driver.Driver { return &Aliyun{} },
 	})
@@ -497,6 +497,14 @@ func (a *Aliyun) removeID(ctx context.Context, id string) error {
 		uri = "/adrive/v1.0/openFile/delete"
 	}
 	return a.call(ctx, a.limOther, uri, map[string]any{"drive_id": a.driveID, "file_id": id}, nil)
+}
+
+// TrashKind 实现 driver.TrashReporter：设成直接删除时，删掉就没了。
+func (a *Aliyun) TrashKind() driver.TrashKind {
+	if a.cfg.RemoveWay == "delete" {
+		return driver.TrashNone
+	}
+	return driver.TrashNative
 }
 
 // Space 报告容量。

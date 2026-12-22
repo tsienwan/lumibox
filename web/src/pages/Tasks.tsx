@@ -70,7 +70,7 @@ function TaskRow({ task, act, showCreator }: { task: Task; act: (f: () => Promis
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<Task | null>(null);
   const kinds: Record<string, string> = {
-    copy: t("复制"), move: t("移动"), rename: t("批量重命名"), decompress: t("解压"), offline: t("离线下载"), index: t("建立索引"),
+    copy: t("复制"), move: t("移动"), rename: t("批量重命名"), decompress: t("解压"), offline: t("离线下载"), index: t("建立索引"), trash: t("清空回收站"),
   };
   const states: Record<string, { label: string; cls: string; icon: React.ReactNode }> = {
     waiting: { label: t("等待中"), cls: "off", icon: <Clock /> },

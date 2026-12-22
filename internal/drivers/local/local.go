@@ -26,7 +26,7 @@ type Config struct {
 
 func init() {
 	driver.Register(driver.Info{
-		Slug: "local", Name: "本地目录", Category: driver.CategoryLocal, Config: Config{},
+		Slug: "local", Name: "本地目录", Category: driver.CategoryLocal, Config: Config{}, Trash: driver.TrashMove,
 		ProxyOnly: true, NoCache: true,
 		New: func() driver.Driver { return &Local{} },
 	})

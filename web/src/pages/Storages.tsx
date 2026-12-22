@@ -6,7 +6,7 @@ import { StorageIcon } from "../components/StorageIcon";
 import { api, type DriverInfo, type Field, type Group, type Quota, type Storage, type StorageInput, type UsageReport } from "../api";
 import { UsageBars } from "../components/UsageBars";
 import { useT } from "../i18n";
-import { Modal, Pills, copyText, toast, toastErr } from "../components/ui";
+import { Modal, Pills, SwitchRow, copyText, toast, toastErr } from "../components/ui";
 
 
 /** 选择存储类型时的分组和先后；服务器给的 category 不在这里的归到“其他”。 */
@@ -192,6 +192,8 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
   const [iconOpen, setIconOpen] = useState(false);
   const [mount, setMount] = useState(storage?.mount_path ?? "/" + t(driver.name).replace(/\s+/g, ""));
   const [remark, setRemark] = useState(storage?.remark ?? "");
+  const trashKind = storage?.trash_kind ?? driver.trash;
+  const [trash, setTrash] = useState(storage?.trash ? storage.trash === "on" : trashKind === "move");
   const [ttl, setTtl] = useState(String(storage?.cache_ttl ?? 60));
   const [proxy, setProxy] = useState(storage?.proxy ?? "");
   const [proxyUser, setProxyUser] = useState(storage?.proxy_user ?? "");
@@ -227,7 +229,9 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
       else config[f.name] = v;
     }
     const input: StorageInput = { mount_path: mount, driver: driver.slug, config, remark, icon, order: storage?.order ?? 0, cache_ttl: Number(ttl) || 0, disabled, groups: limited ? limit : [], quota,
-      proxy: proxy.trim(), proxy_user: proxyUser.trim(), proxy_password: proxyPass };
+      proxy: proxy.trim(), proxy_user: proxyUser.trim(), proxy_password: proxyPass,
+      // 和这类存储的默认一样时存成空：以后默认变了会跟着变。
+      trash: trashKind !== "move" && trashKind !== "copy" ? storage?.trash ?? "" : trash === (trashKind === "move") ? "" : trash ? "on" : "off" };
     try {
       const s = storage ? await api.updateStorage(storage.id, input) : await api.createStorage(input);
       if (s.status === "error") toast(t("已保存，但存储没有加载成功：{err}", { err: t(s.error ?? "") }), "err");
@@ -321,6 +325,12 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
             <span className="hint">{t("0 表示不缓存")}</span>
           </div>
         </div>
+        {(trashKind === "move" || trashKind === "copy") && (
+          <div className="full">
+            <SwitchRow checked={trash} onChange={setTrash} label={t("删除的文件先放进回收站")}
+              hint={trashKind === "copy" ? t("这类存储移动文件要整份复制，删除大文件会比较慢，还会多占空间，产生请求费用。") : t("放在这个存储自己的 .lumibox-trash 目录里，过期后自动清理。关掉后删除就不能恢复。")} />
+          </div>
+        )}
         {/* 只有走 HTTP 的对象存储和网盘会用它；SFTP、FTP、SMB 这类直接连接的协议用不上 */}
         {(driver.category === "cloud" || driver.category === "object" || !!storage?.proxy) && (
           <>

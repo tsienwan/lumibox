@@ -336,5 +336,8 @@ func (d *Crypt) BackingDir() string {
 	return d.remote
 }
 
+// Under 实现 driver.Layered：密文所在的目录。
+func (d *Crypt) Under() string { return d.remote }
+
 // LockAfter 实现 driver.Locker。
 func (d *Crypt) LockAfter() time.Duration { return d.lock }

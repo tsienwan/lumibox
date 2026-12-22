@@ -43,7 +43,7 @@ type Config struct {
 
 func init() {
 	driver.Register(driver.Info{
-		Slug: "cloud189", Name: "天翼云盘", Category: driver.CategoryCloud, Config: Config{},
+		Slug: "cloud189", Name: "天翼云盘", Category: driver.CategoryCloud, Config: Config{}, Trash: driver.TrashNative,
 		IDBased: true,
 		New:     func() driver.Driver { return &Cloud189{} },
 	})

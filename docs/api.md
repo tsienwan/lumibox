@@ -85,7 +85,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/fs/list?path=&refresh=1` | **令牌**。`{path, items, write, perms, meta:{readme,header,sort,view}}`。`items[i]` 是 `{name,size,mtime,is_dir,mount?,virtual?,status?,driver?,driver_name?,icon?,sign?}`（挂载点带上存储类型的短名 `driver`、中文显示名 `driver_name` 和自定义图标 `icon`），`sign` 是签名查询串，拼成 `/d/<路径>?<sign>` 就能在外部播放器等地方直接访问。`perms` 是当前目录上的动作列表（`write`、`rename`、`delete`、`share`、`offline`、`archive`、`copy`、`move`…）。目录有密码且没解锁时返回 403，`code` 为 `password_required` |
+| GET | `/fs/list?path=&refresh=1` | **令牌**。`{path, items, write, perms, meta:{readme,header,sort,view}, delete, trash_days}`。`delete` 说明在这里删除会怎样：`trash` 移到 Lumibox 的回收站（保留 `trash_days` 天，0 表示不清理），`native` 进网盘自带的回收站，`permanent` 不能恢复。`items[i]` 是 `{name,size,mtime,is_dir,mount?,virtual?,status?,driver?,driver_name?,icon?,sign?}`（挂载点带上存储类型的短名 `driver`、中文显示名 `driver_name` 和自定义图标 `icon`），`sign` 是签名查询串，拼成 `/d/<路径>?<sign>` 就能在外部播放器等地方直接访问。`perms` 是当前目录上的动作列表（`write`、`rename`、`delete`、`share`、`offline`、`archive`、`copy`、`move`…）。目录有密码且没解锁时返回 403，`code` 为 `password_required` |
 | POST | `/fs/unlock` | **令牌**。`{path, password}`：解锁有密码的目录（发一个只对该目录有效的 cookie） |
 | POST | `/fs/vault/unlock` | 解锁设了空闲自动锁定的加密库（只对这个登录会话有效），三选一：`{path, password}` 登录密码（绑定了动态码的账号不接受）；`{path, code}` 动态码；`{path, ceremony, credential}` Passkey（先调 `/fs/vault/passkey`）。API 令牌不受这种锁定限制，不需要调用 |
 | POST | `/fs/vault/passkey` | 开始用 Passkey 解锁：返回 `{ceremony, options}`，只认当前用户名下的 Passkey；还没有 Passkey 时返回 400 |
@@ -94,7 +94,10 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | GET | `/fs/stat?path=` | **令牌**。单个对象，形状同 `items[i]` |
 | POST | `/fs/mkdir` | **令牌**。`{path, name}` |
 | POST | `/fs/rename` | **令牌**。`{path, name}` |
-| POST | `/fs/remove` | **令牌**。`{paths}` → `{failed:[{path,error}]}` |
+| POST | `/fs/remove` | **令牌**。`{paths, permanent?}` → `{failed:[{path,error,trash?}], trashed:[编号]}`。能放回收站的先移进回收站，`trashed` 是它们在回收站里的编号；`permanent` 为真时不放。`failed` 里带 `trash` 的是没能移进回收站、原来的文件没有动 |
+| GET | `/fs/trash?q=&before=` | **令牌**。登录用户。回收站，从新到旧每页 100 项：`{items:[{id,path,name,is_dir,size,mtime,deleted_at,by?,lost?}], next, locked, days}`。`path` 是原来的位置，目录的 `size` 是 -1，`by` 只给管理员；`next` 不为 0 时作为下一页的 `before`；`locked` 表示还有要先输入目录密码或解锁加密库才能看到的 |
+| POST | `/fs/trash/restore` | **令牌**。登录用户。`{ids}` → `{restored:[恢复后的路径], failed:[{id,name,error}]}` |
+| POST | `/fs/trash/purge`、`/fs/trash/empty` | 登录用户。彻底删除：`{ids}` → `{failed}`；清空自己看得到的全部，返回 `{task}` |
 | PUT | `/fs/upload?dir=&name=&overwrite=1&mtime=毫秒` | **令牌**。请求体是文件内容（流式上传） |
 | POST | `/fs/upload/init` | **令牌**。分片上传：`{dir,name,size,mtime,overwrite}` → `{id, chunk_size, received:[分片序号]}`；同一目录同名同大小的未完成会话会被续上 |
 | PUT | `/fs/upload/{id}/{index}` | **令牌**。上传第 index 个分片（从 0 开始，除最后一片外大小等于 chunk_size） |
@@ -162,8 +165,8 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | GET/PUT | `/admin/metas` | 列表；保存一条 `{path, password?:{value,self}, hide?:{value:[正则],self}, readme?:{value,self}, header?:{value,self}, sort?:{value,self}, view?:{value,self}}`（`password.value` 为空表示保留原密码） |
 | DELETE | `/admin/metas?path=` | |
 | GET | `/admin/storages/usage?refresh=1` | 设了显示用量的存储的用量，按存储编号：`{used,total,objects,class_a,class_b,scope?,supported,error?,at}`，不知道的项为 -1。结果缓存 10 分钟，`refresh=1` 强制重新查 |
-| GET/POST/PUT/DELETE | `/admin/storages`、`/admin/drivers` | 见 v0.1。存储多了 `quota`（`{show,capacity,class_a,class_b}`，0 表示不设）；修改时不带 `quota` 表示不改。存储多了 `proxy`（出口代理的地址，例如 `socks5h://192.0.2.10:1080`，空表示直接连；只认 http、https、socks5、socks5h）；修改时不带 `proxy` 表示不改，传空串表示不用代理（用户名和密码一起清掉）。代理要认证时带 `proxy_user` 和 `proxy_password`：不带表示不改，`proxy_user` 传空串表示不用认证，`proxy_password` 传空串也表示不改；账号密码也可以直接写进地址（`socks5h://用户名:密码@主机:端口`，特殊字符按 URL 编码），保存时拆开存，地址里的优先。响应里只有 `proxy`（不含账号密码）、`proxy_user` 和 `proxy_password_set`，密码存在凭据库里，不回显。存储多了 `groups`（组编号列表）：非空时只有这些组的成员和管理员能访问这个存储，权限规则也放不开；空表示只看规则。被存储引用的组不能删除。`icon` 是自定义图标：空表示按存储类型显示，否则写成“图标名”或“图标名/颜色名”（小写字母、数字和连字符，比如 `photo`、`folder/green`），图标名也可以是某个存储类型的短名；目录列表里的挂载点也带这个字段 |
-| GET/PUT | `/admin/settings/{section}` | **设置令牌**。`site`：`{title,welcome,custom_css}`；`guest`：`{enabled,root}`；`links`：`{ttl_hours}`；`tasks`：`{transfer_workers,offline_workers,decompress_workers}`；`index`：`{auto_sync}`；`login`：`{idle_minutes, max_minutes}`（登录有效期，闲置多久退出、从登录起最多多久必须重新登录，0 表示不限制；出厂是 7 天和 30 天） |
+| GET/POST/PUT/DELETE | `/admin/storages`、`/admin/drivers` | 见 v0.1。存储多了 `quota`（`{show,capacity,class_a,class_b}`，0 表示不设）；修改时不带 `quota` 表示不改。存储多了 `proxy`（出口代理的地址，例如 `socks5h://192.0.2.10:1080`，空表示直接连；只认 http、https、socks5、socks5h）；修改时不带 `proxy` 表示不改，传空串表示不用代理（用户名和密码一起清掉）。代理要认证时带 `proxy_user` 和 `proxy_password`：不带表示不改，`proxy_user` 传空串表示不用认证，`proxy_password` 传空串也表示不改；账号密码也可以直接写进地址（`socks5h://用户名:密码@主机:端口`，特殊字符按 URL 编码），保存时拆开存，地址里的优先。响应里只有 `proxy`（不含账号密码）、`proxy_user` 和 `proxy_password_set`，密码存在凭据库里，不回显。存储多了 `groups`（组编号列表）：非空时只有这些组的成员和管理员能访问这个存储，权限规则也放不开；空表示只看规则。被存储引用的组不能删除。`trash` 是回收站设置：空表示按存储类型的默认，`on` 打开，`off` 关掉，修改时不带表示不改；响应里的 `trash_kind` 说明删除方式（`native` 自带回收站，`move`、`copy` 可以由 Lumibox 放，`none` 不支持）。`icon` 是自定义图标：空表示按存储类型显示，否则写成“图标名”或“图标名/颜色名”（小写字母、数字和连字符，比如 `photo`、`folder/green`），图标名也可以是某个存储类型的短名；目录列表里的挂载点也带这个字段 |
+| GET/PUT | `/admin/settings/{section}` | **设置令牌**。`site`：`{title,welcome,custom_css}`；`guest`：`{enabled,root}`；`links`：`{ttl_hours}`；`tasks`：`{transfer_workers,offline_workers,decompress_workers}`；`index`：`{auto_sync}`；`trash`：`{days}`（回收站保留天数，0 表示不自动清理）；`login`：`{idle_minutes, max_minutes}`（登录有效期，闲置多久退出、从登录起最多多久必须重新登录，0 表示不限制；出厂是 7 天和 30 天） |
 | PUT | `/admin/site/logo` | 请求体是图片（PNG、JPEG、GIF，不超过 1 MiB）→ `{logo}`（更新时间）。服务器按比例缩放到 256×256 以内、居中放在透明底上，重新编码成 PNG |
 | DELETE | `/admin/site/logo` | 恢复默认标志 |
 | GET/PUT | `/admin/oidc` | `[{id,name,issuer,client_id,client_secret,auto_register,default_group}]`（`client_secret` 不回显，保存时为空表示不改） |

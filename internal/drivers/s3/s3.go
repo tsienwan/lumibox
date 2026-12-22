@@ -38,7 +38,7 @@ type Config struct {
 
 func init() {
 	driver.Register(driver.Info{
-		Slug: "s3", Name: "S3 兼容对象存储", Category: driver.CategoryObject, Config: Config{},
+		Slug: "s3", Name: "S3 兼容对象存储", Category: driver.CategoryObject, Config: Config{}, Trash: driver.TrashCopy,
 		New: func() driver.Driver { return &S3{} },
 	})
 }

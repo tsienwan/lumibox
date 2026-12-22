@@ -31,7 +31,7 @@ type Config struct {
 
 func init() {
 	driver.Register(driver.Info{
-		Slug: "dropbox", Name: "Dropbox", Category: driver.CategoryCloud, Config: Config{},
+		Slug: "dropbox", Name: "Dropbox", Category: driver.CategoryCloud, Config: Config{}, Trash: driver.TrashNative,
 		New: func() driver.Driver { return &Dropbox{} },
 	})
 }

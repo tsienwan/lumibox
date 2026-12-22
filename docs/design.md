@@ -64,6 +64,7 @@ internal/
   linksign/               签名链接的密钥、签名和校验
   multiget/               几个连接同时取一个大文件，断了从断开处接着取
   task/                   任务队列（持久化、重试、取消、进度）
+  trash/                  回收站的记录、恢复和过期清理
   transfer/               跨存储复制和移动、批量重命名、解压、离线下载转存
   offline/                离线下载工具（aria2、qBittorrent、Transmission、HTTP）
   search/                 FTS5 索引
@@ -145,6 +146,9 @@ type VideoStreamer interface{ VideoStreams(...); VideoSource(...) } // 网盘自
 type Health    interface{ Health() error }                         // 运行中发现自己出了问题（例如登录失效）
 type Locker    interface{ LockAfter() time.Duration }              // 要在网页上单独解锁的存储（加密层）
 type Backed    interface{ BackingDir() string }                    // 数据存在另一个存储里的存储（加密层），那个目录不在列表里出现
+type TrashReporter interface{ TrashKind() TrashKind }              // 按配置决定删除方式的（阿里云盘可以设成直接删除）
+type Layered   interface{ Under() string }                         // 套在另一个存储上的（加密层），删除方式看底层
+type Forwarder interface{ Forward(obj Ref) (string, error) }       // 把路径转给别的存储的（别名），回收站放在真正的存储里
 ```
 
 约定：
@@ -164,6 +168,7 @@ type Info struct {
 	NoCache     bool     // 目录不缓存（本地、加密层）
 	LinkBinding Binding  // 直链绑定客户端 IP / UA，链接缓存要按它们细分
 	IDBased     bool     // 按 ID 定位
+	Trash       TrashKind // 删除方式：自带回收站、移动便宜、移动要整份复制，或不能恢复（见 9.1）
 }
 ```
 
@@ -415,6 +420,16 @@ URL = /d/<路径>?e=<过期时间>&k=<kid>&s=<sig>&u=<主体>
 - 跨存储**移动**：逐个文件“复制成功后删源”，失败的留在原处并列出来，源目录只在全部搬完后才删。
 - 冲突策略：覆盖、跳过、重命名（`名字 (1).ext`）。
 - 批量重命名也是任务：前端先算出预览，后端逐条执行，失败的条目单独列出。
+
+### 9.1 回收站
+
+没有自带回收站的存储，删除时先把文件移进这个存储自己根目录下的 `.lumibox-trash/<存储编号>-<删除时间>-<随机数>/`，数据库的 `trash` 表记下它原来在哪里、谁在什么时候删的。
+
+- **放不放由驱动的声明决定**：自带回收站的网盘交给网盘；本地目录、SFTP、FTP、SMB、WebDAV 默认放；移动要整份复制的（对象存储）默认不放，可以在存储设置里打开；OpenList / AList 远程挂载和不能移动的存储直接删除。加密层按底层算，底层自带回收站时也由 Lumibox 放在加密层里（网盘的回收站里只有密文名字，没法找）；别名转给真正的存储。
+- **移不进去就报错，不改成永久删除**；要彻底删除必须在确认框里明确勾选。先写记录再移动，中途断开也会移完；要整份复制的存储只移了一部分时留着记录。跨存储移动完成后删除源文件不经过回收站。
+- **回收站目录对外不存在**：列表、搜索、下载、WebDAV、MCP、分享里都没有，也不能按路径打开或新建同名目录；大小写不同、结尾加点、Windows 的短名之类能指到同一个目录的写法一样挡住（`vfs/trash.go`）。
+- **权限按原来的路径判定**：看得到要有查看和删除权限，恢复另外要写入权限；被隐藏的不列出；设了密码的目录、锁着的加密库里的，先去那里解锁；整个目录下面有单独限制的子目录时不能恢复或彻底删除。
+- 恢复时原处有同名的就改名成“名字 (1)”，上级目录没了会重新建。每小时清理一次过期的（默认 30 天，0 表示不清理）。回收站目录里有、数据库里没有记录的（例如还原了旧备份）会补一条记录，只给管理员看。
 
 ## 10. 离线下载
 

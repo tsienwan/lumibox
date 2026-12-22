@@ -42,7 +42,7 @@ type Config struct {
 
 func init() {
 	driver.Register(driver.Info{
-		Slug: "quark", Name: "夸克网盘", Category: driver.CategoryCloud, Config: Config{},
+		Slug: "quark", Name: "夸克网盘", Category: driver.CategoryCloud, Config: Config{}, Trash: driver.TrashNative,
 		// 下载地址要带上 Cookie 和网盘客户端的 User-Agent，只能由服务器代理。
 		ProxyOnly: true,
 		IDBased:   true,

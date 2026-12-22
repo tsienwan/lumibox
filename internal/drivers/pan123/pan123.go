@@ -35,7 +35,7 @@ type Config struct {
 
 func init() {
 	driver.Register(driver.Info{
-		Slug: "123-open", Name: "123 云盘（开放平台）", Category: driver.CategoryCloud, Config: Config{},
+		Slug: "123-open", Name: "123 云盘（开放平台）", Category: driver.CategoryCloud, Config: Config{}, Trash: driver.TrashNative,
 		IDBased: true,
 		New:     func() driver.Driver { return &Pan123{} },
 	})

@@ -135,6 +135,23 @@ type Backed interface {
 	BackingDir() string
 }
 
+// TrashReporter 由“删除之后还能不能找回来”取决于配置的驱动实现，代替 Info.Trash 里的静态声明。
+type TrashReporter interface {
+	TrashKind() TrashKind
+}
+
+// Layered 由把全部数据存在另一个存储里的驱动（加密层）实现：返回那个目录的全局路径。
+// 和 Backed 的区别：Backed 只说要不要在列表里隐藏它，这里总是返回，用来判断底层存储的能力。
+type Layered interface {
+	Under() string
+}
+
+// Forwarder 由把路径原样转给别的存储的驱动（别名）实现：返回要修改的对象在别的存储里的全局路径；
+// 不允许修改（只读，或者是引用本身）时返回错误。删除时由上层到真正的存储里放进回收站。
+type Forwarder interface {
+	Forward(obj Ref) (string, error)
+}
+
 // Usage 是存储服务报告的用量。不知道的项为 -1。
 type Usage struct {
 	Used    int64  `json:"used"`            // 已用空间（字节）

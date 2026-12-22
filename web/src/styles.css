@@ -1274,3 +1274,31 @@ body:has(.m-selbar) .lb-tabbar { visibility: hidden; }
 @media (max-width: 860px), (hover: none) and (pointer: coarse) {
   input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]), select, textarea { font-size: 16px; }
 }
+
+/* ---- 记录列表：一行一条，左边是名字和说明，右边是时间之类；手机上右边的内容折到名字下面（回收站、操作记录等） ---- */
+.rows-head { padding-block: 10px; min-height: 52px; }
+.rows-head .check span { font-size: 13.5px; font-weight: 600; color: var(--text-2); }
+.rows { list-style: none; margin: 0; padding: 0; }
+.rows-item { display: flex; align-items: center; gap: 12px; padding: 9px 20px; border-top: 1px solid var(--border); font-size: 13.5px; }
+.rows > .rows-item:first-child { border-top: 0; }
+.rows-item:hover { background: var(--hover); }
+.rows-ic { display: grid; place-items: center; flex: none; }
+.rows-main, .rows-side { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.rows-main { flex: 1; }
+.rows-main b { font-weight: 560; }
+.rows-main .muted, .rows-side { font-size: 12.5px; }
+.rows-side { flex: none; align-items: flex-end; text-align: right; color: var(--text-2); white-space: nowrap; }
+.rows-acts { display: flex; gap: 4px; flex: none; }
+.rows-more { display: flex; justify-content: center; padding: 12px; border-top: 1px solid var(--border); }
+.rows-note { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 0 4px; }
+.rows-note svg { flex: none; }
+@media (max-width: 860px) {
+  .rows-head { padding-inline: 14px; }
+  .rows-item { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; column-gap: 10px; row-gap: 1px; padding: 10px 10px 10px 14px; }
+  .rows-item > .rows-check, .rows-item > .rows-ic, .rows-item > .rows-acts { grid-row: 1 / span 2; }
+  .rows-item > .rows-main { grid-column: 3; }
+  .rows-item > .rows-side { grid-column: 3; grid-row: 2; flex-direction: row; flex-wrap: wrap; column-gap: 8px; align-items: baseline; text-align: left; white-space: normal; font-size: 12px; }
+  .rows-item > .rows-acts { grid-column: 4; }
+  .rows-item .wide-only { display: none; }
+  .toolbar .searchbox.short { flex-basis: 110px; }
+}

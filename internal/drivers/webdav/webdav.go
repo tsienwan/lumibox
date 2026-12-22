@@ -33,7 +33,7 @@ type Config struct {
 
 func init() {
 	driver.Register(driver.Info{
-		Slug: "webdav", Name: "WebDAV", Category: driver.CategoryProtocol, Config: Config{},
+		Slug: "webdav", Name: "WebDAV", Category: driver.CategoryProtocol, Config: Config{}, Trash: driver.TrashMove,
 		ProxyOnly: true,
 		New:       func() driver.Driver { return &WebDAV{} },
 	})

@@ -39,7 +39,7 @@ type Config struct {
 
 func init() {
 	driver.Register(driver.Info{
-		Slug: "googledrive", Name: "Google Drive", Category: driver.CategoryCloud, Config: Config{},
+		Slug: "googledrive", Name: "Google Drive", Category: driver.CategoryCloud, Config: Config{}, Trash: driver.TrashNative,
 		ProxyOnly: true,
 		New:       func() driver.Driver { return &GoogleDrive{} },
 	})

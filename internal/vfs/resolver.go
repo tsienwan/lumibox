@@ -22,7 +22,7 @@ type resolver struct {
 	self int64
 }
 
-// Resolver 让组合驱动访问别的挂载点。
+// Resolver 让组合驱动访问别的挂载点。它的调用都是系统内部的（见 trusted），用户能不能碰那个路径在进来之前已经查过。
 func (e *env) Resolver() driver.Resolver { return &resolver{m: e.m, self: e.id} }
 
 func (r *resolver) check(p string) error {
@@ -45,6 +45,7 @@ func (r *resolver) List(ctx context.Context, p string) ([]driver.Entry, error) {
 }
 
 func (r *resolver) Stat(ctx context.Context, p string) (driver.Entry, error) {
+	ctx = trusted(ctx)
 	if err := r.check(p); err != nil {
 		return driver.Entry{}, err
 	}
@@ -53,6 +54,7 @@ func (r *resolver) Stat(ctx context.Context, p string) (driver.Entry, error) {
 }
 
 func (r *resolver) Open(ctx context.Context, p string, opt driver.OpenOptions) (*driver.Link, error) {
+	ctx = trusted(ctx)
 	if err := r.check(p); err != nil {
 		return nil, err
 	}
@@ -69,6 +71,7 @@ func (r *resolver) Open(ctx context.Context, p string, opt driver.OpenOptions) (
 }
 
 func (r *resolver) Mkdir(ctx context.Context, parent, name string) (driver.Entry, error) {
+	ctx = trusted(ctx)
 	if err := r.check(parent); err != nil {
 		return driver.Entry{}, err
 	}
@@ -77,6 +80,7 @@ func (r *resolver) Mkdir(ctx context.Context, parent, name string) (driver.Entry
 }
 
 func (r *resolver) Rename(ctx context.Context, p, name string) (driver.Entry, error) {
+	ctx = trusted(ctx)
 	if err := r.check(p); err != nil {
 		return driver.Entry{}, err
 	}
@@ -85,6 +89,7 @@ func (r *resolver) Rename(ctx context.Context, p, name string) (driver.Entry, er
 }
 
 func (r *resolver) Move(ctx context.Context, p, dst string) (driver.Entry, error) {
+	ctx = trusted(ctx)
 	if err := r.check(p); err != nil {
 		return driver.Entry{}, err
 	}
@@ -93,6 +98,7 @@ func (r *resolver) Move(ctx context.Context, p, dst string) (driver.Entry, error
 }
 
 func (r *resolver) Copy(ctx context.Context, p, dst string) (driver.Entry, error) {
+	ctx = trusted(ctx)
 	if err := r.check(p); err != nil {
 		return driver.Entry{}, err
 	}
@@ -101,6 +107,7 @@ func (r *resolver) Copy(ctx context.Context, p, dst string) (driver.Entry, error
 }
 
 func (r *resolver) Remove(ctx context.Context, p string) error {
+	ctx = trusted(ctx)
 	if err := r.check(p); err != nil {
 		return err
 	}
@@ -108,6 +115,7 @@ func (r *resolver) Remove(ctx context.Context, p string) error {
 }
 
 func (r *resolver) Put(ctx context.Context, dir string, up driver.Upload) (driver.Entry, error) {
+	ctx = trusted(ctx)
 	if err := r.check(dir); err != nil {
 		return driver.Entry{}, err
 	}
@@ -124,6 +132,9 @@ func (m *Manager) SameMount(a, b string) bool {
 
 // MoveWithin 在同一存储内移动；跨存储或驱动不支持时返回 ErrNotSupported（由任务改成复制再删除）。
 func (m *Manager) MoveWithin(ctx context.Context, src, dstDir string) (Item, error) {
+	if err := errors.Join(guard(ctx, src), guard(ctx, dstDir)); err != nil {
+		return Item{}, err
+	}
 	if !m.SameMount(src, dstDir) {
 		return Item{}, driver.ErrNotSupported
 	}
@@ -147,6 +158,9 @@ func (m *Manager) MoveWithin(ctx context.Context, src, dstDir string) (Item, err
 
 // CopyWithin 在同一存储内复制；跨存储或驱动不支持时返回 ErrNotSupported。
 func (m *Manager) CopyWithin(ctx context.Context, src, dstDir string) (Item, error) {
+	if err := errors.Join(guard(ctx, src), guard(ctx, dstDir)); err != nil {
+		return Item{}, err
+	}
 	if !m.SameMount(src, dstDir) {
 		return Item{}, driver.ErrNotSupported
 	}

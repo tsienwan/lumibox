@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import {
-  ChevronRight, ChevronsUpDown, Ellipsis, FolderCog, FolderOpen, HardDrive, ListChecks, LogIn, LogOut, Settings as SettingsIcon, Share2, ShieldCheck, UserRound, Users as UsersIcon,
+  ChevronRight, ChevronsUpDown, Ellipsis, FolderCog, FolderOpen, HardDrive, ListChecks, LogIn, LogOut, Settings as SettingsIcon, Share2, ShieldCheck, Trash2, UserRound, Users as UsersIcon,
 } from "lucide-react";
 import { api, logoURL, type Boot } from "./api";
 import { languages, langMode, setLang, useT, type LangMode } from "./i18n";
@@ -15,6 +15,7 @@ import { UploadsProvider } from "./pages/files/uploads";
 // 文件页之外的页面按需加载，主包只放登录和文件页。
 const Tasks = lazy(() => import("./pages/Tasks").then((m) => ({ default: m.Tasks })));
 const Shares = lazy(() => import("./pages/Shares").then((m) => ({ default: m.Shares })));
+const Trash = lazy(() => import("./pages/Trash").then((m) => ({ default: m.Trash })));
 const Storages = lazy(() => import("./pages/Storages").then((m) => ({ default: m.Storages })));
 const Users = lazy(() => import("./pages/Users").then((m) => ({ default: m.Users })));
 const Rules = lazy(() => import("./pages/Rules").then((m) => ({ default: m.Rules })));
@@ -153,6 +154,7 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
           {user && <>
             <NavLink to="/@tasks" className={navCls}><ListChecks /><span>{t("任务")}</span></NavLink>
             <NavLink to="/@shares" className={navCls}><Share2 /><span>{t("分享")}</span></NavLink>
+            <NavLink to="/@trash" className={navCls}><Trash2 /><span>{t("回收站")}</span></NavLink>
             <NavLink to="/@settings" className={navCls}><SettingsIcon /><span>{t("设置")}</span></NavLink>
           </>}
           {admin && <>
@@ -195,6 +197,7 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
         <Routes>
           <Route path="/@tasks" element={needUser(<Tasks admin={admin} />)} />
           <Route path="/@shares" element={needUser(<Shares admin={admin} />)} />
+          <Route path="/@trash" element={needUser(<Trash admin={admin} goTasks={() => nav("/@tasks")} />)} />
           <Route path="/@settings" element={needUser(<Settings boot={boot} onSaved={reload} />)} />
           <Route path="/@me" element={<Navigate to="/@settings" replace />} />
           <Route path="/@admin/settings" element={<ToSiteSettings />} />
@@ -224,6 +227,7 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
               <Avatar id={user.id} name={user.name} v={boot.avatar} size={44} />
               <div className="grow" style={{ minWidth: 0 }}><b className="ellipsis">{user.name}</b><span className="muted">{admin ? t("管理员") : t("普通用户")}{boot.version && " · " + versionLabel(boot.version)}</span></div>
             </div>
+            <button className="sheet-item" onClick={() => go("/@trash")}><Trash2 /><span>{t("回收站")}</span><ChevronRight className="chev" aria-hidden="true" /></button>
             <button className="sheet-item" onClick={() => go("/@settings")}><SettingsIcon /><span>{t("设置")}</span><ChevronRight className="chev" aria-hidden="true" /></button>
             {admin && <>
               <div className="menu-label">{t("管理")}</div>
