@@ -789,6 +789,9 @@ func (s *Server) handleArchiveEntry(w http.ResponseWriter, r *http.Request, u *a
 		return err
 	}
 	defer done()
+	if r.URL.Query().Get("pages") == "1" {
+		return s.sendComic(w, r, rr, size, g)
+	}
 	rc, esize, err := archive.Open(r.Context(), rr, size, path.Base(g), inner)
 	if err != nil {
 		return err
@@ -805,6 +808,38 @@ func (s *Server) handleArchiveEntry(w http.ResponseWriter, r *http.Request, u *a
 	}
 	io.Copy(w, rc)
 	return nil
+}
+
+// sendComic 把只能从头顺序读的漫画压缩包一遍读完，图片依次发出去（格式见 archive.ComicPages）。
+func (s *Server) sendComic(w http.ResponseWriter, r *http.Request, rr driver.RangeReader, size int64, g string) error {
+	if !archive.IsComic(g) {
+		return archive.ErrUnsupported
+	}
+	h := w.Header()
+	h.Set("Content-Type", "application/octet-stream")
+	h.Set("Cache-Control", "no-store")
+	if r.Method == http.MethodHead {
+		return nil
+	}
+	cw := &countWriter{w: w}
+	err := archive.ComicPages(r.Context(), rr, size, cw)
+	if err != nil && cw.n > 0 {
+		// 已经发出去一部分，不能再换成错误回复；断开连接，对方就知道没有收全。
+		s.Log.Warn("读漫画中断", "path", g, "error", err)
+		panic(http.ErrAbortHandler)
+	}
+	return err
+}
+
+type countWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countWriter) Write(b []byte) (int, error) {
+	n, err := c.w.Write(b)
+	c.n += int64(n)
+	return n, err
 }
 
 // ---- 搜索 ----

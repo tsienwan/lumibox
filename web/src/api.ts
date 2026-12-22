@@ -295,6 +295,11 @@ export function archiveURL(archive: string, inner: string, attach = false): stri
   return "/ad/" + encPath(archive) + "?" + q({ inner, ...(attach ? { download: "1" } : {}) });
 }
 
+/** 漫画压缩包里的图片，一遍依次发来（CBR 之类不能单独取某一页的格式）。 */
+export function comicURL(path: string): string {
+  return "/ad/" + encPath(path) + "?pages=1";
+}
+
 /** 分享里的文件。 */
 export function shareFileURL(id: string, path: string, attach = false): string {
   return "/sd/" + encodeURIComponent(id) + "/" + encPath(path) + (attach ? "?download=1" : "");

@@ -6,7 +6,7 @@ import {
   ChartPie, CopyMinus, ImagePlus, Images, Inbox, Info, ListChecks, Scissors, Settings2, Trash2, Upload, UploadCloud,
 } from "lucide-react";
 import { DetailsDialog } from "./files/DetailsDialog";
-import { api, archiveURL, hasThumb, saveContent, signedURL, thumbURL, type ApiError, type Item, type ListReply, type SearchHit } from "../api";
+import { api, archiveURL, comicURL, hasThumb, saveContent, signedURL, thumbURL, type ApiError, type Item, type ListReply, type SearchHit } from "../api";
 import { useT } from "../i18n";
 import { FileIcon } from "../fileicon";
 import { isArchive, join, parentOf, pathFromURL, urlFromPath } from "../paths";
@@ -763,7 +763,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
             thumbOf={(name) => { const it = byName.get(name); return it ? thumbOf(it) : undefined; }}
             canWrite={writable} save={writable ? async (blob) => { await saveContent(join(path, pvItem.name), blob); refresh(true); } : undefined}
             progress={progress} open={(name) => { const it = byName.get(name); if (it) open(it); }}
-            photo={() => api.photo(join(path, pvItem.name))}
+            photo={() => api.photo(join(path, pvItem.name))} pagesURL={comicURL(join(path, pvItem.name))}
             qualities={() => api.videoStreams(join(path, pvItem.name)).then((r) => r.streams ?? [], () => [])}
             onClose={() => setPreview(null)} />
         </Suspense>

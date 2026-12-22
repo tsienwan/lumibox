@@ -11,6 +11,7 @@ export type { PreviewProps, Previewer } from "./types";
 export const videoExts = ["mp4", "m4v", "webm", "mov", "mkv", "ogv", "m3u8", "ts", "m2ts", "avi", "flv", "wmv", "rmvb", "3gp"] as const;
 export const audioExts = ["mp3", "flac", "wav", "aac", "m4a", "ogg", "oga", "opus", "weba"] as const;
 export const imageExts = ["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "avif", "ico", "heic", "heif"] as const;
+export const comicExts = ["cbz", "cbr", "cb7", "cbt"] as const;
 export const markdownExts = ["md", "markdown", "mdown", "mkd"] as const;
 export const officeExts = ["docx", "xlsx", "xls", "csv", "pptx"] as const;
 export const htmlExts = ["html", "htm", "xhtml"] as const;
@@ -46,6 +47,14 @@ export const previewers: Previewer[] = [
   {
     key: "pdf", get label() { return t("PDF 阅读器"); }, priority: 100, inArchive: true,
     match: (it) => hasExt(it, ["pdf"]), load: () => import("./Pdf"),
+  },
+  {
+    key: "epub", get label() { return t("电子书阅读器"); }, priority: 100, inArchive: true,
+    match: (it) => hasExt(it, ["epub"]), load: () => import("./Epub"),
+  },
+  {
+    key: "comic", get label() { return t("漫画阅读器"); }, priority: 100, inArchive: true,
+    match: (it) => hasExt(it, comicExts), load: () => import("./Comic"),
   },
   {
     key: "markdown", get label() { return t("Markdown 渲染"); }, priority: 100, inArchive: true,

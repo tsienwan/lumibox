@@ -321,6 +321,7 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 .ficon.audio { --fc: var(--ficon-tint, #3fdc9b); }
 .ficon.doc { --fc: var(--ficon-tint, #5aa7ff); }
 .ficon.code { --fc: var(--ficon-tint, #c4a5ff); }
+.ficon.book { --fc: var(--ficon-tint, #45c4c0); }
 .ficon.archive { --fc: var(--ficon-tint, #e0b04a); }
 .tag-mount { font-size: 11px; color: var(--text-3); border: 1px solid var(--border); border-radius: 999px; padding: 0 7px; line-height: 18px; flex: none; }
 
