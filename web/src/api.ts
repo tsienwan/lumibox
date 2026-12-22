@@ -102,6 +102,11 @@ export interface SearchHit { path: string; name: string; is_dir: boolean; size: 
 export interface Tool { slug: string; name: string }
 
 export type TaskState = "waiting" | "running" | "succeeded" | "failed" | "canceled";
+/** 一个文件已经知道的校验值；task 不为 0 时正在算 */
+export interface FileHashes { hashes: Record<string, string>; task: number }
+export interface FileLink { name: string; url: string; size: number; hashes?: Record<string, string> }
+export interface FileLinks { files: FileLink[]; expires_at: number; skipped: number; name: string }
+
 export interface Task {
   id: number; kind: string; state: TaskState; title: string;
   done_items: number; total_items: number; done_bytes: number; total_bytes: number; speed?: number;
@@ -411,6 +416,9 @@ export const api = {
 
   // ---- 任务 ----
   tasks: (all = false) => call<Task[] | null>("GET", V + "/tasks" + (all ? "?all=1" : "")),
+  hashes: (path: string) => call<FileHashes>("GET", V + "/fs/hash?" + q({ path })),
+  hash: (path: string) => call<FileHashes>("POST", V + "/fs/hash", { path }),
+  links: (paths: string[]) => call<FileLinks>("POST", V + "/fs/links", { paths }),
   task: (id: number) => call<Task>("GET", V + "/tasks/" + id),
   cancelTask: (id: number) => call<unknown>("POST", V + "/tasks/" + id + "/cancel"),
   retryTask: (id: number) => call<unknown>("POST", V + "/tasks/" + id + "/retry"),

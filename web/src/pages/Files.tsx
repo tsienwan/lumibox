@@ -3,8 +3,9 @@ import { useLocation, useNavigate } from "react-router-dom";
 import {
   ArrowDown, ArrowLeft, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, Folder, Plus, X, CircleAlert, ClipboardCopy, ClipboardPaste, Copy, CloudDownload, Download, Ellipsis, ExternalLink, Eye, FileArchive, FolderInput, FolderOpen, FolderDown,
   FolderPlus, FolderUp, House, LayoutGrid, Lock, Link as LinkIcon, List as ListIcon, LoaderCircle, LogIn, Pencil, PencilLine, RefreshCw, Search, Share2,
-  ChartPie, CopyMinus, ImagePlus, Images, Inbox, Info, ListChecks, Scissors, Settings2, Trash2, Upload, UploadCloud,
+  ChartPie, CopyMinus, ImagePlus, Images, Inbox, Info, ListChecks, Scissors, Settings2, Terminal, Trash2, Upload, UploadCloud,
 } from "lucide-react";
+import { LinksDialog } from "./files/LinksDialog";
 import { DetailsDialog } from "./files/DetailsDialog";
 import { api, archiveURL, hasThumb, saveContent, signedURL, thumbURL, type ApiError, type Item, type ListReply, type SearchHit } from "../api";
 import { useT } from "../i18n";
@@ -42,7 +43,7 @@ type Dialog =
   | { kind: "mkdir" } | { kind: "rename"; item: Item } | { kind: "delete"; names: string[] }
   | { kind: "copy" | "move" | "batch"; names: string[] } | { kind: "share"; names: string[]; self?: boolean } | { kind: "receive"; path: string } | { kind: "offline" }
   | { kind: "decompress"; name: string } | { kind: "archive"; item: Item } | { kind: "details"; item: Item } | { kind: "keys" } | { kind: "storage"; path: string; mode: "edit" | "icon" }
-  | { kind: "usage" | "dups"; path: string }
+  | { kind: "usage" | "dups"; path: string } | { kind: "links"; names: string[] }
   | { kind: "xfer"; mode: "copy" | "move"; from: string; names: string[]; to: string; fromClip?: boolean };
 
 interface ArchivePreview { archive: string; item: Item; inner: string; siblings: Item[]; innerDir: string }
@@ -375,6 +376,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
     }
     if (its.length > 1 && its.every((x) => !x.is_dir)) out.push({ label: t("下载 {n} 个文件", { n: its.length }), icon: <Download />, onClick: () => downloadAll(its) });
     if ((one?.is_dir || its.length > 1) && canZip(its)) out.push({ label: t("打包下载"), icon: <FolderDown />, onClick: () => zipDownload(names) });
+    if (canZip(its)) out.push({ label: t("复制下载命令"), icon: <Terminal />, onClick: () => setDialog({ kind: "links", names }) });
     sep();
     if (one && can("rename") && !anyFixed) out.push({ label: t("重命名"), icon: <Pencil />, onClick: () => setDialog({ kind: "rename", item: one }) });
     if (its.length > 1 && can("rename") && !anyFixed) out.push({ label: t("批量重命名"), icon: <PencilLine />, onClick: () => setDialog({ kind: "batch", names }) });
@@ -796,7 +798,8 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
         <StorageQuickEdit path={dialog.path} mode={dialog.mode} onClose={() => setDialog(null)}
           onSaved={() => { setDialog(null); refresh(true); }} />
       </Suspense>}
-      {dialog?.kind === "details" && <DetailsDialog dir={path} item={dialog.item} admin={admin} onClose={() => setDialog(null)}
+      {dialog?.kind === "links" && <LinksDialog paths={dialog.names.map((n) => join(path, n))} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "details" && <DetailsDialog dir={path} item={dialog.item} admin={admin} guest={guest} onClose={() => setDialog(null)}
         onEditStorage={editStorage} onChangeIcon={changeIcon} />}
       {dialog?.kind === "mkdir" && <NameDialog title={t("新建文件夹")} initial="" action={t("新建")} onClose={() => setDialog(null)}
         onSubmit={async (name) => { await api.mkdir(path, name); toast(t("已新建文件夹")); refresh(true); }} />}

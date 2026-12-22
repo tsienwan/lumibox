@@ -21,7 +21,7 @@ var english = map[string]string{
 	"{title}：{n} 个文件，共 {size}\n存在 {dst}": "{title}: {n} files, {size} in total\nSaved to {dst}",
 	"有人连着猜密码":                            "Repeated failed sign-ins",
 	"来自 {ip} 的验证连着 {n} 次没有通过，这个地址已暂停 {min} 分钟。不是你自己的话，看看操作记录。": "{n} failed attempts in a row from {ip}. The address is blocked for {min} minutes. If this wasn't you, check the activity log.",
-	"复制": "Copy", "移动": "Move", "批量重命名": "Batch rename", "解压": "Extraction", "离线下载": "Offline download", "建立索引": "Indexing", "清空回收站": "Emptying the trash", "占用分析": "Space analysis", "找重复文件": "Duplicate search", "备份": "Backup", "同步": "Sync",
+	"复制": "Copy", "移动": "Move", "批量重命名": "Batch rename", "解压": "Extraction", "离线下载": "Offline download", "建立索引": "Indexing", "清空回收站": "Emptying the trash", "占用分析": "Space analysis", "找重复文件": "Duplicate search", "算校验值": "Checksums", "备份": "Backup", "同步": "Sync",
 }
 
 // Tr 把一句固定的文字换成通知的语言，填在别的通知里用。

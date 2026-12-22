@@ -35,6 +35,7 @@ type hashDrive struct {
 }
 
 var hashDriveRead atomic.Int64
+var hashDriveHold atomic.Bool // 读文件时一直等着，直到被取消
 
 func init() {
 	driver.Register(driver.Info{Slug: "test-hash", Name: "测试网盘", Category: driver.CategoryCloud, Config: hashDrive{}.cfg, Trash: driver.TrashNative,
@@ -76,7 +77,11 @@ func (d *hashDrive) Open(_ context.Context, f driver.Ref, _ driver.OpenOptions) 
 	if !ok {
 		return nil, driver.ErrNotFound
 	}
-	return &driver.Link{Size: int64(len(c)), Reader: driver.RangeReaderFunc(func(_ context.Context, off, n int64) (io.ReadCloser, error) {
+	return &driver.Link{Size: int64(len(c)), Reader: driver.RangeReaderFunc(func(ctx context.Context, off, n int64) (io.ReadCloser, error) {
+		if hashDriveHold.Load() {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
 		b := c[off:]
 		if n >= 0 && n < int64(len(b)) {
 			b = b[:n]

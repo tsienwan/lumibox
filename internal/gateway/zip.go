@@ -42,11 +42,12 @@ var (
 
 // zipEntry 是包里的一项。
 type zipEntry struct {
-	name  string // 包里的路径
-	g     string // 全局路径
-	dir   bool
-	size  int64
-	mtime time.Time
+	name   string // 包里的路径
+	g      string // 全局路径
+	dir    bool
+	size   int64
+	mtime  time.Time
+	hashes map[string]string
 }
 
 // zipPlan 是按当前权限走完一遍之后确定要打包的内容。
@@ -116,7 +117,7 @@ func (s *Server) handleZipPrepare(w http.ResponseWriter, r *http.Request, u *aut
 	if len(in.Paths) == 0 || len(in.Paths) > zipMaxItems {
 		return badRequest("一次最多打包 1000 项")
 	}
-	plan, err := s.zipPlan(r, u, in.Paths)
+	plan, err := s.zipPlan(r, u, in.Paths, zipMaxBytes)
 	if err != nil {
 		return err
 	}
@@ -136,7 +137,7 @@ func (s *Server) handleZipDownload(w http.ResponseWriter, r *http.Request, u *au
 	if !ok {
 		return errZipTicket
 	}
-	plan, err := s.zipPlan(r, u, paths)
+	plan, err := s.zipPlan(r, u, paths, zipMaxBytes)
 	if err != nil {
 		return err
 	}
@@ -151,7 +152,7 @@ func (s *Server) handleZipDownload(w http.ResponseWriter, r *http.Request, u *au
 // zipPlan 按用户当前的权限把要打包的内容走一遍。
 // 选中的每一项本身必须看得见、能读（目录要能进去），所在目录和目录本身的密码要已经解锁，否则整个请求失败；
 // 往下走时，隐藏的和看不见的项直接略过，没有下载权限的文件、没有解锁的密码目录也不打进包里，只计数。
-func (s *Server) zipPlan(r *http.Request, u *auth.User, paths []string) (*zipPlan, error) {
+func (s *Server) zipPlan(r *http.Request, u *auth.User, paths []string, maxBytes int64) (*zipPlan, error) {
 	ctx := r.Context()
 	p := &zipPlan{}
 	used := map[string]bool{}
@@ -162,7 +163,7 @@ func (s *Server) zipPlan(r *http.Request, u *auth.User, paths []string) (*zipPla
 			return errZipTooMany
 		}
 		if !e.dir {
-			if p.size+e.size > zipMaxBytes {
+			if maxBytes > 0 && p.size+e.size > maxBytes {
 				return errZipTooBig
 			}
 			p.files++
@@ -208,7 +209,7 @@ func (s *Server) zipPlan(r *http.Request, u *auth.User, paths []string) (*zipPla
 				p.skipped++
 				continue
 			}
-			if err := add(zipEntry{name: cn, g: child, size: it.Size, mtime: it.ModTime}); err != nil {
+			if err := add(zipEntry{name: cn, g: child, size: it.Size, mtime: it.ModTime, hashes: it.Hashes}); err != nil {
 				return err
 			}
 		}
@@ -252,7 +253,7 @@ func (s *Server) zipPlan(r *http.Request, u *auth.User, paths []string) (*zipPla
 			if err := s.Access.Decide(u, g, access.Read); err != nil {
 				return nil, err
 			}
-			if err := add(zipEntry{name: name, g: g, size: it.Size, mtime: it.ModTime}); err != nil {
+			if err := add(zipEntry{name: name, g: g, size: it.Size, mtime: it.ModTime, hashes: it.Hashes}); err != nil {
 				return nil, err
 			}
 			continue

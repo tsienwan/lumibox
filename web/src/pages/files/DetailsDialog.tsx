@@ -1,15 +1,16 @@
 // 右键“详情”：一项的名称、类型、位置、大小、修改时间；文件再带上存储给的校验值，挂载点带上存储类型和状态。
 // 管理员看挂载点时，底部可以直接去编辑存储或更换图标。
 import { useEffect, useState, type ReactNode } from "react";
-import { Copy, ImagePlus, Settings2 } from "lucide-react";
-import { api, type Item } from "../../api";
+import { Copy, Hash, ImagePlus, Settings2 } from "lucide-react";
+import { api, type FileHashes, type Item } from "../../api";
 import { useT } from "../../i18n";
 import { join } from "../../paths";
 import { FileIcon, kindLabel } from "../../fileicon";
-import { Modal, copyText, fmtSize, fmtTime } from "../../components/ui";
+import { Modal, copyText, fmtSize, fmtTime, toastErr } from "../../components/ui";
+import { useTask } from "./cleanup";
 
-export function DetailsDialog({ dir, item, admin, onClose, onEditStorage, onChangeIcon }: {
-  dir: string; item: Item; admin: boolean; onClose: () => void;
+export function DetailsDialog({ dir, item, admin, guest, onClose, onEditStorage, onChangeIcon }: {
+  dir: string; item: Item; admin: boolean; guest: boolean; onClose: () => void;
   onEditStorage: (path: string) => void; onChangeIcon: (path: string) => void;
 }) {
   const t = useT();
@@ -22,7 +23,6 @@ export function DetailsDialog({ dir, item, admin, onClose, onEditStorage, onChan
     api.stat(full).then((x) => { if (live) setInfo({ ...item, ...x }); }).catch(() => {});
     return () => { live = false; };
   }, [full]);
-  const hashes = Object.entries(info.hashes ?? {});
   const status = info.status === "ok" || !info.status ? t("正常") : info.status === "disabled" ? t("已停用") : t("出错");
   const rows: [string, ReactNode][] = [
     [t("类型"), kindLabel(info)],
@@ -45,7 +45,7 @@ export function DetailsDialog({ dir, item, admin, onClose, onEditStorage, onChan
       </div>
       <dl className="details">
         {rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
-        {hashes.map(([k, v]) => <div key={k}><dt className="mono">{k.toUpperCase()}</dt><dd className="mono details-hash">{v}</dd></div>)}
+        {!info.is_dir && <Hashes path={full} item={info} can={!guest && !!info.sign} />}
         {/* 完整路径只读，不放输入框；旁边一个小按钮复制。 */}
         <div><dt>{t("完整路径")}</dt><dd className="details-path">
           <span className="mono">{full}</span>
@@ -54,4 +54,38 @@ export function DetailsDialog({ dir, item, admin, onClose, onEditStorage, onChan
       </dl>
     </Modal>
   );
+}
+
+/** 校验值：存储给了的和算过的直接显示，还缺 SHA-256 或 MD5 时可以算；大文件在后台算，关掉对话框也接着算。 */
+function Hashes({ path, item, can }: { path: string; item: Item; can: boolean }) {
+  const t = useT();
+  const [got, setGot] = useState<FileHashes | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!can) return;
+    let live = true;
+    api.hashes(path).then((x) => { if (live) setGot(x); }).catch(() => {});
+    return () => { live = false; };
+  }, [path, can]);
+  const task = useTask(got?.task ?? 0, (x) => {
+    if (x.state === "failed") toastErr(new Error(x.error));
+    api.hashes(path).then(setGot).catch(() => setGot((g) => g && { ...g, task: 0 }));
+  });
+  const run = async () => { setBusy(true); try { setGot(await api.hash(path)); } catch (e) { toastErr(e); } finally { setBusy(false); } };
+  const hs = { ...item.hashes, ...got?.hashes };
+  const rows = Object.entries(hs).sort(([a], [b]) => (a === "sha256" ? -1 : b === "sha256" ? 1 : a < b ? -1 : 1));
+  const names: Record<string, string> = { sha256: "SHA-256", sha1: "SHA-1" };
+  const name = (k: string) => names[k] ?? k.toUpperCase();
+  const pct = task && task.total_bytes > 0 ? Math.floor((task.done_bytes / task.total_bytes) * 100) : 0;
+  return <>
+    {rows.map(([k, v]) => <div key={k}><dt>{name(k)}</dt><dd className="details-path">
+      <span className="mono details-hash">{k === "sha256" || k === "md5" || k === "sha1" ? v.toLowerCase() : v}</span>
+      <button type="button" className="icon-btn sm" onClick={() => copyText(v)} aria-label={t("复制 {name}", { name: name(k) })} title={t("复制 {name}", { name: name(k) })}><Copy /></button>
+    </dd></div>)}
+    {can && got && (!hs.sha256 || !hs.md5) && <div><dt>{t("校验值")}</dt><dd className="details-calc" aria-live="polite">
+      {got.task > 0
+        ? <><span className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={t("正在算校验值")}><i style={{ width: pct + "%" }} /></span><span className="num muted">{pct}%</span><button className="btn sm" onClick={() => api.cancelTask(got.task).catch(toastErr)}>{t("停止")}</button></>
+        : <button className="btn sm" onClick={run} disabled={busy} aria-busy={busy}><Hash />{hs.md5 ? t("计算 SHA-256") : hs.sha256 ? t("计算 MD5") : t("计算 SHA-256 和 MD5")}</button>}
+    </dd></div>}
+  </>;
 }

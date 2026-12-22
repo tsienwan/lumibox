@@ -32,6 +32,8 @@ var unlogged = map[string]string{
 	"DELETE /api/v1/fs/upload/{id}":            "没写完的上传，什么都没留下",
 	"POST /api/v1/fs/zip":                      "打包下载，只读",
 	"POST /api/v1/fs/usage":                    "占用分析，只读",
+	"POST /api/v1/fs/hash":                     "算校验值，只读",
+	"POST /api/v1/fs/links":                    "签下载链接，只读",
 	"POST /api/v1/fs/duplicates":               "找重复文件，只读",
 	"DELETE /api/v1/tasks/{id}":                "只清理任务列表",
 	"POST /api/v1/tasks/clear":                 "同上",

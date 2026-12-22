@@ -160,6 +160,7 @@ func New(cfg Config, d Deps) *Server {
 	d.Tasks.Register(kindBackup, 1, s.runBackup)
 	d.Tasks.Register(kindUsage, 2, s.runUsage)
 	d.Tasks.Register(kindDups, 1, s.runDups)
+	d.Tasks.Register(kindHash, 2, s.runHash)
 	if d.Transfer != nil {
 		d.Transfer.RegisterSync(d.Tasks, s.syncer())
 	}
@@ -259,6 +260,9 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/fs/photo", s.api(s.handlePhoto, viewer))
 	m.HandleFunc("GET /api/v1/fs/usage", s.api(s.handleUsage, loggedIn))
 	m.HandleFunc("POST /api/v1/fs/usage", s.api(s.handleUsageStart, loggedIn))
+	m.HandleFunc("GET /api/v1/fs/hash", s.api(s.handleHashes, loggedIn))
+	m.HandleFunc("POST /api/v1/fs/hash", s.api(s.handleHashStart, loggedIn))
+	m.HandleFunc("POST /api/v1/fs/links", s.apiT(s.handleLinks, viewer, withToken))
 	m.HandleFunc("GET /api/v1/fs/duplicates", s.api(s.handleDups, loggedIn))
 	m.HandleFunc("POST /api/v1/fs/duplicates", s.api(s.handleDupsStart, loggedIn))
 	m.HandleFunc("POST /api/v1/fs/duplicates/remove", s.api(s.logged("file.delete", s.handleDupsRemove), loggedIn))
@@ -516,7 +520,7 @@ func (s *Server) tokenUser(r *http.Request, tok string, tk tokenUse) (u *auth.Us
 		return nil, http.StatusForbidden, "forbidden", "这个 API 令牌不能管理设置"
 	}
 	readMethod := r.Method == http.MethodGet || r.Method == http.MethodHead ||
-		(r.Method == http.MethodPost && (r.URL.Path == "/api/v1/fs/unlock" || r.URL.Path == "/api/v1/fs/zip"))
+		(r.Method == http.MethodPost && (r.URL.Path == "/api/v1/fs/unlock" || r.URL.Path == "/api/v1/fs/zip" || r.URL.Path == "/api/v1/fs/links"))
 	if cred.ReadOnly && !readMethod {
 		return nil, http.StatusForbidden, "forbidden", "这个 API 令牌是只读的"
 	}

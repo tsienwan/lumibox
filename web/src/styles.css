@@ -1491,3 +1491,15 @@ button.mp-info:hover { background: var(--hover); }
   .mp-end { gap: 2px; }
   .mp-ctl { gap: 4px; }
 }
+
+/* ---------- 校验值和命令行下载 ---------- */
+.details-calc { display: flex; align-items: center; gap: 10px; min-height: 30px; margin: -5px 0; }
+.details-calc .bar { flex: 1; }
+.cmds { display: flex; flex-direction: column; align-items: stretch; gap: 12px; min-height: 190px; }
+.cmds > .pills { align-self: flex-start; }
+.cmds p { margin: 0; font-size: 13px; line-height: 1.6; }
+.cmd { margin: 0; padding: 11px 13px; border: 1px solid var(--border); border-radius: 12px; background: var(--hover); font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; word-break: break-all; max-height: 180px; overflow: auto; }
+.cmd.long { width: 0; min-width: 100%; max-height: 220px; white-space: pre; word-break: normal; }
+.cmd-line { display: flex; align-items: center; gap: 8px; }
+.cmd-line .cmd { flex: 1; min-width: 0; }
+.cmds .cmd-label { margin-bottom: -6px; }
