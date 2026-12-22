@@ -1,5 +1,5 @@
 // Package search 用 SQLite FTS5（trigram 分词，中文按子串匹配）给文件名建索引。
-// 来源：管理员手动提交的遍历任务；Lumibox 自己的写操作立即更新；浏览目录时顺带校正这一层。
+// 来源：管理员手动或定时提交的遍历任务；Lumibox 自己的写操作立即更新；浏览目录时顺带校正这一层。
 // 查询结果由调用方用 access 过滤。
 package search
 

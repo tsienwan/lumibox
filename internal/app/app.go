@@ -184,6 +184,7 @@ func Run(cfg Config, static fs.FS) error {
 	go srv.Trash.Run(ctx)
 	go srv.Activity.Run(ctx)
 	go srv.WatchStorages(ctx)
+	go srv.Schedule.Run(ctx)
 	tc := st.Tasks()
 	xfer.Register(tasks, tc.TransferWorkers)
 	xfer.RegisterDecompress(tasks, tc.DecompressWorkers)

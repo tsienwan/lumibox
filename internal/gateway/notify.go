@@ -13,6 +13,7 @@ import (
 
 	"github.com/tsienwan/lumibox/internal/auth"
 	"github.com/tsienwan/lumibox/internal/notify"
+	"github.com/tsienwan/lumibox/internal/schedule"
 	"github.com/tsienwan/lumibox/internal/search"
 	"github.com/tsienwan/lumibox/internal/task"
 	"github.com/tsienwan/lumibox/internal/transfer"
@@ -24,7 +25,7 @@ import (
 // taskNames 是各种任务在通知里的叫法。
 var taskNames = map[string]string{
 	transfer.KindCopy: "复制", transfer.KindMove: "移动", transfer.KindRename: "批量重命名", transfer.KindDecompress: "解压",
-	transfer.KindOffline: "离线下载", search.KindIndex: "建立索引", kindTrash: "清空回收站",
+	transfer.KindOffline: "离线下载", search.KindIndex: "建立索引", kindTrash: "清空回收站", kindBackup: "备份", transfer.KindSync: "同步",
 }
 
 // notifyLocked 在一个地址连着没通过验证、被暂停时发通知；同一个地址一小时最多一条。
@@ -40,12 +41,12 @@ func (s *Server) notifyTask(d task.Done) {
 	if u, err := s.Auth.UserByID(d.CreatorID); err == nil {
 		user = u.Name
 	}
-	if !d.OK {
+	if d.State == task.Failed {
 		s.Notify.Send(notify.Task, "", 0, "/@tasks", "{kind}失败", "{title}\n提交的人：{user}\n原因：{err}",
 			"kind", s.Notify.Tr(taskNames[d.Kind]), "title", d.Title, "user", user, "err", d.Error)
 		return
 	}
-	if d.Kind == transfer.KindOffline {
+	if d.State == task.Succeeded && d.Kind == transfer.KindOffline {
 		var p transfer.OfflineParams
 		json.Unmarshal(d.Params, &p)
 		name := d.Result
@@ -54,6 +55,12 @@ func (s *Server) notifyTask(d task.Done) {
 		}
 		s.Notify.Send(notify.Offline, "", 0, "/@tasks", "离线下载完成", "{name}\n保存在 {dst}\n提交的人：{user}", "name", name, "dst", p.Dst, "user", user)
 	}
+}
+
+// scheduleFailed 在定时任务到点了却没能开始时发通知。
+func (s *Server) scheduleFailed(sc schedule.Schedule, err error) {
+	s.Notify.Send(notify.Task, "", 0, "/@admin/schedules", "{kind}失败", "{title}\n提交的人：{user}\n原因：{err}",
+		"kind", s.Notify.Tr(taskNames[sc.Kind]), "title", scheduleTitle(sc), "user", "—", "err", err.Error())
 }
 
 // WatchStorages 盯着各个存储，掉线和恢复时发通知；一直运行到 ctx 结束。

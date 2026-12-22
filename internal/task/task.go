@@ -81,13 +81,13 @@ func (h *Handle) SetResult(s string) {
 	h.mu.Unlock()
 }
 
-// Done 是一个结束的任务（成功或失败；取消的不算）。
+// Done 是一个结束的任务。
 type Done struct {
 	ID        int64
 	Kind      string
 	CreatorID int64
 	Title     string
-	OK        bool
+	State     string // 成功、失败或已取消
 	Error     string // 失败的原因；有几项失败时带上第一项
 	Result    string
 	Params    json.RawMessage
@@ -189,7 +189,7 @@ type Manager struct {
 	wake    map[string]chan struct{}
 	ctx     context.Context
 
-	// OnDone 在任务成功或失败后调用（在任务自己的协程里）。注册任务之前设置。
+	// OnDone 在运行过的任务结束后调用（在任务自己的协程里）。注册任务之前设置。
 	OnDone func(Done)
 }
 
@@ -323,16 +323,16 @@ func (m *Manager) start(kind string, id, creator int64, params json.RawMessage, 
 		delete(m.running, id)
 		m.mu.Unlock()
 		m.poke(kind)
-		if m.OnDone != nil && state != Canceled {
+		if m.OnDone != nil {
 			m.OnDone(m.done(id, kind, creator, params, state, msg, h))
 		}
 	}()
 }
 
 func (m *Manager) done(id int64, kind string, creator int64, params json.RawMessage, state, msg string, h *Handle) Done {
-	d := Done{ID: id, Kind: kind, CreatorID: creator, Params: params, OK: state == Succeeded, Error: msg}
+	d := Done{ID: id, Kind: kind, CreatorID: creator, Params: params, State: state, Error: msg}
 	m.db.QueryRow(`SELECT title FROM tasks WHERE id = ?`, id).Scan(&d.Title)
-	if !d.OK && h.Failures() > 0 {
+	if state == Failed && h.Failures() > 0 {
 		var p, e string
 		if m.db.QueryRow(`SELECT path, error FROM task_failures WHERE task_id = ? ORDER BY rowid LIMIT 1`, id).Scan(&p, &e) == nil {
 			d.Error += "；" + p + "：" + e

@@ -50,10 +50,11 @@ var (
 
 func (s *Server) uploadDir(id string) string { return filepath.Join(s.cfg.DataDir, "uploads", id) }
 
-// cleanUploads 启动时清掉上次留下的分片（会话只在内存里）。
+// cleanUploads 启动时清掉上次留下的分片（会话只在内存里），和做到一半的备份。
 func (s *Server) cleanUploads() {
 	if s.cfg.DataDir != "" {
 		os.RemoveAll(filepath.Join(s.cfg.DataDir, "uploads"))
+		os.RemoveAll(s.backupTmp())
 	}
 	go func() {
 		for range time.Tick(time.Hour) {

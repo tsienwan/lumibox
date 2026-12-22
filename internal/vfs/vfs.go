@@ -202,6 +202,20 @@ func (m *Manager) IsBacking(p string) bool {
 	return false
 }
 
+// BrokenUnder 返回挂在 p 下面、停用了或者现在用不了的一个存储的路径；没有时返回空。
+// 它们的内容这时列不出来，拿列表去决定删什么的调用方要先看它。
+func (m *Manager) BrokenUnder(p string) string {
+	p = strings.TrimSuffix(Clean(p), "/") + "/"
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, mt := range m.byID {
+		if st, _ := mt.status(); st != StatusOK && strings.HasPrefix(mt.Path+"/", p) {
+			return mt.Path
+		}
+	}
+	return ""
+}
+
 // InBacking 报告路径是不是密文目录或者在它里面。搜索结果用它去掉密文。
 func (m *Manager) InBacking(p string) bool {
 	p = Clean(p)

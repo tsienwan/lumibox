@@ -25,6 +25,7 @@ const actions = (t: T): Record<string, string> => ({
   "user.rule_save": t("保存权限规则"), "user.rule_delete": t("删除权限规则"), "user.meta_save": t("保存目录设置"), "user.meta_delete": t("删除目录设置"),
   "storage.create": t("添加存储"), "storage.update": t("修改存储"), "storage.delete": t("删除存储"),
   "setting.save": t("修改设置"), "setting.index_build": t("建立索引"), "setting.index_clear": t("清空索引"), "setting.revoke_links": t("作废全部链接"),
+  "setting.schedule": t("保存定时任务"), "setting.schedule_delete": t("删除定时任务"), "setting.schedule_run": t("立即运行定时任务"),
   "setting.backup": t("下载备份"), "setting.restore": t("上传备份准备还原"), "setting.upgrade": t("升级程序"),
   "task.cancel": t("取消任务"), "task.retry": t("重试任务"),
 });
@@ -48,6 +49,7 @@ const details = (t: T): Record<string, Record<string, string>> => ({
   },
   "user.update": { password: t("重设了密码") },
   "user.rule_save": { allow: t("允许"), deny: t("禁止") }, "user.rule_delete": { allow: t("允许"), deny: t("禁止") },
+  "setting.schedule": { enabled: t("启用"), disabled: t("停用") }, "file.trash": { sync: t("定时同步") },
   "setting.save": { webhook: "Webhook", telegram: "Telegram", feishu: t("飞书"), email: t("邮件") },
   "storage.update": { enabled: t("启用"), disabled: t("停用") },
 });
@@ -59,7 +61,7 @@ const sections = (t: T): Record<string, string> => ({
 
 /** 对象是哪些：一个写名字，多个写第一个和总数。 */
 function objects(t: T, e: ActivityEvent): string {
-  const name = (s: string) => (e.action === "setting.save" ? sections(t)[s] ?? s : s);
+  const name = (s: string) => (e.action === "setting.save" ? sections(t)[s] ?? s : e.action.startsWith("setting.schedule") ? t(s) : s);
   if (!e.targets.length) return e.n > 1 ? t("{n} 项", { n: e.n }) : "";
   if (e.n <= 1) return name(e.targets[0]);
   // 批量重命名和离线下载记的是目录，个数是里面的项数。

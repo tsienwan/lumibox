@@ -115,6 +115,13 @@ export interface MetaRecord {
 
 export interface GuestSettings { enabled: boolean; root: string }
 export interface LinkSettings { ttl_hours: number }
+/** 定时任务多久一次，见 internal/schedule/when.go。 */
+export interface ScheduleWhen { every: "hour" | "day" | "week" | "month"; hours?: number; at?: string; weekday?: number; day?: number; tz: string }
+export interface ScheduleParams { paths?: string[]; ignore?: string[]; src?: string; dst?: string; keep?: number; mirror?: boolean; max_delete?: number }
+export interface ScheduleInput { kind: "index" | "backup" | "sync"; when: ScheduleWhen; params: ScheduleParams; enabled: boolean; passphrase?: string }
+export interface Schedule extends ScheduleInput {
+  id: number; next: number; last_at: number; last_task: number; last_state: "" | Task["state"]; last_end: number; last_error: string; last_result: string; skipped_at: number;
+}
 /** 一个通知渠道：凭据只说有没有，host 是接收地址的主机名。 */
 export interface NotifyChannel { enabled: boolean; saved: boolean; config: Record<string, string>; secrets_set: string[]; host: string; last?: { at: number; error: string } }
 export interface NotifyConfig { lang: string; off: string[]; events: string[]; channels: Record<string, NotifyChannel> }
@@ -402,6 +409,10 @@ export const api = {
   oidcProviders: () => call<OIDCProvider[] | null>("GET", V + "/admin/oidc"),
   setOIDCProviders: (list: OIDCProvider[]) => call<unknown>("PUT", V + "/admin/oidc", list),
   offlineConfig: () => call<OfflineConfig>("GET", V + "/admin/offline"),
+  schedules: () => call<{ items: Schedule[] }>("GET", V + "/admin/schedules"),
+  saveSchedule: (id: number, v: ScheduleInput) => call<{ items: Schedule[] }>(id ? "PUT" : "POST", V + "/admin/schedules" + (id ? "/" + id : ""), v),
+  deleteSchedule: (id: number) => call<{ items: Schedule[] }>("DELETE", V + "/admin/schedules/" + id),
+  runSchedule: (id: number) => call<{ items: Schedule[] }>("POST", V + "/admin/schedules/" + id + "/run"),
   notifyConfig: () => call<NotifyConfig>("GET", V + "/admin/notify"),
   setNotify: (v: { lang: string; off: string[] }) => call<NotifyConfig>("PUT", V + "/admin/notify", v),
   saveNotifyChannel: (name: string, v: NotifyInput) => call<NotifyConfig>("PUT", V + "/admin/notify/" + name, v),

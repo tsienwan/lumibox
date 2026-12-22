@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import {
-  ChevronRight, ChevronsUpDown, Ellipsis, FolderCog, FolderOpen, HardDrive, ListChecks, LogIn, LogOut, ScrollText, Settings as SettingsIcon, Share2, ShieldCheck, Trash2, UserRound, Users as UsersIcon,
+  CalendarClock, ChevronRight, ChevronsUpDown, Ellipsis, FolderCog, FolderOpen, HardDrive, ListChecks, LogIn, LogOut, ScrollText, Settings as SettingsIcon, Share2, ShieldCheck, Trash2, UserRound, Users as UsersIcon,
 } from "lucide-react";
 import { api, logoURL, type Boot } from "./api";
 import { languages, langMode, setLang, useT, type LangMode } from "./i18n";
@@ -20,6 +20,7 @@ const Storages = lazy(() => import("./pages/Storages").then((m) => ({ default: m
 const Users = lazy(() => import("./pages/Users").then((m) => ({ default: m.Users })));
 const Rules = lazy(() => import("./pages/Rules").then((m) => ({ default: m.Rules })));
 const Metas = lazy(() => import("./pages/Metas").then((m) => ({ default: m.Metas })));
+const Schedules = lazy(() => import("./pages/Schedules").then((m) => ({ default: m.Schedules })));
 const Activity = lazy(() => import("./pages/Activity").then((m) => ({ default: m.Activity })));
 const Settings = lazy(() => import("./pages/Settings").then((m) => ({ default: m.Settings })));
 const ShareView = lazy(() => import("./pages/ShareView").then((m) => ({ default: m.ShareView })));
@@ -133,6 +134,7 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
     { to: "/@admin/users", icon: <UsersIcon />, label: t("用户") },
     { to: "/@admin/rules", icon: <ShieldCheck />, label: t("权限") },
     { to: "/@admin/metas", icon: <FolderCog />, label: t("目录设置") },
+    { to: "/@admin/schedules", icon: <CalendarClock />, label: t("定时任务") },
     { to: "/@admin/activity", icon: <ScrollText />, label: t("操作记录") },
   ];
   const inAdmin = loc.pathname.startsWith("/@admin");
@@ -207,6 +209,7 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
           <Route path="/@admin/users" element={needAdmin(<Users />)} />
           <Route path="/@admin/rules" element={needAdmin(<Rules />)} />
           <Route path="/@admin/metas" element={needAdmin(<Metas />)} />
+          <Route path="/@admin/schedules" element={needAdmin(<Schedules />)} />
           <Route path="/@admin/activity" element={needAdmin(<Activity />)} />
           <Route path="/@admin/*" element={<Navigate to="/@admin/storages" replace />} />
           <Route path="*" element={<Files guest={!user} admin={user?.role === "admin"} />} />

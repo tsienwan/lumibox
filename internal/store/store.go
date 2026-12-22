@@ -315,6 +315,33 @@ var migrations = []string{
 		detail    TEXT    NOT NULL DEFAULT ''
 	);
 	CREATE INDEX events_at ON events(at);`,
+
+	// 15：定时任务。sync_files 记单向同步上次复制时源文件的样子，用来判断有没有变。
+	`CREATE TABLE schedules (
+		id          INTEGER PRIMARY KEY AUTOINCREMENT,
+		kind        TEXT    NOT NULL,
+		spec        TEXT    NOT NULL,
+		params      TEXT    NOT NULL DEFAULT '{}',
+		enabled     INTEGER NOT NULL DEFAULT 1,
+		created_by  INTEGER NOT NULL,
+		created_at  INTEGER NOT NULL,
+		updated_at  INTEGER NOT NULL,
+		last_at     INTEGER NOT NULL DEFAULT 0,
+		last_task   INTEGER NOT NULL DEFAULT 0,
+		last_state  TEXT    NOT NULL DEFAULT '',
+		last_end    INTEGER NOT NULL DEFAULT 0,
+		last_error  TEXT    NOT NULL DEFAULT '',
+		last_result TEXT    NOT NULL DEFAULT '',
+		skipped_at  INTEGER NOT NULL DEFAULT 0,
+		state       TEXT    NOT NULL DEFAULT ''
+	);
+	CREATE TABLE sync_files (
+		schedule_id INTEGER NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+		path        TEXT    NOT NULL,
+		size        INTEGER NOT NULL,
+		mtime       INTEGER NOT NULL,
+		PRIMARY KEY (schedule_id, path)
+	) WITHOUT ROWID;`,
 }
 
 // Open 打开（必要时创建）数据库并执行未执行过的迁移；要改结构时先留一份快照（见 snapshot.go）。
