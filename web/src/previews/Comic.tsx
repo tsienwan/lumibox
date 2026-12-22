@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeftRight, BookOpen, ChevronLeft, ChevronRight, LoaderCircle, RectangleVertical, Rows3 } from "lucide-react";
 import { useT, t as tr } from "../i18n";
+import { comicURL } from "../api";
 import { useNarrow } from "../components/ui";
 import { Failed, Loading } from "./common";
 import { useOwnArrows } from "./host";
@@ -58,7 +59,7 @@ async function stream(url: string, signal: AbortSignal, each: (name: string, bod
   }
 }
 
-export default function Comic({ item, path, dir, url, downloadURL, pagesURL, progress }: PreviewProps) {
+export default function Comic({ item, path, dir, url, downloadURL, inFiles, progress }: PreviewProps) {
   const t = useT();
   const narrow = useNarrow();
   const [set, setSet] = useStored<{ mode: Mode; rtl: Record<string, boolean> }>("lumibox.comic", { mode: "single", rtl: {} });
@@ -91,11 +92,11 @@ export default function Comic({ item, path, dir, url, downloadURL, pagesURL, pro
         setPages(list.map((e) => ({ name: e.name, blob: () => z.read(e).then((b) => blobOf(e.name, b)) })));
       } catch (e) {
         if (!(e instanceof NotZip)) throw e;
-        if (!pagesURL) throw new Error(t("这种格式要下载后才能看"));
+        if (!inFiles) throw new Error(t("这种格式要下载后才能看"));
         const got: Page[] = [];
         let timer = 0;
         const show = () => { timer = 0; setPages([...got].sort((a, b) => natural(a.name, b.name))); };
-        await stream(pagesURL, ac.signal, (name, body) => {
+        await stream(comicURL(path), ac.signal, (name, body) => {
           if (isInfo(name)) { void body.text().then((x) => setAuto(rtlOf(x))); return; }
           got.push({ name, blob: async () => body });
           if (!timer) timer = window.setTimeout(show, got.length < 4 ? 0 : 300);

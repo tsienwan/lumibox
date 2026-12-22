@@ -2051,4 +2051,10 @@ export default {
   "没有读完整": "The file wasn't received completely",
   "章节": "Chapters",
   "阅读设置": "Reading settings",
+  "停止播放": "Stop playing",
+  "打开播放页：歌词和播放列表": "Open the player: lyrics and playlist",
+  "放不了：{name}": "Couldn't play {name}",
+  "正在播放": "Now playing",
+  "随机播放": "Shuffle",
+  "顺序播放，放完停": "Play in order, then stop",
 } as Record<string, string>;

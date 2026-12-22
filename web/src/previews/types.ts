@@ -27,8 +27,8 @@ export interface PreviewProps {
   progress: { get(path: string): Promise<number | null>; set(path: string, seconds: number): void };
   /** 网盘转码好的其他清晰度（只有文件页提供；分享页、压缩包里的文件没有） */
   qualities?: () => Promise<VideoQuality[]>;
-  /** 只能从头顺序读的漫画压缩包（CBR 之类），由服务器依次发来每一页的地址（只有文件页提供） */
-  pagesURL?: string;
+  /** 文件页里的文件：不是压缩包里、分享里的，能用要登录才有的接口 */
+  inFiles?: boolean;
   /** siblings 已经按要看的顺序排好了（照片视图），不要再按名字排 */
   ordered?: boolean;
   /** 读拍摄信息（压缩包里的文件没有） */

@@ -359,7 +359,7 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 .lb-drop svg { width: 36px; height: 36px; }
 
 /* 上传面板：浮在页面上的独立卡片（不透明背景、明显的阴影），和文件列表的边框分开。 */
-.uploads { position: fixed; right: 24px; bottom: 24px; z-index: 40; width: min(380px, calc(100vw - 32px)); max-height: 50vh; display: flex; flex-direction: column; overflow: hidden;
+.uploads { position: fixed; right: 24px; bottom: calc(24px + var(--mp, 0px)); z-index: 40; width: min(380px, calc(100vw - 32px)); max-height: 50vh; display: flex; flex-direction: column; overflow: hidden;
   border-radius: 18px; border: 1px solid var(--glass-edge); background: var(--popover); box-shadow: 0 12px 40px rgb(0 0 0 / 0.35), 0 2px 6px rgb(0 0 0 / 0.2); animation: pop 0.25s var(--ease) both; }
 .uploads-head { position: relative; display: flex; align-items: center; gap: 10px; padding: 10px 8px 10px 12px; }
 .uploads:not(.min) .uploads-head { border-bottom: 1px solid var(--border); }
@@ -538,7 +538,7 @@ h1, h2, h3 { letter-spacing: -0.02em; }
   .lb-filehead .c-time, .lb-file-row .c-time { display: none; }
   .form-grid { grid-template-columns: 1fr; }
   /* 手机上贴在底部导航栏上面、占满整个宽度（像音乐 App 的迷你播放条），盖住文件列表的底边，不和它的边框错开叠在一起。 */
-  .uploads { left: 0; right: 0; width: auto; bottom: calc(62px + env(safe-area-inset-bottom)); max-height: 45vh; border-radius: 18px 18px 0 0;
+  .uploads { left: 0; right: 0; width: auto; bottom: calc(62px + var(--mp, 0px) + env(safe-area-inset-bottom)); max-height: 45vh; border-radius: 18px 18px 0 0;
     border-width: 1px 0 0; box-shadow: 0 -8px 28px rgb(0 0 0 / 0.3); animation: sheet-up 0.25s var(--ease) both; }
   .uploads-head { padding: 10px 10px 10px 16px; }
   .up-item { padding-left: 18px; padding-right: 18px; }
@@ -1264,7 +1264,7 @@ img.site-logo { display: block; flex: none; object-fit: contain; }
 .m-tile .check { opacity: 1; }
 
 /* ---- 悬浮的“新建 / 上传”按钮 ---- */
-.m-fab { position: fixed; z-index: 15; right: max(18px, env(safe-area-inset-right)); bottom: calc(76px + env(safe-area-inset-bottom));
+.m-fab { position: fixed; z-index: 15; right: max(18px, env(safe-area-inset-right)); bottom: calc(76px + var(--mp, 0px) + env(safe-area-inset-bottom));
   width: 56px; height: 56px; border-radius: 18px; border: 0; display: grid; place-items: center; cursor: pointer;
   background: var(--primary, var(--accent)); color: #fff; box-shadow: 0 8px 24px color-mix(in srgb, var(--accent) 35%, transparent), 0 2px 6px rgba(0, 0, 0, 0.25);
   -webkit-tap-highlight-color: transparent; transition: transform 0.12s var(--ease); }
@@ -1459,4 +1459,35 @@ button.rep-row { cursor: pointer; }
   .ph-knob { pointer-events: auto; right: 0; width: 30px; height: 46px; margin-top: -23px; border-radius: 23px 0 0 23px; background: var(--glass-strong); border: 1px solid var(--glass-edge); border-right: 0; box-shadow: var(--shadow); }
   .ph-knob::before { content: ""; position: absolute; left: 11px; top: 15px; width: 10px; height: 14px; border: solid var(--text-3); border-width: 2px 0; }
   .ph-rail.drag .ph-knob b { right: calc(100% + 58px); }
+}
+
+/* ---------- 底部的小播放条 ---------- */
+:root:has(.mp) { --mp: 64px; }
+.mp { position: relative; z-index: 2; flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 16px; height: 64px; padding: 0 28px; background: var(--glass-strong); border-top: 1px solid var(--border); }
+.mp-info { display: flex; align-items: center; gap: 12px; min-width: 0; width: fit-content; max-width: 100%; padding: 5px 12px 5px 5px; border: 0; border-radius: 12px; background: transparent; color: inherit; font: inherit; text-align: left; }
+button.mp-info { cursor: pointer; }
+button.mp-info:hover { background: var(--hover); }
+.mp-cover { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 9px; overflow: hidden; background: var(--accent-soft); color: var(--accent); }
+.mp-cover img { width: 100%; height: 100%; object-fit: cover; }
+.mp-cover svg { width: 18px; height: 18px; }
+.mp-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.35; }
+.mp-text b { font-size: 13.5px; font-weight: 600; }
+.mp-text .muted { font-size: 12px; }
+.mp-ctl, .mp-end { display: flex; align-items: center; gap: 8px; }
+.mp-end { justify-content: flex-end; }
+.mp-time { font-size: 12px; margin-right: 4px; white-space: nowrap; }
+/* 进度就是上边那条线，指上去变粗，可以拖 */
+.mp-seek { position: absolute; left: 0; right: 0; top: -8px; width: 100%; height: 15px; margin: 0; background: transparent; appearance: none; -webkit-appearance: none; cursor: pointer; }
+.mp-seek::-webkit-slider-runnable-track { height: 2px; background: linear-gradient(to right, var(--accent) var(--at), transparent var(--at)); }
+.mp-seek::-moz-range-track { height: 2px; background: linear-gradient(to right, var(--accent) var(--at), transparent var(--at)); }
+.mp-seek:hover::-webkit-slider-runnable-track, .mp-seek:focus-visible::-webkit-slider-runnable-track { height: 4px; }
+.mp-seek::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; margin-top: -4px; border-radius: 50%; background: var(--accent); opacity: 0; }
+.mp-seek::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: var(--accent); opacity: 0; }
+.mp-seek:hover::-webkit-slider-thumb, .mp-seek:focus-visible::-webkit-slider-thumb { opacity: 1; }
+.mp-seek:hover::-moz-range-thumb, .mp-seek:focus-visible::-moz-range-thumb { opacity: 1; }
+@media (max-width: 860px) {
+  .mp { grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; padding: 0 10px 0 8px; }
+  .mp-prev, .mp-time { display: none; }
+  .mp-end { gap: 2px; }
+  .mp-ctl { gap: 4px; }
 }

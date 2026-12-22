@@ -6,7 +6,7 @@ import {
   ChartPie, CopyMinus, ImagePlus, Images, Inbox, Info, ListChecks, Scissors, Settings2, Trash2, Upload, UploadCloud,
 } from "lucide-react";
 import { DetailsDialog } from "./files/DetailsDialog";
-import { api, archiveURL, comicURL, hasThumb, saveContent, signedURL, thumbURL, type ApiError, type Item, type ListReply, type SearchHit } from "../api";
+import { api, archiveURL, hasThumb, saveContent, signedURL, thumbURL, type ApiError, type Item, type ListReply, type SearchHit } from "../api";
 import { useT } from "../i18n";
 import { FileIcon } from "../fileicon";
 import { isArchive, join, parentOf, pathFromURL, urlFromPath } from "../paths";
@@ -19,6 +19,7 @@ import { useVaultIdle } from "./files/vault";
 import { UsageDialog } from "./files/UsageDialog";
 import { DupsDialog } from "./files/DupsDialog";
 import { PhotosView } from "./files/PhotosView";
+import { stopIn } from "../player";
 import { DRAG_TYPE, setClip, useClip } from "./files/clipboard";
 import { ArchiveView } from "./files/ArchiveView";
 import { canPickFolder, collectDrop, fromDirInput, useUploadsContext, type PendingFile } from "./files/uploads";
@@ -108,7 +109,14 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
   useEffect(() => { setSel(new Set()); setPicking(false); anchor.current = -1; setData(null); setError(null); setSearch(null); setPreview(null); refresh(); }, [refresh]);
 
   // 加密库锁上了：收起所有能看到内容的东西（列表、预览、对话框、搜索结果），换成解锁框。
+  const vaultRoot = useRef<string | undefined>(undefined);
+  vaultRoot.current = data?.vault?.path ?? vaultRoot.current;
+  const quiet = useCallback(() => { if (vaultRoot.current) stopIn(vaultRoot.current); }, []);
+  // 库里的音乐只在库里放：离开之后没有页面盯着它什么时候锁上。
+  useEffect(() => { const v = vaultRoot.current; if (v && path !== v && !path.startsWith(v + "/")) quiet(); }, [path]);
+  useEffect(() => quiet, []);
   const vaultLocked = useCallback(() => {
+    quiet();
     reqSeq.current++;
     setPreview(null); setArcPreview(null); setDialog(null); setCtx(null); setSearch(null); setSel(new Set());
     setData(null); setError({ msg: "", code: "vault_locked", status: 403 });
@@ -763,7 +771,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
             thumbOf={(name) => { const it = byName.get(name); return it ? thumbOf(it) : undefined; }}
             canWrite={writable} save={writable ? async (blob) => { await saveContent(join(path, pvItem.name), blob); refresh(true); } : undefined}
             progress={progress} open={(name) => { const it = byName.get(name); if (it) open(it); }}
-            photo={() => api.photo(join(path, pvItem.name))} pagesURL={comicURL(join(path, pvItem.name))}
+            photo={() => api.photo(join(path, pvItem.name))} inFiles
             qualities={() => api.videoStreams(join(path, pvItem.name)).then((r) => r.streams ?? [], () => [])}
             onClose={() => setPreview(null)} />
         </Suspense>
