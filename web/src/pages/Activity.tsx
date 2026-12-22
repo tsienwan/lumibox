@@ -1,6 +1,7 @@
 // 操作记录：谁在什么时候从哪里做了什么，只有管理员能看（见 gateway/activity.go）。
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, CircleAlert, FileText, HardDrive, History, KeyRound, ListChecks, ScrollText, Search, Settings as SettingsIcon, Share2, UsersRound } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
 import { api, type ActivityEvent, type AdminUser } from "../api";
 import { useT } from "../i18n";
 import { DaysDialog } from "../components/DaysDialog";
@@ -47,12 +48,13 @@ const details = (t: T): Record<string, Record<string, string>> => ({
   },
   "user.update": { password: t("重设了密码") },
   "user.rule_save": { allow: t("允许"), deny: t("禁止") }, "user.rule_delete": { allow: t("允许"), deny: t("禁止") },
+  "setting.save": { webhook: "Webhook", telegram: "Telegram", feishu: t("飞书"), email: t("邮件") },
   "storage.update": { enabled: t("启用"), disabled: t("停用") },
 });
 
 const sections = (t: T): Record<string, string> => ({
   site: t("站点"), logo: t("站点标志"), guest: t("访客"), login: t("登录有效期"), links: t("签名链接"), tasks: t("任务并发"), index: t("搜索索引"),
-  trash: t("回收站保留时间"), activity: t("操作记录保留时间"), oidc: t("单点登录"), offline: t("离线下载"), update: t("升级方式"),
+  notify: t("通知"), trash: t("回收站保留时间"), activity: t("操作记录保留时间"), oidc: t("单点登录"), offline: t("离线下载"), update: t("升级方式"),
 });
 
 /** 对象是哪些：一个写名字，多个写第一个和总数。 */
@@ -83,7 +85,8 @@ export function Activity() {
   const [days, setDays] = useState(0);
   const [err, setErr] = useState("");
   const [q, setQ] = useState("");
-  const [group, setGroup] = useState("");
+  const [params] = useSearchParams();
+  const [group, setGroup] = useState(params.get("g") ?? ""); // 通知里的链接会带上类别
   const [user, setUser] = useState("");
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [dialog, setDialog] = useState<"days" | ActivityEvent | null>(null);

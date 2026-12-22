@@ -115,6 +115,10 @@ export interface MetaRecord {
 
 export interface GuestSettings { enabled: boolean; root: string }
 export interface LinkSettings { ttl_hours: number }
+/** 一个通知渠道：凭据只说有没有，host 是接收地址的主机名。 */
+export interface NotifyChannel { enabled: boolean; saved: boolean; config: Record<string, string>; secrets_set: string[]; host: string; last?: { at: number; error: string } }
+export interface NotifyConfig { lang: string; off: string[]; events: string[]; channels: Record<string, NotifyChannel> }
+export interface NotifyInput { enabled: boolean; config: Record<string, string> }
 export interface TaskSettings { transfer_workers: number; offline_workers: number; decompress_workers: number }
 export interface IndexSettings { auto_sync: boolean }
 /** 登录有效期（分钟），0 表示不限制。 */
@@ -398,6 +402,11 @@ export const api = {
   oidcProviders: () => call<OIDCProvider[] | null>("GET", V + "/admin/oidc"),
   setOIDCProviders: (list: OIDCProvider[]) => call<unknown>("PUT", V + "/admin/oidc", list),
   offlineConfig: () => call<OfflineConfig>("GET", V + "/admin/offline"),
+  notifyConfig: () => call<NotifyConfig>("GET", V + "/admin/notify"),
+  setNotify: (v: { lang: string; off: string[] }) => call<NotifyConfig>("PUT", V + "/admin/notify", v),
+  saveNotifyChannel: (name: string, v: NotifyInput) => call<NotifyConfig>("PUT", V + "/admin/notify/" + name, v),
+  removeNotifyChannel: (name: string) => call<NotifyConfig>("DELETE", V + "/admin/notify/" + name),
+  testNotifyChannel: (name: string, v: NotifyInput) => call<unknown>("POST", V + "/admin/notify/" + name + "/test", v),
   setOfflineConfig: (c: OfflineInput) => call<unknown>("PUT", V + "/admin/offline", c),
   indexInfo: () => call<{ count: number }>("GET", V + "/admin/index"),
   buildIndex: (paths: string[], ignore: string[], depth: number) => call<{ task: number }>("POST", V + "/admin/index/build", { paths, ignore, depth }),

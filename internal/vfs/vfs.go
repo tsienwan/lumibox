@@ -222,6 +222,9 @@ func (mt *Mount) status() (string, string) {
 				return StatusError, err.Error()
 			}
 		}
+		if p := mt.probe.Load(); p != nil {
+			return StatusError, *p
+		}
 	}
 	return mt.Status, mt.Error
 }

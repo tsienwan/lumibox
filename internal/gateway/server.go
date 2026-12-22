@@ -32,6 +32,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/httpsec"
 	"github.com/tsienwan/lumibox/internal/linksign"
 	"github.com/tsienwan/lumibox/internal/meta"
+	"github.com/tsienwan/lumibox/internal/notify"
 	"github.com/tsienwan/lumibox/internal/offline"
 	"github.com/tsienwan/lumibox/internal/search"
 	"github.com/tsienwan/lumibox/internal/secrets"
@@ -72,8 +73,9 @@ type Deps struct {
 	Tasks    *task.Manager
 	Transfer *transfer.Service
 	Search   *search.Index
-	Trash    *trash.Store    // 为空时按数据库和存储自己建一个
-	Activity *activity.Store // 为空时按数据库自己建一个
+	Trash    *trash.Store     // 为空时按数据库和存储自己建一个
+	Activity *activity.Store  // 为空时按数据库自己建一个
+	Notify   *notify.Notifier // 为空时自己建一个
 	Secrets  *secrets.Store
 	Log      *slog.Logger
 	Static   fs.FS
@@ -130,6 +132,11 @@ func New(cfg Config, d Deps) *Server {
 		s.Activity = activity.New(d.DB, d.Log)
 	}
 	s.Activity.Days = func() int { return d.Settings.Activity().Days }
+	if s.Notify == nil {
+		s.Notify = notify.New(context.Background(), d.Settings, d.Secrets, cfg.PublicURL, d.Log)
+	}
+	d.Auth.OnLocked = s.notifyLocked
+	d.Tasks.OnDone = s.notifyTask
 	d.Tasks.Register(kindTrash, 1, s.runEmptyTrash)
 	s.dav = &dav.Server{Auth: d.Auth, Access: d.Access, FS: d.FS, Meta: d.Meta, ClientIP: s.clientIP, OnChange: s.changed,
 		Record: func(e activity.Event) { s.Activity.Add(e) },
@@ -277,6 +284,11 @@ func (s *Server) routes() {
 	m.HandleFunc("DELETE /api/v1/admin/storages/{id}", s.api(s.logged("storage.delete", s.handleDeleteStorage), adminOnly))
 	m.HandleFunc("GET /api/v1/admin/settings/{section}", s.apiT(s.handleGetSection, adminOnly, settingsToken))
 	m.HandleFunc("PUT /api/v1/admin/settings/{section}", s.apiT(s.logged("setting.save", s.handleSetSection), adminOnly, settingsToken))
+	m.HandleFunc("GET /api/v1/admin/notify", s.api(s.handleGetNotify, adminOnly))
+	m.HandleFunc("PUT /api/v1/admin/notify", s.api(s.logged("setting.save", s.handleSetNotify), adminOnly))
+	m.HandleFunc("PUT /api/v1/admin/notify/{channel}", s.api(s.logged("setting.save", s.handleSaveNotifyChannel), adminOnly))
+	m.HandleFunc("DELETE /api/v1/admin/notify/{channel}", s.api(s.logged("setting.save", s.handleDeleteNotifyChannel), adminOnly))
+	m.HandleFunc("POST /api/v1/admin/notify/{channel}/test", s.api(s.handleTestNotify, adminOnly))
 	m.HandleFunc("GET /api/v1/admin/oidc", s.api(s.handleGetOIDC, adminOnly))
 	m.HandleFunc("PUT /api/v1/admin/oidc", s.api(s.logged("setting.save", s.handleSetOIDC), adminOnly))
 	m.HandleFunc("GET /api/v1/admin/offline", s.api(s.handleGetOffline, adminOnly))

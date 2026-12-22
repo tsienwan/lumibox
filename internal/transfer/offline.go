@@ -152,6 +152,8 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 			continue
 		}
 		h.AddDone(1, 0)
+		top, _, _ := strings.Cut(strings.TrimPrefix(rel, "/"), "/")
+		h.SetResult(top) // 下载到的文件，或者装着它们的目录
 	}
 	cleanup()
 	return nil

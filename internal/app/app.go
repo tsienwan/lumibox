@@ -24,6 +24,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/gateway"
 	"github.com/tsienwan/lumibox/internal/linksign"
 	"github.com/tsienwan/lumibox/internal/meta"
+	"github.com/tsienwan/lumibox/internal/notify"
 	"github.com/tsienwan/lumibox/internal/search"
 	"github.com/tsienwan/lumibox/internal/secrets"
 	"github.com/tsienwan/lumibox/internal/settings"
@@ -176,11 +177,13 @@ func Run(cfg Config, static fs.FS) error {
 		},
 	})
 	go updater.Run(ctx)
+	notes := notify.New(ctx, st, sec, cfg.PublicURL, log)
 	srv := gateway.New(gateway.Config{PublicURL: cfg.PublicURL, AltOrigins: altOrigins, TrustedProxies: proxies, Dev: cfg.Dev, Version: cfg.Version, DataDir: cfg.DataDir},
 		gateway.Deps{DB: db, Auth: au, Access: acc, FS: fsys, Settings: st, Meta: metas, Signer: signer, Shares: share.New(db),
-			Tasks: tasks, Transfer: xfer, Search: idx, Secrets: sec, Log: log, Static: static, Updater: updater})
+			Tasks: tasks, Transfer: xfer, Search: idx, Secrets: sec, Log: log, Static: static, Updater: updater, Notify: notes})
 	go srv.Trash.Run(ctx)
 	go srv.Activity.Run(ctx)
+	go srv.WatchStorages(ctx)
 	tc := st.Tasks()
 	xfer.Register(tasks, tc.TransferWorkers)
 	xfer.RegisterDecompress(tasks, tc.DecompressWorkers)

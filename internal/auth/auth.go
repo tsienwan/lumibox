@@ -87,6 +87,9 @@ type Service struct {
 	oidcStates map[string]*oidcState
 
 	policy atomic.Pointer[Policy] // 会话有效期，见 session.go
+
+	// OnLocked 在一个地址连着失败、被暂停之后调用。启动时设置。
+	OnLocked func(ip string)
 }
 
 type failCount struct {
@@ -235,7 +238,20 @@ func (s *Service) Allowed(ip string) bool { return !s.limited(ip) }
 // NoteFailure 记一次失败的尝试。
 func (s *Service) NoteFailure(ip string) { s.fail(ip) }
 
+// 连着失败几次后暂停多久。
+const (
+	MaxFails = 5
+	LockFor  = 5 * time.Minute
+)
+
 func (s *Service) fail(ip string) {
+	if s.countFail(ip) && s.OnLocked != nil {
+		s.OnLocked(ip)
+	}
+}
+
+// countFail 记一次失败，返回这个地址是不是刚好被暂停了。
+func (s *Service) countFail(ip string) (locked bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
@@ -246,9 +262,10 @@ func (s *Service) fail(ip string) {
 	}
 	f.n++
 	f.last = now
-	if f.n >= 5 {
-		f.until = now.Add(5 * time.Minute)
+	if f.n >= MaxFails {
+		f.until = now.Add(LockFor)
 		f.n = 0
+		locked = true
 	}
 	if len(s.fails) > 10000 { // 防止被大量地址撑爆内存
 		for k, v := range s.fails {
@@ -257,6 +274,7 @@ func (s *Service) fail(ip string) {
 			}
 		}
 	}
+	return locked
 }
 
 func randToken(n int) string {

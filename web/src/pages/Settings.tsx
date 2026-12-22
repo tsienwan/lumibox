@@ -3,7 +3,7 @@ import { Select } from "../components/Select";
 import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
-  ArchiveRestore, Bot, CircleAlert, Clock, CircleArrowUp, CircleCheck, ExternalLink, LoaderCircle, RefreshCw, CloudDownload, Database, Eye, FileArchive, Globe, ImageUp, Languages, Link2, ListChecks, LogIn, Palette, Plus, RotateCcw, Save, Search, ShieldCheck, Trash2, UploadCloud, UserRound, X,
+  ArchiveRestore, Bell, Bot, CircleAlert, Clock, CircleArrowUp, CircleCheck, ExternalLink, LoaderCircle, RefreshCw, CloudDownload, Database, Eye, FileArchive, Globe, ImageUp, Languages, Link2, ListChecks, LogIn, Palette, Plus, RotateCcw, Search, ShieldCheck, Trash2, UploadCloud, UserRound, X,
 } from "lucide-react";
 import {
   api, downloadBackup, type Field, type GuestSettings, type IndexSettings, type LinkSettings, type LoginSettings, type OIDCProvider, type OfflineConfig, type Site, type TaskSettings, type UpdateStatus,
@@ -12,9 +12,11 @@ import { t, useT } from "../i18n";
 import { Confirm, CopyField, Empty, PageHead, Pills, SiteLogo, SwitchRow, fmtSize, fmtTime, toast, toastErr } from "../components/ui";
 import { taskToast } from "./files/dialogs";
 import { AccountPane, type AccountSec } from "./Account";
+import { NotifySection } from "./Notify";
+import { Card, SaveBtn } from "../components/SettingsCard";
 import type { Boot } from "../api";
 
-type SiteSec = "site" | "look" | "guest" | "login" | "links" | "tasks" | "oidc" | "offline" | "index" | "backup" | "update";
+type SiteSec = "site" | "look" | "guest" | "login" | "links" | "tasks" | "oidc" | "offline" | "notify" | "index" | "backup" | "update";
 type Sec = AccountSec | SiteSec;
 
 export function Settings({ boot, onSaved }: { boot: Boot; onSaved: () => void }) {
@@ -37,6 +39,7 @@ export function Settings({ boot, onSaved }: { boot: Boot; onSaved: () => void })
     { v: "tasks", label: t("任务并发"), icon: <ListChecks /> },
     { v: "oidc", label: t("单点登录"), icon: <LogIn /> },
     { v: "offline", label: t("离线下载"), icon: <CloudDownload /> },
+    { v: "notify", label: t("通知"), icon: <Bell /> },
     { v: "index", label: t("搜索索引"), icon: <Search /> },
     { v: "backup", label: t("备份与还原"), icon: <ArchiveRestore /> },
     { v: "update", label: t("更新"), icon: <CircleArrowUp /> },
@@ -70,6 +73,7 @@ export function Settings({ boot, onSaved }: { boot: Boot; onSaved: () => void })
             {cur === "tasks" && <TasksSection />}
             {cur === "oidc" && <OidcSection origins={boot.origins ?? [location.origin]} onSaved={onSaved} />}
             {cur === "offline" && <OfflineSection />}
+            {cur === "notify" && <NotifySection />}
             {cur === "index" && <IndexSection />}
             {cur === "backup" && <BackupSection />}
             {cur === "update" && <UpdateSection />}
@@ -77,16 +81,6 @@ export function Settings({ boot, onSaved }: { boot: Boot; onSaved: () => void })
         </div>
       </div>
     </>
-  );
-}
-
-function Card({ title, children, foot }: { title: string; children: ReactNode; foot?: ReactNode }) {
-  return (
-    <section className="glass" aria-label={title}>
-      <div className="card-head"><h2>{title}</h2></div>
-      <div className="card-body col" style={{ gap: 18 }}>{children}</div>
-      {foot && <div className="card-foot">{foot}</div>}
-    </section>
   );
 }
 
@@ -106,11 +100,6 @@ function useSection<T>(load: () => Promise<T>, store: (v: T) => Promise<T | unkn
     } catch (e) { toastErr(e); } finally { setBusy(false); }
   };
   return [v, setV, busy, save] as const;
-}
-
-function SaveBtn({ busy, onClick, disabled }: { busy: boolean; onClick: () => void; disabled?: boolean }) {
-  const t = useT();
-  return <button className="btn primary" onClick={onClick} disabled={busy || disabled}><Save />{t("保存")}</button>;
 }
 
 /** 把选的图片等比缩到边长不超过 512 的 PNG 再上传（服务器还会再缩一次、重新编码）。 */

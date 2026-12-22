@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/tsienwan/lumibox/internal/driver"
@@ -37,6 +38,7 @@ type Mount struct {
 	Info     driver.Info
 	Driver   driver.Driver
 	Status   string
+	probe    atomic.Pointer[string] // 主动检查时发现连不上的原因，见 watch.go
 	Error    string
 	CacheTTL time.Duration
 	Trash    string // 回收站设置：TrashDefault、TrashOn 或 TrashOff

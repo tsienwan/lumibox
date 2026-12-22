@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -62,6 +63,22 @@ type Activity struct {
 	Days int `json:"days"` // 保留多少天，0 表示一直留着
 }
 
+// Notify 是通知的设置。渠道的凭据在凭据库里。
+type Notify struct {
+	Lang     string                   `json:"lang"` // 通知用哪种语言写
+	Off      []string                 `json:"off"`  // 不要的事件；新增的事件默认会发
+	Channels map[string]NotifyChannel `json:"channels"`
+}
+
+// NotifyChannel 是一个通知渠道里不保密的配置。
+type NotifyChannel struct {
+	Enabled bool              `json:"enabled"`
+	Config  map[string]string `json:"config"`
+}
+
+// Muted 报告这种事件是不是关掉了。
+func (n Notify) Muted(event string) bool { return slices.Contains(n.Off, event) }
+
 // Offline 是离线下载的设置。各工具的配置另存（凭据进凭据库）。
 type Offline struct {
 	Default string                     `json:"default"`
@@ -99,6 +116,8 @@ type Store struct {
 	mu  sync.RWMutex
 	raw map[string]json.RawMessage
 	rev int64
+
+	notifyMu sync.Mutex // 通知设置是读出来改一部分再写回
 }
 
 // New 读取设置。
@@ -295,6 +314,38 @@ func (s *Store) SetActivity(v Activity) error {
 		return errors.New("保留天数要在 0 到 3650 之间，0 表示不自动清理")
 	}
 	return s.set("activity", v)
+}
+
+// Notify 返回通知设置。
+func (s *Store) Notify() Notify {
+	v := Notify{Lang: "zh-CN"}
+	s.get("notify", &v)
+	if v.Channels == nil {
+		v.Channels = map[string]NotifyChannel{}
+	}
+	return v
+}
+
+// SetNotify 保存通知的语言和不要的事件，不动渠道。
+func (s *Store) SetNotify(lang string, off []string) error {
+	s.notifyMu.Lock()
+	defer s.notifyMu.Unlock()
+	v := s.Notify()
+	v.Lang, v.Off = lang, off
+	return s.set("notify", v)
+}
+
+// SetNotifyChannel 保存一个通知渠道；c 为空表示删掉。
+func (s *Store) SetNotifyChannel(name string, c *NotifyChannel) error {
+	s.notifyMu.Lock()
+	defer s.notifyMu.Unlock()
+	v := s.Notify()
+	if c == nil {
+		delete(v.Channels, name)
+	} else {
+		v.Channels[name] = *c
+	}
+	return s.set("notify", v)
 }
 
 // Offline 返回离线下载设置。
