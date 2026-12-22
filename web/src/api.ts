@@ -66,7 +66,10 @@ export interface Me {
   oidc_links: string[] | null; providers: Provider[] | null;
 }
 
-export type SettingsSection = "guest" | "links" | "login" | "tasks" | "index" | "trash";
+/** 一条操作记录。targets 最多 50 个，n 是实际的个数；detail 按动作解释（新名字、目标目录、失败原因等）。 */
+export interface ActivityEvent { id: number; at: number; user_id: number; user: string; via: string; client: string; ip: string; action: string; targets: string[]; n: number; detail: string }
+
+export type SettingsSection = "guest" | "links" | "login" | "tasks" | "index" | "trash" | "activity";
 export type Conflict = "skip" | "overwrite" | "rename";
 export interface ArchiveEntry { path: string; size: number; mtime: string; is_dir: boolean }
 export interface SearchHit { path: string; name: string; is_dir: boolean; size: number; mtime: string }
@@ -388,6 +391,8 @@ export const api = {
   // ---- 管理：设置 ----
   site: () => call<Site>("GET", V + "/admin/settings/site"),
   setSite: (s: Site) => call<Site>("PUT", V + "/admin/settings/site", s),
+  activity: (f: { q?: string; group?: string; user?: string; before?: number }) =>
+    call<{ items: ActivityEvent[]; next: number; days: number }>("GET", V + "/admin/activity?" + q(Object.fromEntries(Object.entries(f).filter(([, v]) => v).map(([k, v]) => [k, String(v)])))),
   getSettings: <T,>(section: SettingsSection) => call<T>("GET", V + "/admin/settings/" + section),
   putSettings: <T,>(section: SettingsSection, v: T) => call<T>("PUT", V + "/admin/settings/" + section, v),
   oidcProviders: () => call<OIDCProvider[] | null>("GET", V + "/admin/oidc"),

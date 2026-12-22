@@ -6,7 +6,8 @@ import { useT } from "../i18n";
 import { FileIcon } from "../fileicon";
 import { parentOf } from "../paths";
 import { taskToast } from "./files/dialogs";
-import { Confirm, Empty, Modal, PageHead, fmtSize, fmtUnix, toast, toastErr } from "../components/ui";
+import { DaysDialog } from "../components/DaysDialog";
+import { Confirm, Empty, PageHead, fmtSize, fmtUnix, toast, toastErr } from "../components/ui";
 
 export function Trash({ admin, goTasks }: { admin: boolean; goTasks: () => void }) {
   const t = useT();
@@ -126,31 +127,7 @@ export function Trash({ admin, goTasks }: { admin: boolean; goTasks: () => void 
           <p>{admin ? t("所有人删除的内容都会彻底删除，不能恢复。") : t("你能看到的内容都会彻底删除，不能恢复。")}</p>
         </Confirm>
       )}
-      {dialog?.kind === "days" && <DaysDialog days={days} onClose={() => setDialog(null)} onSaved={(d) => { setDays(d); setDialog(null); toast(t("已保存")); }} />}
+      {dialog?.kind === "days" && <DaysDialog section="trash" label={t("删除多少天后自动清理")} zero={t("0 表示不自动清理")} days={days} onClose={() => setDialog(null)} onSaved={(d) => { setDays(d); setDialog(null); toast(t("已保存")); }} />}
     </>
-  );
-}
-
-function DaysDialog({ days, onClose, onSaved }: { days: number; onClose: () => void; onSaved: (days: number) => void }) {
-  const t = useT();
-  const [v, setV] = useState(String(days));
-  const [busy, setBusy] = useState(false);
-  const n = Number(v);
-  const bad = v.trim() === "" || !Number.isInteger(n) || n < 0 || n > 3650;
-  const save = async () => {
-    setBusy(true);
-    try { onSaved((await api.putSettings("trash", { days: n })).days); } catch (e) { toastErr(e); setBusy(false); }
-  };
-  return (
-    <Modal title={t("保留时间")} onClose={onClose} foot={<button className="btn primary" disabled={bad || busy} onClick={save}>{t("保存")}</button>}>
-      <form className="field" onSubmit={(e) => { e.preventDefault(); if (!bad) save(); }}>
-        <label htmlFor="trash-days">{t("删除多少天后自动清理")}</label>
-        <div className="inline-num">
-          <input id="trash-days" className="input" type="number" min={0} max={3650} value={v} onChange={(e) => setV(e.target.value)} />
-          <span>{t("天")}</span>
-          <span className="hint">{t("0 表示不自动清理")}</span>
-        </div>
-      </form>
-    </Modal>
   );
 }

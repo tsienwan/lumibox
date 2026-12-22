@@ -152,12 +152,14 @@ func (s *Server) handleTrashRestore(w http.ResponseWriter, r *http.Request, u *a
 			return err
 		}
 		restored = append(restored, access.Strip(u, dst))
+		note(r).Targets = append(note(r).Targets, dst)
 		s.changedTree(dst)
 		return nil
 	})
 	if err != nil {
 		return err
 	}
+	note(r).Skip = len(restored) == 0
 	return writeJSON(w, map[string]any{"restored": restored, "failed": failed})
 }
 
@@ -166,10 +168,18 @@ func (s *Server) handleTrashPurge(w http.ResponseWriter, r *http.Request, u *aut
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	failed, err := s.trashEach(r, u, in.IDs, func(it trash.Item) error { return s.Trash.Purge(r.Context(), it) })
+	e := note(r)
+	failed, err := s.trashEach(r, u, in.IDs, func(it trash.Item) error {
+		err := s.Trash.Purge(r.Context(), it)
+		if err == nil {
+			e.Targets = append(e.Targets, it.Path)
+		}
+		return err
+	})
 	if err != nil {
 		return err
 	}
+	e.Skip = len(e.Targets) == 0
 	return writeJSON(w, map[string]any{"failed": failed})
 }
 
@@ -194,6 +204,7 @@ func (s *Server) handleTrashEmpty(w http.ResponseWriter, r *http.Request, u *aut
 	if len(ids) == 0 {
 		return badRequest("回收站是空的")
 	}
+	note(r).N = len(ids)
 	id, err := s.Tasks.Submit(kindTrash, u.ID, "清空回收站", trashIDs{ids})
 	if err != nil {
 		return err

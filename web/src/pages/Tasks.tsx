@@ -5,6 +5,11 @@ import { api, type Task } from "../api";
 import { useT } from "../i18n";
 import { Confirm, Empty, PageHead, Pills, fmtSize, fmtSpeed, fmtUnix, toastErr, useVisibleInterval } from "../components/ui";
 
+/** 任务种类的名字。 */
+export const taskKinds = (t: (s: string) => string): Record<string, string> => ({
+  copy: t("复制"), move: t("移动"), rename: t("批量重命名"), decompress: t("解压"), offline: t("离线下载"), index: t("建立索引"), trash: t("清空回收站"),
+});
+
 const active = (s: Task["state"]) => s === "waiting" || s === "running";
 
 export function Tasks({ admin }: { admin: boolean }) {
@@ -69,9 +74,7 @@ function TaskRow({ task, act, showCreator }: { task: Task; act: (f: () => Promis
   const t = useT();
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<Task | null>(null);
-  const kinds: Record<string, string> = {
-    copy: t("复制"), move: t("移动"), rename: t("批量重命名"), decompress: t("解压"), offline: t("离线下载"), index: t("建立索引"), trash: t("清空回收站"),
-  };
+  const kinds = taskKinds(t);
   const states: Record<string, { label: string; cls: string; icon: React.ReactNode }> = {
     waiting: { label: t("等待中"), cls: "off", icon: <Clock /> },
     running: { label: t("进行中"), cls: "run", icon: <LoaderCircle className="spin" /> },

@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/tsienwan/lumibox/internal/access"
+	"github.com/tsienwan/lumibox/internal/activity"
 	"github.com/tsienwan/lumibox/internal/archive"
 	"github.com/tsienwan/lumibox/internal/auth"
 	"github.com/tsienwan/lumibox/internal/dav"
@@ -71,7 +72,8 @@ type Deps struct {
 	Tasks    *task.Manager
 	Transfer *transfer.Service
 	Search   *search.Index
-	Trash    *trash.Store // 为空时按数据库和存储自己建一个
+	Trash    *trash.Store    // 为空时按数据库和存储自己建一个
+	Activity *activity.Store // 为空时按数据库自己建一个
 	Secrets  *secrets.Store
 	Log      *slog.Logger
 	Static   fs.FS
@@ -124,11 +126,17 @@ func New(cfg Config, d Deps) *Server {
 		s.Trash = trash.New(d.DB, d.FS, d.Log)
 	}
 	s.Trash.Days = func() int { return d.Settings.Trash().Days }
+	if s.Activity == nil {
+		s.Activity = activity.New(d.DB, d.Log)
+	}
+	s.Activity.Days = func() int { return d.Settings.Activity().Days }
 	d.Tasks.Register(kindTrash, 1, s.runEmptyTrash)
 	s.dav = &dav.Server{Auth: d.Auth, Access: d.Access, FS: d.FS, Meta: d.Meta, ClientIP: s.clientIP, OnChange: s.changed,
-		Remove: func(ctx context.Context, u *auth.User, p string) error {
-			_, err := s.deletePath(ctx, u, p, false)
-			return err
+		Record: func(e activity.Event) { s.Activity.Add(e) },
+		Failed: func(r *http.Request, name string) { s.loginFailed(r, activity.ViaWebDAV, failApp, name) },
+		Remove: func(ctx context.Context, u *auth.User, p string) (bool, error) {
+			id, err := s.deletePath(ctx, u, p, false)
+			return id != 0, err
 		}}
 	s.cleanUploads()
 	s.applyLoginPolicy()
@@ -144,14 +152,14 @@ func (s *Server) routes() {
 	m := s.mux
 	// 公开
 	m.HandleFunc("GET /api/v1/boot", s.api(s.handleBoot, anyone))
-	m.HandleFunc("POST /api/v1/setup", s.api(s.handleSetup, anyone))
-	m.HandleFunc("POST /api/v1/auth/login", s.api(s.handleLogin, anyone))
-	m.HandleFunc("POST /api/v1/auth/login/2fa", s.api(s.handleLogin2FA, anyone))
+	m.HandleFunc("POST /api/v1/setup", s.api(s.logged("auth.setup", s.handleSetup), anyone))
+	m.HandleFunc("POST /api/v1/auth/login", s.api(s.logged("auth.login", s.handleLogin), anyone))
+	m.HandleFunc("POST /api/v1/auth/login/2fa", s.api(s.logged("auth.login", s.handleLogin2FA), anyone))
 	m.HandleFunc("POST /api/v1/auth/passkey/begin", s.api(s.handlePasskeyBegin, anyone))
-	m.HandleFunc("POST /api/v1/auth/passkey/finish", s.api(s.handlePasskeyFinish, anyone))
+	m.HandleFunc("POST /api/v1/auth/passkey/finish", s.api(s.logged("auth.login", s.handlePasskeyFinish), anyone))
 	m.HandleFunc("GET /api/v1/auth/oidc/{id}/start", s.api(s.handleOIDCStart, anyone))
-	m.HandleFunc("GET /api/v1/auth/oidc/callback", s.api(s.handleOIDCCallback, anyone))
-	m.HandleFunc("POST /api/v1/auth/logout", s.api(s.handleLogout, anyone))
+	m.HandleFunc("GET /api/v1/auth/oidc/callback", s.api(s.logged("auth.login", s.handleOIDCCallback), anyone))
+	m.HandleFunc("POST /api/v1/auth/logout", s.api(s.logged("auth.logout", s.handleLogout), anyone))
 	m.HandleFunc("POST /api/v1/auth/refresh", s.api(s.handleRefresh, loggedIn))
 	m.HandleFunc("POST /api/v1/auth/reauth", s.api(s.handleReauth, loggedIn))
 	m.HandleFunc("POST /api/v1/auth/reauth/passkey", s.api(s.handleReauthPasskey, loggedIn))
@@ -160,29 +168,29 @@ func (s *Server) routes() {
 
 	// 个人设置
 	m.HandleFunc("GET /api/v1/me", s.api(s.handleMe, loggedIn))
-	m.HandleFunc("POST /api/v1/me/password", s.api(s.handleMyPassword, loggedIn))
+	m.HandleFunc("POST /api/v1/me/password", s.api(s.logged("auth.password", s.handleMyPassword), loggedIn))
 	m.HandleFunc("POST /api/v1/me/totp/begin", s.api(s.sudo(s.handleTOTPBegin), loggedIn))
-	m.HandleFunc("POST /api/v1/me/totp/finish", s.api(s.handleTOTPFinish, loggedIn))
-	m.HandleFunc("POST /api/v1/me/totp/disable", s.api(s.handleTOTPDisable, loggedIn))
-	m.HandleFunc("POST /api/v1/me/recovery", s.api(s.handleRecovery, loggedIn))
+	m.HandleFunc("POST /api/v1/me/totp/finish", s.api(s.logged("auth.totp_on", s.handleTOTPFinish), loggedIn))
+	m.HandleFunc("POST /api/v1/me/totp/disable", s.api(s.logged("auth.totp_off", s.handleTOTPDisable), loggedIn))
+	m.HandleFunc("POST /api/v1/me/recovery", s.api(s.logged("auth.recovery", s.handleRecovery), loggedIn))
 	m.HandleFunc("POST /api/v1/me/passkeys/begin", s.api(s.sudo(s.handleMyPasskeyBegin), loggedIn))
-	m.HandleFunc("POST /api/v1/me/passkeys/finish", s.api(s.handleMyPasskeyFinish, loggedIn))
-	m.HandleFunc("DELETE /api/v1/me/passkeys/{id}", s.api(s.sudo(s.handleMyPasskeyDelete), loggedIn))
-	m.HandleFunc("POST /api/v1/me/app-passwords", s.api(s.sudo(s.handleAppPasswordCreate), loggedIn))
-	m.HandleFunc("DELETE /api/v1/me/app-passwords/{id}", s.api(s.handleAppPasswordDelete, loggedIn))
+	m.HandleFunc("POST /api/v1/me/passkeys/finish", s.api(s.logged("auth.passkey_add", s.handleMyPasskeyFinish), loggedIn))
+	m.HandleFunc("DELETE /api/v1/me/passkeys/{id}", s.api(s.sudo(s.logged("auth.passkey_remove", s.handleMyPasskeyDelete)), loggedIn))
+	m.HandleFunc("POST /api/v1/me/app-passwords", s.api(s.sudo(s.logged("auth.app_add", s.handleAppPasswordCreate)), loggedIn))
+	m.HandleFunc("DELETE /api/v1/me/app-passwords/{id}", s.api(s.logged("auth.app_remove", s.handleAppPasswordDelete), loggedIn))
 	m.HandleFunc("GET /api/v1/me/oidc/{id}/link", s.api(s.handleOIDCLink, loggedIn))
-	m.HandleFunc("DELETE /api/v1/me/oidc/{id}", s.api(s.handleOIDCUnlink, loggedIn))
+	m.HandleFunc("DELETE /api/v1/me/oidc/{id}", s.api(s.logged("auth.oidc_unlink", s.handleOIDCUnlink), loggedIn))
 	m.HandleFunc("GET /api/v1/me/sessions", s.api(s.handleSessions, loggedIn))
-	m.HandleFunc("DELETE /api/v1/me/sessions/{id}", s.api(s.handleSessionRevoke, loggedIn))
-	m.HandleFunc("POST /api/v1/me/sessions/revoke-others", s.api(s.handleSessionRevokeOthers, loggedIn))
+	m.HandleFunc("DELETE /api/v1/me/sessions/{id}", s.api(s.logged("auth.session_revoke", s.handleSessionRevoke), loggedIn))
+	m.HandleFunc("POST /api/v1/me/sessions/revoke-others", s.api(s.logged("auth.session_revoke", s.handleSessionRevokeOthers), loggedIn))
 	m.HandleFunc("GET /api/v1/me/progress", s.api(s.handleGetProgress, loggedIn))
 	m.HandleFunc("PUT /api/v1/me/progress", s.api(s.handleSetProgress, loggedIn))
 	m.HandleFunc("PUT /api/v1/me/avatar", s.api(s.handleAvatarSet, loggedIn))
 	m.HandleFunc("DELETE /api/v1/me/avatar", s.api(s.handleAvatarDelete, loggedIn))
 	m.HandleFunc("GET /api/v1/avatars/{id}", s.api(s.handleAvatarGet, loggedIn))
 	m.HandleFunc("GET /api/v1/site/logo", s.api(s.handleLogoGet, anyone))
-	m.HandleFunc("PUT /api/v1/admin/site/logo", s.api(s.handleLogoSet, adminOnly))
-	m.HandleFunc("DELETE /api/v1/admin/site/logo", s.api(s.handleLogoDelete, adminOnly))
+	m.HandleFunc("PUT /api/v1/admin/site/logo", s.api(s.logged("setting.save", s.handleLogoSet), adminOnly))
+	m.HandleFunc("DELETE /api/v1/admin/site/logo", s.api(s.logged("setting.save", s.handleLogoDelete), adminOnly))
 
 	// 文件
 	m.HandleFunc("GET /api/v1/fs/list", s.apiT(s.handleList, viewer, withToken))
@@ -192,31 +200,31 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/fs/vault/lock", s.api(s.handleVaultLock, viewer))
 	m.HandleFunc("POST /api/v1/fs/vault/touch", s.api(s.handleVaultTouch, viewer))
 	m.HandleFunc("GET /api/v1/fs/stat", s.apiT(s.handleStat, viewer, withToken))
-	m.HandleFunc("POST /api/v1/fs/mkdir", s.apiT(s.handleMkdir, viewer, withToken))
-	m.HandleFunc("POST /api/v1/fs/rename", s.apiT(s.handleRename, viewer, withToken))
-	m.HandleFunc("POST /api/v1/fs/remove", s.apiT(s.handleRemove, viewer, withToken))
+	m.HandleFunc("POST /api/v1/fs/mkdir", s.apiT(s.logged("file.mkdir", s.handleMkdir), viewer, withToken))
+	m.HandleFunc("POST /api/v1/fs/rename", s.apiT(s.logged("file.rename", s.handleRename), viewer, withToken))
+	m.HandleFunc("POST /api/v1/fs/remove", s.apiT(s.logged("file.delete", s.handleRemove), viewer, withToken))
 	m.HandleFunc("GET /api/v1/fs/trash", s.apiT(s.handleTrash, loggedIn, withToken))
-	m.HandleFunc("POST /api/v1/fs/trash/restore", s.apiT(s.handleTrashRestore, loggedIn, withToken))
-	m.HandleFunc("POST /api/v1/fs/trash/purge", s.api(s.handleTrashPurge, loggedIn))
-	m.HandleFunc("POST /api/v1/fs/trash/empty", s.api(s.handleTrashEmpty, loggedIn))
-	m.HandleFunc("PUT /api/v1/fs/upload", s.apiT(s.handleUpload, viewer, withToken))
+	m.HandleFunc("POST /api/v1/fs/trash/restore", s.apiT(s.logged("file.restore", s.handleTrashRestore), loggedIn, withToken))
+	m.HandleFunc("POST /api/v1/fs/trash/purge", s.api(s.logged("file.purge", s.handleTrashPurge), loggedIn))
+	m.HandleFunc("POST /api/v1/fs/trash/empty", s.api(s.logged("file.empty", s.handleTrashEmpty), loggedIn))
+	m.HandleFunc("PUT /api/v1/fs/upload", s.apiT(s.logged("file.upload", s.handleUpload), viewer, withToken))
 	m.HandleFunc("POST /api/v1/fs/upload/init", s.apiT(s.handleUploadInit, viewer, withToken))
 	m.HandleFunc("PUT /api/v1/fs/upload/{id}/{index}", s.apiT(s.handleUploadChunk, viewer, withToken))
-	m.HandleFunc("POST /api/v1/fs/upload/{id}/complete", s.apiT(s.handleUploadComplete, viewer, withToken))
+	m.HandleFunc("POST /api/v1/fs/upload/{id}/complete", s.apiT(s.logged("file.upload", s.handleUploadComplete), viewer, withToken))
 	m.HandleFunc("DELETE /api/v1/fs/upload/{id}", s.apiT(s.handleUploadAbort, viewer, withToken))
-	m.HandleFunc("POST /api/v1/fs/copy", s.apiT(s.handleCopy, loggedIn, withToken))
-	m.HandleFunc("POST /api/v1/fs/move", s.apiT(s.handleMove, loggedIn, withToken))
-	m.HandleFunc("POST /api/v1/fs/batch-rename", s.apiT(s.handleBatchRename, loggedIn, withToken))
+	m.HandleFunc("POST /api/v1/fs/copy", s.apiT(s.logged("file.copy", s.handleCopy), loggedIn, withToken))
+	m.HandleFunc("POST /api/v1/fs/move", s.apiT(s.logged("file.move", s.handleMove), loggedIn, withToken))
+	m.HandleFunc("POST /api/v1/fs/batch-rename", s.apiT(s.logged("file.rename", s.handleBatchRename), loggedIn, withToken))
 	m.HandleFunc("GET /api/v1/fs/archive", s.apiT(s.handleArchiveList, viewer, withToken))
 	m.HandleFunc("POST /api/v1/fs/zip", s.apiT(s.handleZipPrepare, viewer, withToken))
 	m.HandleFunc("GET /api/v1/fs/zip/{id}", s.apiT(s.handleZipDownload, viewer, withToken))
 	m.HandleFunc("GET /api/v1/fs/video", s.api(s.handleVideoStreams, viewer))
 	m.HandleFunc("GET /api/v1/fs/video/play", s.api(s.handleVideoPlay, viewer))
 	m.HandleFunc("GET /api/v1/fs/video/seg", s.api(s.handleVideoSeg, viewer))
-	m.HandleFunc("POST /api/v1/fs/decompress", s.apiT(s.handleDecompress, loggedIn, withToken))
+	m.HandleFunc("POST /api/v1/fs/decompress", s.apiT(s.logged("file.extract", s.handleDecompress), loggedIn, withToken))
 	m.HandleFunc("GET /api/v1/fs/search", s.apiT(s.handleSearch, viewer, withToken))
-	m.HandleFunc("POST /api/v1/fs/offline", s.apiT(s.handleOffline, loggedIn, withToken))
-	m.HandleFunc("PUT /api/v1/fs/offline/torrent", s.apiT(s.handleOfflineTorrent, loggedIn, withToken))
+	m.HandleFunc("POST /api/v1/fs/offline", s.apiT(s.logged("file.offline", s.handleOffline), loggedIn, withToken))
+	m.HandleFunc("PUT /api/v1/fs/offline/torrent", s.apiT(s.logged("file.offline", s.handleOfflineTorrent), loggedIn, withToken))
 	m.HandleFunc("GET /api/v1/fs/offline/tools", s.apiT(s.handleOfflineTools, loggedIn, withToken))
 	for _, method := range []string{"GET", "HEAD"} {
 		m.HandleFunc(method+" /d/{path...}", s.apiT(s.handleDownload(false), signedOrViewer, withToken))
@@ -229,63 +237,64 @@ func (s *Server) routes() {
 	// 任务
 	m.HandleFunc("GET /api/v1/tasks", s.apiT(s.handleTasks, loggedIn, withToken))
 	m.HandleFunc("GET /api/v1/tasks/{id}", s.apiT(s.handleTask, loggedIn, withToken))
-	m.HandleFunc("POST /api/v1/tasks/{id}/cancel", s.apiT(s.handleTaskCancel, loggedIn, withToken))
-	m.HandleFunc("POST /api/v1/tasks/{id}/retry", s.apiT(s.handleTaskRetry, loggedIn, withToken))
+	m.HandleFunc("POST /api/v1/tasks/{id}/cancel", s.apiT(s.logged("task.cancel", s.handleTaskCancel), loggedIn, withToken))
+	m.HandleFunc("POST /api/v1/tasks/{id}/retry", s.apiT(s.logged("task.retry", s.handleTaskRetry), loggedIn, withToken))
 	m.HandleFunc("DELETE /api/v1/tasks/{id}", s.apiT(s.handleTaskDelete, loggedIn, withToken))
 	m.HandleFunc("POST /api/v1/tasks/clear", s.apiT(s.handleTaskClear, loggedIn, withToken))
 
 	// 分享
 	m.HandleFunc("GET /api/v1/shares", s.apiT(s.handleShares, loggedIn, withToken))
-	m.HandleFunc("POST /api/v1/shares", s.apiT(s.handleShareCreate, loggedIn, withToken))
-	m.HandleFunc("PUT /api/v1/shares/{id}", s.apiT(s.handleShareUpdate, loggedIn, withToken))
-	m.HandleFunc("DELETE /api/v1/shares/{id}", s.apiT(s.handleShareDelete, loggedIn, withToken))
+	m.HandleFunc("POST /api/v1/shares", s.apiT(s.logged("share.create", s.handleShareCreate), loggedIn, withToken))
+	m.HandleFunc("PUT /api/v1/shares/{id}", s.apiT(s.logged("share.update", s.handleShareUpdate), loggedIn, withToken))
+	m.HandleFunc("DELETE /api/v1/shares/{id}", s.apiT(s.logged("share.delete", s.handleShareDelete), loggedIn, withToken))
 	m.HandleFunc("GET /api/v1/s/{id}", s.api(s.handleShareInfo, anyone))
 	m.HandleFunc("POST /api/v1/s/{id}/unlock", s.api(s.handleShareUnlock, anyone))
 	m.HandleFunc("GET /api/v1/s/{id}/list", s.api(s.handleShareList, anyone))
 
 	// 管理
 	m.HandleFunc("GET /api/v1/admin/users", s.api(s.handleUsers, adminOnly))
-	m.HandleFunc("POST /api/v1/admin/users", s.api(s.handleUserSave, adminOnly))
-	m.HandleFunc("PUT /api/v1/admin/users/{id}", s.api(s.handleUserSave, adminOnly))
-	m.HandleFunc("DELETE /api/v1/admin/users/{id}", s.api(s.handleUserDelete, adminOnly))
+	m.HandleFunc("POST /api/v1/admin/users", s.api(s.logged("user.create", s.handleUserSave), adminOnly))
+	m.HandleFunc("PUT /api/v1/admin/users/{id}", s.api(s.logged("user.update", s.handleUserSave), adminOnly))
+	m.HandleFunc("DELETE /api/v1/admin/users/{id}", s.api(s.logged("user.delete", s.handleUserDelete), adminOnly))
 	m.HandleFunc("GET /api/v1/admin/groups", s.api(s.handleGroups, adminOnly))
-	m.HandleFunc("POST /api/v1/admin/groups", s.api(s.handleGroupSave, adminOnly))
-	m.HandleFunc("PUT /api/v1/admin/groups/{id}", s.api(s.handleGroupSave, adminOnly))
-	m.HandleFunc("DELETE /api/v1/admin/groups/{id}", s.api(s.handleGroupDelete, adminOnly))
+	m.HandleFunc("POST /api/v1/admin/groups", s.api(s.logged("user.group_save", s.handleGroupSave), adminOnly))
+	m.HandleFunc("PUT /api/v1/admin/groups/{id}", s.api(s.logged("user.group_save", s.handleGroupSave), adminOnly))
+	m.HandleFunc("DELETE /api/v1/admin/groups/{id}", s.api(s.logged("user.group_delete", s.handleGroupDelete), adminOnly))
 	m.HandleFunc("GET /api/v1/admin/rules", s.api(s.handleRules, adminOnly))
-	m.HandleFunc("POST /api/v1/admin/rules", s.api(s.handleRuleSave, adminOnly))
-	m.HandleFunc("PUT /api/v1/admin/rules/{id}", s.api(s.handleRuleSave, adminOnly))
-	m.HandleFunc("DELETE /api/v1/admin/rules/{id}", s.api(s.handleRuleDelete, adminOnly))
+	m.HandleFunc("POST /api/v1/admin/rules", s.api(s.logged("user.rule_save", s.handleRuleSave), adminOnly))
+	m.HandleFunc("PUT /api/v1/admin/rules/{id}", s.api(s.logged("user.rule_save", s.handleRuleSave), adminOnly))
+	m.HandleFunc("DELETE /api/v1/admin/rules/{id}", s.api(s.logged("user.rule_delete", s.handleRuleDelete), adminOnly))
+	m.HandleFunc("GET /api/v1/admin/activity", s.api(s.handleActivity, adminOnly))
 	m.HandleFunc("GET /api/v1/admin/actions", s.api(s.handleActions, adminOnly))
 	m.HandleFunc("GET /api/v1/admin/metas", s.api(s.handleMetas, adminOnly))
-	m.HandleFunc("PUT /api/v1/admin/metas", s.api(s.handleMetaSave, adminOnly))
-	m.HandleFunc("DELETE /api/v1/admin/metas", s.api(s.handleMetaDelete, adminOnly))
+	m.HandleFunc("PUT /api/v1/admin/metas", s.api(s.logged("user.meta_save", s.handleMetaSave), adminOnly))
+	m.HandleFunc("DELETE /api/v1/admin/metas", s.api(s.logged("user.meta_delete", s.handleMetaDelete), adminOnly))
 	m.HandleFunc("GET /api/v1/admin/drivers", s.api(s.handleDrivers, adminOnly))
 	m.HandleFunc("GET /api/v1/admin/storages", s.api(s.handleStorages, adminOnly))
 	m.HandleFunc("GET /api/v1/admin/storages/usage", s.api(s.handleStorageUsage, adminOnly))
-	m.HandleFunc("POST /api/v1/admin/storages", s.api(s.handleCreateStorage, adminOnly))
-	m.HandleFunc("PUT /api/v1/admin/storages/{id}", s.api(s.handleUpdateStorage, adminOnly))
-	m.HandleFunc("DELETE /api/v1/admin/storages/{id}", s.api(s.handleDeleteStorage, adminOnly))
+	m.HandleFunc("POST /api/v1/admin/storages", s.api(s.logged("storage.create", s.handleCreateStorage), adminOnly))
+	m.HandleFunc("PUT /api/v1/admin/storages/{id}", s.api(s.logged("storage.update", s.handleUpdateStorage), adminOnly))
+	m.HandleFunc("DELETE /api/v1/admin/storages/{id}", s.api(s.logged("storage.delete", s.handleDeleteStorage), adminOnly))
 	m.HandleFunc("GET /api/v1/admin/settings/{section}", s.apiT(s.handleGetSection, adminOnly, settingsToken))
-	m.HandleFunc("PUT /api/v1/admin/settings/{section}", s.apiT(s.handleSetSection, adminOnly, settingsToken))
+	m.HandleFunc("PUT /api/v1/admin/settings/{section}", s.apiT(s.logged("setting.save", s.handleSetSection), adminOnly, settingsToken))
 	m.HandleFunc("GET /api/v1/admin/oidc", s.api(s.handleGetOIDC, adminOnly))
-	m.HandleFunc("PUT /api/v1/admin/oidc", s.api(s.handleSetOIDC, adminOnly))
+	m.HandleFunc("PUT /api/v1/admin/oidc", s.api(s.logged("setting.save", s.handleSetOIDC), adminOnly))
 	m.HandleFunc("GET /api/v1/admin/offline", s.api(s.handleGetOffline, adminOnly))
-	m.HandleFunc("PUT /api/v1/admin/offline", s.api(s.handleSetOffline, adminOnly))
+	m.HandleFunc("PUT /api/v1/admin/offline", s.api(s.logged("setting.save", s.handleSetOffline), adminOnly))
 	m.HandleFunc("GET /api/v1/admin/index", s.apiT(s.handleIndexInfo, adminOnly, settingsToken))
-	m.HandleFunc("POST /api/v1/admin/index/build", s.apiT(s.handleIndexBuild, adminOnly, settingsToken))
-	m.HandleFunc("POST /api/v1/admin/index/clear", s.api(s.handleIndexClear, adminOnly))
-	m.HandleFunc("POST /api/v1/admin/links/revoke", s.apiT(s.handleRevokeLinks, adminOnly, settingsToken))
-	m.HandleFunc("POST /api/v1/admin/backup", s.api(s.handleBackup, adminOnly))
-	m.HandleFunc("POST /api/v1/admin/restore", s.api(s.handleRestore, adminOnly))
+	m.HandleFunc("POST /api/v1/admin/index/build", s.apiT(s.logged("setting.index_build", s.handleIndexBuild), adminOnly, settingsToken))
+	m.HandleFunc("POST /api/v1/admin/index/clear", s.api(s.logged("setting.index_clear", s.handleIndexClear), adminOnly))
+	m.HandleFunc("POST /api/v1/admin/links/revoke", s.apiT(s.logged("setting.revoke_links", s.handleRevokeLinks), adminOnly, settingsToken))
+	m.HandleFunc("POST /api/v1/admin/backup", s.api(s.logged("setting.backup", s.handleBackup), adminOnly))
+	m.HandleFunc("POST /api/v1/admin/restore", s.api(s.logged("setting.restore", s.handleRestore), adminOnly))
 	m.HandleFunc("GET /api/v1/admin/update", s.api(s.handleUpdateStatus, adminOnly))
-	m.HandleFunc("PUT /api/v1/admin/update", s.api(s.handleUpdateSet, adminOnly))
+	m.HandleFunc("PUT /api/v1/admin/update", s.api(s.logged("setting.save", s.handleUpdateSet), adminOnly))
 	m.HandleFunc("POST /api/v1/admin/update/check", s.api(s.handleUpdateCheck, adminOnly))
-	m.HandleFunc("POST /api/v1/admin/update/apply", s.api(s.handleUpdateApply, adminOnly))
+	m.HandleFunc("POST /api/v1/admin/update/apply", s.api(s.logged("setting.upgrade", s.handleUpdateApply), adminOnly))
 
 	m.HandleFunc("GET /api/v1/me/mcp-tokens", s.api(s.handleMCPTokens, loggedIn))
-	m.HandleFunc("POST /api/v1/me/mcp-tokens", s.api(s.sudo(s.handleMCPTokenCreate), loggedIn))
-	m.HandleFunc("DELETE /api/v1/me/mcp-tokens/{id}", s.api(s.handleMCPTokenDelete, loggedIn))
+	m.HandleFunc("POST /api/v1/me/mcp-tokens", s.api(s.sudo(s.logged("auth.token_add", s.handleMCPTokenCreate)), loggedIn))
+	m.HandleFunc("DELETE /api/v1/me/mcp-tokens/{id}", s.api(s.logged("auth.token_remove", s.handleMCPTokenDelete), loggedIn))
 	m.HandleFunc("GET /api/v1/token", s.apiT(s.handleTokenInfo, loggedIn, withToken))
 	m.HandleFunc("/mcp", s.handleMCP)
 	// 健康检查：给 Docker、反向代理用，不需要登录，只说明进程在运行。
@@ -438,6 +447,7 @@ func (s *Server) tokenUser(r *http.Request, tok string, tk tokenUse) (u *auth.Us
 		if errors.Is(err, auth.ErrRateLimit) {
 			return nil, http.StatusTooManyRequests, "rate_limited", err.Error()
 		}
+		s.noteFailed(r, nil, activity.ViaToken, failToken)
 		return nil, http.StatusUnauthorized, "unauthorized", err.Error()
 	}
 	if tk == settingsToken && !(cred.AllowSettings && cred.User.IsAdmin()) {

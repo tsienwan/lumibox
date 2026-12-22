@@ -53,6 +53,7 @@ func (s *Server) handleUpdateSet(w http.ResponseWriter, r *http.Request, by *aut
 		return err
 	}
 	s.Log.Info("修改了升级方式", "auto", in.Auto, "by", by.Name)
+	note(r).Targets = []string{"update"}
 	return s.writeUpdate(w, u)
 }
 
@@ -81,6 +82,7 @@ func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request, by *a
 		return &apiError{http.StatusConflict, "busy", err.Error()}
 	}
 	s.Log.Info("手动开始升级", "by", by.Name)
+	note(r).Detail = u.Status().Latest
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusAccepted)

@@ -251,7 +251,8 @@ func (s *Service) LoginSecondFactor(ticketID, code, ip, ua string) (string, *Use
 	}
 	if !s.checkTOTP(t.uid, code) && !s.checkRecovery(t.uid, code) {
 		s.fail(ip)
-		return "", nil, false, ErrBadCode
+		u, _ := s.UserByID(t.uid) // 密码是对的，知道是谁：操作记录里用
+		return "", u, false, ErrBadCode
 	}
 	s.mu.Lock()
 	delete(s.tickets, ticketID)
@@ -280,6 +281,7 @@ type AppPassword struct {
 // AppCredential 是应用密码校验通过后的身份和限制。
 type AppCredential struct {
 	User     *User
+	Name     string // 应用密码或令牌的名字
 	ReadOnly bool
 	Paths    []string // 能访问的目录（全局路径），至少一个
 }
@@ -358,10 +360,10 @@ func (s *Service) CheckAppPassword(name, plain, ip string) (*AppCredential, erro
 		return nil, ErrBadLogin
 	}
 	var id, uid int64
-	var hash, p string
+	var hash, p, label string
 	var ro int
-	err := s.db.QueryRow(`SELECT a.id, a.user_id, a.hash, a.read_only, a.paths FROM app_passwords a JOIN users u ON u.id = a.user_id
-		WHERE a.prefix = ? AND u.name = ? AND u.disabled = 0`, plain[:8], strings.TrimSpace(name)).Scan(&id, &uid, &hash, &ro, &p)
+	err := s.db.QueryRow(`SELECT a.id, a.user_id, a.name, a.hash, a.read_only, a.paths FROM app_passwords a JOIN users u ON u.id = a.user_id
+		WHERE a.prefix = ? AND u.name = ? AND u.disabled = 0`, plain[:8], strings.TrimSpace(name)).Scan(&id, &uid, &label, &hash, &ro, &p)
 	scopes := decodeScopes(p)
 	if err != nil || subtle.ConstantTimeCompare([]byte(hash), []byte(appHash(plain))) != 1 || scopes == nil {
 		s.fail(ip)
@@ -373,7 +375,7 @@ func (s *Service) CheckAppPassword(name, plain, ip string) (*AppCredential, erro
 	if err != nil {
 		return nil, ErrBadLogin
 	}
-	return &AppCredential{User: u, ReadOnly: ro != 0, Paths: scopes}, nil
+	return &AppCredential{User: u, Name: label, ReadOnly: ro != 0, Paths: scopes}, nil
 }
 
 // ---------- 播放进度 ----------

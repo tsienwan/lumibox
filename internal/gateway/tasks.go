@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"net/http"
+	"strconv"
 
 	"github.com/tsienwan/lumibox/internal/auth"
 	"github.com/tsienwan/lumibox/internal/task"
@@ -20,6 +21,11 @@ func (s *Server) ownTask(u *auth.User, r *http.Request) (*task.Task, error) {
 		return nil, task.ErrNotFound
 	}
 	return t, nil
+}
+
+// noteTask 只记任务的编号和种类：标题里可能有离线下载的完整地址。
+func noteTask(r *http.Request, t *task.Task) {
+	note(r).Targets, note(r).Detail = []string{"#" + strconv.FormatInt(t.ID, 10)}, t.Kind
 }
 
 func taskView(t *task.Task) *task.Task {
@@ -58,6 +64,7 @@ func (s *Server) handleTaskCancel(w http.ResponseWriter, r *http.Request, u *aut
 	if err := s.Tasks.Cancel(t.ID); err != nil {
 		return badRequest(err.Error())
 	}
+	noteTask(r, t)
 	return writeJSON(w, map[string]bool{"ok": true})
 }
 
@@ -69,6 +76,7 @@ func (s *Server) handleTaskRetry(w http.ResponseWriter, r *http.Request, u *auth
 	if err := s.Tasks.Retry(t.ID); err != nil {
 		return badRequest(err.Error())
 	}
+	noteTask(r, t)
 	return writeJSON(w, map[string]bool{"ok": true})
 }
 

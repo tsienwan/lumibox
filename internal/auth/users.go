@@ -92,7 +92,16 @@ func (s *Service) ListUsers() ([]UserView, error) {
 	return out, nil
 }
 
-// UserByID 取一个用户。
+// UserByName 按用户名取用户。
+func (s *Service) UserByName(name string) (*User, error) {
+	var id int64
+	if err := s.db.QueryRow(`SELECT id FROM users WHERE name = ?`, strings.TrimSpace(name)).Scan(&id); err != nil {
+		return nil, err
+	}
+	return s.UserByID(id)
+}
+
+// UserByID 按编号取用户。
 func (s *Service) UserByID(id int64) (*User, error) {
 	var u User
 	var dis int

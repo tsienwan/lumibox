@@ -298,6 +298,23 @@ var migrations = []string{
 		lost       INTEGER NOT NULL DEFAULT 0
 	);
 	CREATE INDEX trash_deleted ON trash(deleted_at);`,
+
+	// 14：操作记录。user_name 是当时的用户名（用户删了也看得出是谁），client 是 API 令牌或应用密码的名字；
+	// target 是涉及的路径或名字，一行一个，最多 50 个，n 是实际的个数
+	`CREATE TABLE events (
+		id        INTEGER PRIMARY KEY AUTOINCREMENT,
+		at        INTEGER NOT NULL,
+		user_id   INTEGER NOT NULL DEFAULT 0,
+		user_name TEXT    NOT NULL DEFAULT '',
+		via       TEXT    NOT NULL,
+		client    TEXT    NOT NULL DEFAULT '',
+		ip        TEXT    NOT NULL DEFAULT '',
+		action    TEXT    NOT NULL,
+		target    TEXT    NOT NULL DEFAULT '',
+		n         INTEGER NOT NULL DEFAULT 1,
+		detail    TEXT    NOT NULL DEFAULT ''
+	);
+	CREATE INDEX events_at ON events(at);`,
 }
 
 // Open 打开（必要时创建）数据库并执行未执行过的迁移；要改结构时先留一份快照（见 snapshot.go）。

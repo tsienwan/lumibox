@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tsienwan/lumibox/internal/access"
+	"github.com/tsienwan/lumibox/internal/activity"
 	"github.com/tsienwan/lumibox/internal/auth"
 	"github.com/tsienwan/lumibox/internal/driver"
 	"github.com/tsienwan/lumibox/internal/httpsec"
@@ -107,6 +108,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusTooManyRequests, "rate_limited", err.Error())
 			return
 		}
+		s.noteFailed(r, nil, activity.ViaMCP, failToken)
 		w.Header().Set("WWW-Authenticate", `Bearer realm="mcp", error="invalid_token"`)
 		writeErr(w, http.StatusUnauthorized, "unauthorized", err.Error())
 		return
@@ -168,7 +170,15 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		if len(p.Arguments) == 0 {
 			p.Arguments = json.RawMessage("{}")
 		}
-		res, err := t.run(s, r, cred, p.Arguments)
+		var res any
+		if t.act == "" {
+			res, err = t.run(s, r, cred, p.Arguments)
+		} else {
+			err = s.track(r, cred.User, activity.ViaMCP, cred.Name, t.act, func(r *http.Request) (err error) {
+				res, err = t.run(s, r, cred, p.Arguments)
+				return err
+			})
+		}
 		if err != nil {
 			s.Log.Info("MCP 工具调用失败", "tool", p.Name, "user", cred.User.Name, "err", err)
 			writeRPC(w, req.ID, mcpText(err.Error(), true), nil)
@@ -204,6 +214,7 @@ type mcpTool struct {
 	title       string
 	desc        string
 	kind        mcpKind
+	act         string // 操作记录里的动作；会改东西的工具都要有
 	destructive bool
 	schema      map[string]any
 	run         func(s *Server, r *http.Request, c *auth.MCPCredential, args json.RawMessage) (any, error)
@@ -526,7 +537,7 @@ var mcpTools = map[string]mcpTool{
 			return map[string]any{"url": s.mcpBase(r) + "/d" + escapePath(access.Strip(c.User, g)) + "?" + q + "&download=1",
 				"expires_at": time.Now().Add(ttl).Format(time.RFC3339)}, nil
 		}},
-	"create_directory": {title: "新建目录", desc: "在指定目录下新建一个子目录。", kind: mcpWrite,
+	"create_directory": {title: "新建目录", desc: "在指定目录下新建一个子目录。", kind: mcpWrite, act: "file.mkdir",
 		schema: obj(map[string]any{"parent": str("父目录路径"), "name": str("新目录的名字")}, "parent", "name"),
 		run: func(s *Server, r *http.Request, c *auth.MCPCredential, args json.RawMessage) (any, error) {
 			a, err := decode[struct {
@@ -550,9 +561,10 @@ var mcpTools = map[string]mcpTool{
 				return nil, err
 			}
 			s.changed(path.Join(g, a.Name))
+			note(r).Targets = []string{path.Join(g, a.Name)}
 			return map[string]any{"created": access.Strip(c.User, path.Join(g, a.Name))}, nil
 		}},
-	"write_file": {title: "上传或写入文件", desc: "在指定目录里创建文件（或覆盖已有文件）。content 是文本，或者 encoding 为 base64 时的二进制内容；最大 32 MiB。", kind: mcpWrite,
+	"write_file": {title: "上传或写入文件", desc: "在指定目录里创建文件（或覆盖已有文件）。content 是文本，或者 encoding 为 base64 时的二进制内容；最大 32 MiB。", kind: mcpWrite, act: "file.upload",
 		schema: obj(map[string]any{"directory": str("要放进去的目录"), "name": str("文件名"), "content": str("文件内容"),
 			"encoding":  map[string]any{"type": "string", "enum": []string{"text", "base64"}, "description": "content 的编码，默认 text"},
 			"overwrite": boolean("同名文件已存在时覆盖，默认否")}, "directory", "name", "content"),
@@ -599,9 +611,10 @@ var mcpTools = map[string]mcpTool{
 				return nil, err
 			}
 			s.changed(target)
+			note(r).Targets = []string{target}
 			return map[string]any{"written": access.Strip(c.User, target), "size": it.Size}, nil
 		}},
-	"rename": {title: "重命名", desc: "把文件或目录改名（同一目录内）。", kind: mcpWrite,
+	"rename": {title: "重命名", desc: "把文件或目录改名（同一目录内）。", kind: mcpWrite, act: "file.rename",
 		schema: obj(map[string]any{"path": str("要改名的文件或目录"), "new_name": str("新名字")}, "path", "new_name"),
 		run: func(s *Server, r *http.Request, c *auth.MCPCredential, args json.RawMessage) (any, error) {
 			a, err := decode[struct {
@@ -626,21 +639,22 @@ var mcpTools = map[string]mcpTool{
 			}
 			s.changed(g)
 			s.changed(path.Join(path.Dir(g), a.NewName))
+			note(r).Targets, note(r).Detail = []string{g}, a.NewName
 			return map[string]any{"renamed_to": access.Strip(c.User, path.Join(path.Dir(g), a.NewName))}, nil
 		}},
-	"copy": {title: "复制", desc: "把文件或目录复制到另一个目录（可以跨存储）。这是后台任务，返回任务编号。", kind: mcpWrite,
+	"copy": {title: "复制", desc: "把文件或目录复制到另一个目录（可以跨存储）。这是后台任务，返回任务编号。", kind: mcpWrite, act: "file.copy",
 		schema: obj(map[string]any{"paths": strList("要复制的文件或目录"), "destination": str("目标目录"),
 			"conflict": map[string]any{"type": "string", "enum": []string{"skip", "overwrite", "rename"}, "description": "同名时跳过、覆盖或另起名字，默认跳过"}}, "paths", "destination"),
 		run: func(s *Server, r *http.Request, c *auth.MCPCredential, args json.RawMessage) (any, error) {
-			return s.mcpTransfer(c, args, false)
+			return s.mcpTransfer(r, c, args, false)
 		}},
-	"move": {title: "移动", desc: "把文件或目录移动到另一个目录（可以跨存储；跨存储时先复制，全部成功后再删除源）。这是后台任务，返回任务编号。", kind: mcpWrite,
+	"move": {title: "移动", desc: "把文件或目录移动到另一个目录（可以跨存储；跨存储时先复制，全部成功后再删除源）。这是后台任务，返回任务编号。", kind: mcpWrite, act: "file.move",
 		schema: obj(map[string]any{"paths": strList("要移动的文件或目录"), "destination": str("目标目录"),
 			"conflict": map[string]any{"type": "string", "enum": []string{"skip", "overwrite", "rename"}, "description": "同名时跳过、覆盖或另起名字，默认跳过"}}, "paths", "destination"),
 		run: func(s *Server, r *http.Request, c *auth.MCPCredential, args json.RawMessage) (any, error) {
-			return s.mcpTransfer(c, args, true)
+			return s.mcpTransfer(r, c, args, true)
 		}},
-	"delete": {title: "删除", desc: "删除文件或目录（目录连同内容）。存储支持回收站的会先移进回收站（结果里的 in_trash），可以在网页上恢复；其他的直接删除。调用前请向用户确认。", kind: mcpWrite, destructive: true,
+	"delete": {title: "删除", desc: "删除文件或目录（目录连同内容）。存储支持回收站的会先移进回收站（结果里的 in_trash），可以在网页上恢复；其他的直接删除。调用前请向用户确认。", kind: mcpWrite, act: "file.delete", destructive: true,
 		schema: obj(map[string]any{"paths": strList("要删除的文件或目录")}, "paths"),
 		run: func(s *Server, r *http.Request, c *auth.MCPCredential, args json.RawMessage) (any, error) {
 			a, err := decode[struct {
@@ -671,13 +685,16 @@ var mcpTools = map[string]mcpTool{
 					failed[p] = err.Error()
 				case id != 0:
 					inTrash = append(inTrash, p)
+					note(r).Targets = append(note(r).Targets, g)
 				default:
 					deleted = append(deleted, p)
+					note(r).Targets = append(note(r).Targets, g)
 				}
 			}
+			noteDeleted(note(r), len(inTrash))
 			return map[string]any{"deleted": deleted, "in_trash": inTrash, "failed": failed}, nil
 		}},
-	"offline_download": {title: "离线下载", desc: "让服务器把 http(s) 地址或磁力链下载到指定目录（后台任务）。", kind: mcpWrite,
+	"offline_download": {title: "离线下载", desc: "让服务器把 http(s) 地址或磁力链下载到指定目录（后台任务）。", kind: mcpWrite, act: "file.offline",
 		schema: obj(map[string]any{"urls": strList("http(s) 地址或磁力链"), "destination": str("保存到哪个目录"), "tool": str("下载工具，留空用默认工具")}, "urls", "destination"),
 		run: func(s *Server, r *http.Request, c *auth.MCPCredential, args json.RawMessage) (any, error) {
 			a, err := decode[struct {
@@ -699,6 +716,7 @@ var mcpTools = map[string]mcpTool{
 				return nil, errors.New("一次 1～20 个链接")
 			}
 			ids := []int64{}
+			note(r).Targets, note(r).N, note(r).Detail = []string{dst}, len(a.URLs), sourcesOf(a.URLs)
 			for _, u := range a.URLs {
 				u = strings.TrimSpace(u)
 				low := strings.ToLower(u)
@@ -730,7 +748,7 @@ var mcpTools = map[string]mcpTool{
 			}
 			return map[string]any{"shares": out}, nil
 		}},
-	"create_share": {title: "创建分享", desc: "为文件或目录创建分享链接，可以设密码和有效期。", kind: mcpWrite,
+	"create_share": {title: "创建分享", desc: "为文件或目录创建分享链接，可以设密码和有效期。", kind: mcpWrite, act: "share.create",
 		schema: obj(map[string]any{"paths": strList("要分享的文件或目录"), "password": str("访问密码，留空表示不设"),
 			"expires_in_hours": integer("多少小时后失效，0 表示不过期"), "allow_download": boolean("允许下载，默认是")}, "paths"),
 		run: func(s *Server, r *http.Request, c *auth.MCPCredential, args json.RawMessage) (any, error) {
@@ -767,9 +785,10 @@ var mcpTools = map[string]mcpTool{
 			if err != nil {
 				return nil, err
 			}
+			note(r).Targets = sh.Paths
 			return map[string]any{"id": sh.ID, "url": s.mcpBase(r) + "/@s/" + sh.ID, "has_password": sh.HasPassword, "expires_at": sh.ExpiresAt}, nil
 		}},
-	"delete_share": {title: "删除分享", desc: "删除自己创建的分享，链接立即失效。", kind: mcpWrite, destructive: true,
+	"delete_share": {title: "删除分享", desc: "删除自己创建的分享，链接立即失效。", kind: mcpWrite, act: "share.delete", destructive: true,
 		schema: obj(map[string]any{"id": str("分享编号")}, "id"),
 		run: func(s *Server, r *http.Request, c *auth.MCPCredential, args json.RawMessage) (any, error) {
 			a, err := decode[struct {
@@ -778,9 +797,11 @@ var mcpTools = map[string]mcpTool{
 			if err != nil {
 				return nil, err
 			}
-			if _, err := s.ownShare(c.User, a.ID); err != nil {
+			sh, err := s.ownShare(c.User, a.ID)
+			if err != nil {
 				return nil, err
 			}
+			note(r).Targets = sh.Paths
 			return map[string]any{"deleted": a.ID}, s.Shares.Delete(a.ID)
 		}},
 	"list_tasks": {title: "列出任务", desc: "列出自己的后台任务（复制、移动、解压、离线下载）和进度。", kind: mcpRead, schema: obj(map[string]any{}),
@@ -812,7 +833,7 @@ var mcpTools = map[string]mcpTool{
 			}
 			return map[string]any{"task": taskView(t)}, nil
 		}},
-	"cancel_task": {title: "取消任务", desc: "取消一个等待中或运行中的后台任务。", kind: mcpWrite,
+	"cancel_task": {title: "取消任务", desc: "取消一个等待中或运行中的后台任务。", kind: mcpWrite, act: "task.cancel",
 		schema: obj(map[string]any{"id": integer("任务编号")}, "id"),
 		run: func(s *Server, r *http.Request, c *auth.MCPCredential, args json.RawMessage) (any, error) {
 			a, err := decode[struct {
@@ -825,6 +846,7 @@ var mcpTools = map[string]mcpTool{
 			if err != nil || (t.CreatorID != c.User.ID && !c.User.IsAdmin()) {
 				return nil, errors.New("任务不存在")
 			}
+			noteTask(r, t)
 			return map[string]any{"canceled": a.ID}, s.Tasks.Cancel(a.ID)
 		}},
 	"get_settings": {title: "读取设置", desc: "读取一个设置分区：site（站点名、欢迎语、自定义样式）、guest（访客）、links（签名链接有效期）、tasks（任务并发）、index（搜索索引）。", kind: mcpSettings,
@@ -842,7 +864,7 @@ var mcpTools = map[string]mcpTool{
 			}
 			return map[string]any{"section": a.Section, "values": v}, nil
 		}},
-	"update_settings": {title: "修改设置", desc: "修改一个设置分区。values 只需要包含要改的字段，没给的字段保持原值。", kind: mcpSettings,
+	"update_settings": {title: "修改设置", desc: "修改一个设置分区。values 只需要包含要改的字段，没给的字段保持原值。", kind: mcpSettings, act: "setting.save",
 		schema: obj(map[string]any{"section": map[string]any{"type": "string", "enum": []string{"site", "guest", "links", "tasks", "index"}},
 			"values": map[string]any{"type": "object", "description": "要修改的字段"}}, "section", "values"),
 		run: func(s *Server, r *http.Request, c *auth.MCPCredential, args json.RawMessage) (any, error) {
@@ -875,6 +897,7 @@ var mcpTools = map[string]mcpTool{
 			if err := s.setSection(a.Section, b); err != nil {
 				return nil, err
 			}
+			note(r).Targets = []string{a.Section}
 			v, _ := s.sectionValue(a.Section)
 			s.Log.Warn("MCP 修改了设置", "section", a.Section, "user", c.User.Name, "token", c.TokenID)
 			return map[string]any{"section": a.Section, "values": v}, nil
@@ -891,7 +914,7 @@ var mcpTools = map[string]mcpTool{
 			}
 			return map[string]any{"storages": out}, nil
 		}},
-	"set_storage_enabled": {title: "启用或停用存储", desc: "启用或停用一个存储（不改变它的其他配置）。", kind: mcpSettings,
+	"set_storage_enabled": {title: "启用或停用存储", desc: "启用或停用一个存储（不改变它的其他配置）。", kind: mcpSettings, act: "storage.update",
 		schema: obj(map[string]any{"id": integer("存储编号"), "enabled": boolean("是否启用")}, "id", "enabled"),
 		run: func(s *Server, r *http.Request, c *auth.MCPCredential, args json.RawMessage) (any, error) {
 			a, err := decode[struct {
@@ -905,10 +928,14 @@ var mcpTools = map[string]mcpTool{
 			if err != nil {
 				return nil, err
 			}
+			note(r).Targets, note(r).Detail = []string{v.MountPath}, "disabled"
+			if a.Enabled {
+				note(r).Detail = "enabled"
+			}
 			s.Log.Warn("MCP 修改了存储状态", "storage", a.ID, "enabled", a.Enabled, "user", c.User.Name)
 			return map[string]any{"id": v.ID, "mount_path": v.MountPath, "status": v.Status}, nil
 		}},
-	"build_search_index": {title: "建立搜索索引", desc: "遍历存储建立文件名索引（后台任务）。", kind: mcpSettings,
+	"build_search_index": {title: "建立搜索索引", desc: "遍历存储建立文件名索引（后台任务）。", kind: mcpSettings, act: "setting.index_build",
 		schema: obj(map[string]any{"paths": strList("只遍历这些目录，留空表示全部"), "depth": integer("最大深度，0 表示不限")}),
 		run: func(s *Server, r *http.Request, c *auth.MCPCredential, args json.RawMessage) (any, error) {
 			a, err := decode[struct {
@@ -918,13 +945,14 @@ var mcpTools = map[string]mcpTool{
 			if err != nil {
 				return nil, err
 			}
+			note(r).Targets = a.Paths
 			id, err := s.Tasks.Submit(search.KindIndex, c.User.ID, "建立搜索索引", search.IndexParams{V: 1, Paths: a.Paths, Depth: a.Depth})
 			if err != nil {
 				return nil, err
 			}
 			return map[string]any{"task": id}, nil
 		}},
-	"revoke_all_links": {title: "作废所有签名链接", desc: "作废之前签发的所有下载链接（包括列表里的和外部播放器用的）。", kind: mcpSettings, destructive: true, schema: obj(map[string]any{}),
+	"revoke_all_links": {title: "作废所有签名链接", desc: "作废之前签发的所有下载链接（包括列表里的和外部播放器用的）。", kind: mcpSettings, act: "setting.revoke_links", destructive: true, schema: obj(map[string]any{}),
 		run: func(s *Server, r *http.Request, c *auth.MCPCredential, _ json.RawMessage) (any, error) {
 			if err := s.Signer.RevokeAll(); err != nil {
 				return nil, err
@@ -934,7 +962,7 @@ var mcpTools = map[string]mcpTool{
 		}},
 }
 
-func (s *Server) mcpTransfer(c *auth.MCPCredential, args json.RawMessage, move bool) (any, error) {
+func (s *Server) mcpTransfer(r *http.Request, c *auth.MCPCredential, args json.RawMessage, move bool) (any, error) {
 	a, err := decode[struct {
 		Paths    []string `json:"paths"`
 		Dst      string   `json:"destination"`
@@ -974,6 +1002,7 @@ func (s *Server) mcpTransfer(c *auth.MCPCredential, args json.RawMessage, move b
 		a.Conflict = transfer.ConflictSkip
 	}
 	title := path.Base(src[0]) + " → " + access.Strip(c.User, dst)
+	note(r).Targets, note(r).Detail = src, dst
 	id, err := s.Tasks.Submit(kind, c.User.ID, title, transfer.CopyParams{V: 1, Src: src, Dst: dst, Conflict: a.Conflict})
 	if err != nil {
 		return nil, err
@@ -1112,6 +1141,7 @@ func (s *Server) handleMCPTokenCreate(w http.ResponseWriter, r *http.Request, u 
 	if err != nil {
 		return badRequest(err.Error())
 	}
+	note(r).Targets = []string{item.Name}
 	item.Paths = stripAll(u, item.Paths)
 	return writeJSON(w, map[string]any{"token": plain, "item": item, "endpoint": s.mcpBase(r) + "/mcp"})
 }
@@ -1120,6 +1150,12 @@ func (s *Server) handleMCPTokenDelete(w http.ResponseWriter, r *http.Request, u 
 	id, err := pathID(r)
 	if err != nil {
 		return err
+	}
+	list, _ := s.Auth.ListMCPTokens(u.ID)
+	for _, t := range list {
+		if t.ID == id {
+			note(r).Targets = []string{t.Name}
+		}
 	}
 	if err := s.Auth.DeleteMCPToken(u.ID, id); err != nil {
 		return badRequest(err.Error())

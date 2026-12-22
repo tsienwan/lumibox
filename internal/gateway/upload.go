@@ -326,6 +326,7 @@ func (s *Server) handleUploadComplete(w http.ResponseWriter, r *http.Request, u 
 	if err != nil {
 		return err
 	}
+	note(r).Targets = []string{path.Join(ses.dir, ses.name)}
 	return writeJSON(w, it)
 }
 

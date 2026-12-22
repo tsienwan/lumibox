@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsienwan/lumibox/internal/activity"
 	"github.com/tsienwan/lumibox/internal/auth"
 )
 
@@ -91,11 +92,13 @@ func (s *Server) verifyIdentity(r *http.Request, u *auth.User, in identityProof)
 		origin, host := s.origin(r)
 		if err := s.Auth.PasskeyVerifyFinish(u, origin, host, in.Ceremony, bytes.NewReader(in.Credential)); err != nil {
 			s.Auth.NoteFailure(ip)
+			s.noteFailed(r, u, activity.ViaWeb, failPasskey)
 			return &apiError{http.StatusForbidden, "bad_password", err.Error()}
 		}
 	case in.Code != "":
 		if !s.Auth.VerifyTOTP(u.ID, in.Code) {
 			s.Auth.NoteFailure(ip)
+			s.noteFailed(r, u, activity.ViaWeb, failCode)
 			return &apiError{http.StatusForbidden, "bad_password", "动态码不对或已经用过"}
 		}
 	case s.Auth.HasTOTP(u.ID):
@@ -103,6 +106,7 @@ func (s *Server) verifyIdentity(r *http.Request, u *auth.User, in identityProof)
 	default:
 		if !s.Auth.VerifyPassword(u.ID, in.Password) {
 			s.Auth.NoteFailure(ip)
+			s.noteFailed(r, u, activity.ViaWeb, failPassword)
 			return &apiError{http.StatusForbidden, "bad_password", "密码不对"}
 		}
 	}
@@ -191,5 +195,6 @@ func (s *Server) handleSessionRevokeOthers(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		return err
 	}
+	note(r).N, note(r).Skip = int(n), n == 0
 	return writeJSON(w, map[string]int64{"revoked": n})
 }

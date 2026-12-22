@@ -123,10 +123,10 @@ func (s *Service) CheckMCPToken(plain, ip string) (*MCPCredential, error) {
 		return nil, ErrMCPToken
 	}
 	var id, uid, exp int64
-	var hash, p string
+	var hash, p, label string
 	var ro, st int
-	err := s.db.QueryRow(`SELECT t.id, t.user_id, t.hash, t.read_only, t.paths, t.allow_settings, t.expires_at FROM mcp_tokens t
-		JOIN users u ON u.id = t.user_id WHERE t.prefix = ? AND u.disabled = 0`, body[:8]).Scan(&id, &uid, &hash, &ro, &p, &st, &exp)
+	err := s.db.QueryRow(`SELECT t.id, t.user_id, t.name, t.hash, t.read_only, t.paths, t.allow_settings, t.expires_at FROM mcp_tokens t
+		JOIN users u ON u.id = t.user_id WHERE t.prefix = ? AND u.disabled = 0`, body[:8]).Scan(&id, &uid, &label, &hash, &ro, &p, &st, &exp)
 	scopes := decodeScopes(p)
 	if err != nil || subtle.ConstantTimeCompare([]byte(hash), []byte(mcpHash(plain))) != 1 || (exp != 0 && time.Now().Unix() > exp) || scopes == nil {
 		s.fail(ip)
@@ -137,5 +137,5 @@ func (s *Service) CheckMCPToken(plain, ip string) (*MCPCredential, error) {
 	if err != nil {
 		return nil, ErrMCPToken
 	}
-	return &MCPCredential{AppCredential: AppCredential{User: u, ReadOnly: ro != 0, Paths: scopes}, TokenID: id, AllowSettings: st != 0}, nil
+	return &MCPCredential{AppCredential: AppCredential{User: u, Name: label, ReadOnly: ro != 0, Paths: scopes}, TokenID: id, AllowSettings: st != 0}, nil
 }

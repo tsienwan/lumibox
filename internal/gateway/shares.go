@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tsienwan/lumibox/internal/access"
+	"github.com/tsienwan/lumibox/internal/activity"
 	"github.com/tsienwan/lumibox/internal/auth"
 	"github.com/tsienwan/lumibox/internal/share"
 	"github.com/tsienwan/lumibox/internal/vfs"
@@ -113,6 +114,7 @@ func (s *Server) handleShareCreate(w http.ResponseWriter, r *http.Request, u *au
 	if err != nil {
 		return err
 	}
+	note(r).Targets = sh.Paths // 编号就是分享链接，不记
 	return writeJSON(w, shareView{sh, s.shareUsable(sh)})
 }
 
@@ -149,13 +151,16 @@ func (s *Server) handleShareUpdate(w http.ResponseWriter, r *http.Request, u *au
 	if err != nil {
 		return err
 	}
+	note(r).Targets = sh.Paths
 	return writeJSON(w, shareView{sh, s.shareUsable(sh)})
 }
 
 func (s *Server) handleShareDelete(w http.ResponseWriter, r *http.Request, u *auth.User) error {
-	if _, err := s.ownShare(u, r.PathValue("id")); err != nil {
+	sh, err := s.ownShare(u, r.PathValue("id"))
+	if err != nil {
 		return err
 	}
+	note(r).Targets = sh.Paths
 	if err := s.Shares.Delete(r.PathValue("id")); err != nil {
 		return err
 	}
@@ -231,6 +236,7 @@ func (s *Server) handleShareUnlock(w http.ResponseWriter, r *http.Request, _ *au
 	}
 	if !sh.HasPassword || !auth.CheckPassword(sh.PasswordHash(), in.Password) {
 		s.Auth.NoteFailure(ip)
+		s.noteFailed(r, nil, activity.ViaShare, failShare, sh.Paths...)
 		return &apiError{http.StatusForbidden, "bad_password", "密码不对"}
 	}
 	exp := strconv.FormatInt(time.Now().Add(24*time.Hour).Unix(), 10)

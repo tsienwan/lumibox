@@ -16,6 +16,7 @@ import (
 	"golang.org/x/net/webdav"
 
 	"github.com/tsienwan/lumibox/internal/access"
+	"github.com/tsienwan/lumibox/internal/activity"
 	"github.com/tsienwan/lumibox/internal/auth"
 	"github.com/tsienwan/lumibox/internal/driver"
 	"github.com/tsienwan/lumibox/internal/httpsec"
@@ -36,8 +37,10 @@ type Server struct {
 	FS       *vfs.Manager
 	Meta     *meta.Store // 目录密码和隐藏规则：WebDAV 客户端没法输入目录密码，设了密码的目录对非管理员不可见
 	ClientIP func(*http.Request) string
-	OnChange func(p string)                                          // 写操作之后通知（更新搜索索引等）
-	Remove   func(ctx context.Context, u *auth.User, p string) error // 删除：能放回收站的先放回收站
+	OnChange func(p string)                                                              // 写操作之后通知（更新搜索索引等）
+	Remove   func(ctx context.Context, u *auth.User, p string) (trashed bool, err error) // 删除：能放回收站的先放回收站
+	Record   func(e activity.Event)                                                      // 写一条操作记录
+	Failed   func(r *http.Request, name string)                                          // 应用密码不对
 	locks    webdav.LockSystem
 	once     sync.Once
 }
@@ -67,13 +70,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusTooManyRequests)
 			return
 		}
+		s.Failed(r, name)
 		w.Header().Set("WWW-Authenticate", `Basic realm="Files", charset="UTF-8"`)
 		http.Error(w, "用户名或应用密码不对（WebDAV 只能用在个人设置里生成的应用密码）", http.StatusUnauthorized)
 		return
 	}
 	h := &webdav.Handler{
 		Prefix:     Prefix,
-		FileSystem: &fsys{s: s, cred: cred},
+		FileSystem: &fsys{s: s, cred: cred, ip: s.ClientIP(r)},
 		LockSystem: s.locks,
 	}
 	h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), credKey, cred)))
@@ -82,6 +86,25 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 type fsys struct {
 	s    *Server
 	cred *auth.AppCredential
+	ip   string
+}
+
+// done 在写操作之后调用：通知改动，做成了的写一条操作记录。
+func (f *fsys) done(err error, action, detail, target string, others ...string) error {
+	for _, p := range append([]string{target}, others...) {
+		if f.s.OnChange != nil {
+			f.s.OnChange(p)
+		}
+	}
+	if err == nil {
+		f.record(action, detail, target)
+	}
+	return mapErr(err)
+}
+
+func (f *fsys) record(action, detail, target string) {
+	f.s.Record(activity.Event{UserID: f.cred.User.ID, User: f.cred.User.Name, Via: activity.ViaWebDAV, Client: f.cred.Name, IP: f.ip,
+		Action: action, Targets: []string{target}, Detail: detail})
 }
 
 // global 把 WebDAV 路径换成全局路径并判定权限。
@@ -160,8 +183,7 @@ func (f *fsys) Mkdir(ctx context.Context, name string, _ os.FileMode) error {
 		return err
 	}
 	_, err = f.s.FS.Mkdir(ctx, path.Dir(g), path.Base(g))
-	f.changed(g)
-	return mapErr(err)
+	return f.done(err, "file.mkdir", "", g)
 }
 
 func (f *fsys) RemoveAll(ctx context.Context, name string) error {
@@ -172,7 +194,16 @@ func (f *fsys) RemoveAll(ctx context.Context, name string) error {
 	if err := f.whole(g); err != nil {
 		return err
 	}
-	return mapErr(f.s.Remove(ctx, f.cred.User, g))
+	trashed, err := f.s.Remove(ctx, f.cred.User, g)
+	if err != nil {
+		return mapErr(err)
+	}
+	if trashed {
+		f.record("file.trash", "", g)
+	} else {
+		f.record("file.delete", "", g)
+	}
+	return nil
 }
 
 func (f *fsys) Rename(ctx context.Context, oldName, newName string) error {
@@ -189,24 +220,16 @@ func (f *fsys) Rename(ctx context.Context, oldName, newName string) error {
 	}
 	if path.Dir(src) == path.Dir(dst) {
 		_, err = f.s.FS.Rename(ctx, src, path.Base(dst))
-	} else {
-		if _, err := f.global(oldName, access.Move); err != nil {
-			return err
-		}
-		if path.Base(src) != path.Base(dst) {
-			return os.ErrPermission // 跨目录同时改名：先移动再改名的组合，第一版不支持
-		}
-		_, err = f.s.FS.MoveWithin(ctx, src, path.Dir(dst))
+		return f.done(err, "file.rename", path.Base(dst), src, dst)
 	}
-	f.changed(src)
-	f.changed(dst)
-	return mapErr(err)
-}
-
-func (f *fsys) changed(p string) {
-	if f.s.OnChange != nil {
-		f.s.OnChange(p)
+	if _, err := f.global(oldName, access.Move); err != nil {
+		return err
 	}
+	if path.Base(src) != path.Base(dst) {
+		return os.ErrPermission // 跨目录同时改名：先移动再改名的组合，第一版不支持
+	}
+	_, err = f.s.FS.MoveWithin(ctx, src, path.Dir(dst))
+	return f.done(err, "file.move", path.Dir(dst), src, dst)
 }
 
 func (f *fsys) Stat(ctx context.Context, name string) (os.FileInfo, error) {
@@ -437,8 +460,7 @@ func (w *writer) Close() error {
 	w.start()
 	w.pw.Close()
 	err := <-w.errc
-	w.f.changed(w.g)
-	return mapErr(err)
+	return w.f.done(err, "file.upload", "", w.g)
 }
 
 func (w *writer) Read([]byte) (int, error) { return 0, os.ErrInvalid }

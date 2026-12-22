@@ -57,6 +57,11 @@ type Trash struct {
 	Days int `json:"days"` // 删除多少天后自动清理，0 表示不自动清理
 }
 
+// Activity 是操作记录的设置。
+type Activity struct {
+	Days int `json:"days"` // 保留多少天，0 表示一直留着
+}
+
 // Offline 是离线下载的设置。各工具的配置另存（凭据进凭据库）。
 type Offline struct {
 	Default string                     `json:"default"`
@@ -275,6 +280,21 @@ func (s *Store) SetTrash(v Trash) error {
 		return errors.New("保留天数要在 0 到 3650 之间，0 表示不自动清理")
 	}
 	return s.set("trash", v)
+}
+
+// Activity 返回操作记录设置；出厂保留 180 天。
+func (s *Store) Activity() Activity {
+	v := Activity{Days: 180}
+	s.get("activity", &v)
+	return v
+}
+
+// SetActivity 保存操作记录设置。
+func (s *Store) SetActivity(v Activity) error {
+	if v.Days < 0 || v.Days > 3650 {
+		return errors.New("保留天数要在 0 到 3650 之间，0 表示不自动清理")
+	}
+	return s.set("activity", v)
 }
 
 // Offline 返回离线下载设置。

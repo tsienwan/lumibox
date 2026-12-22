@@ -64,10 +64,12 @@ func (s *Server) handleLogoSet(w http.ResponseWriter, r *http.Request, _ *auth.U
 	if err != nil {
 		return badRequest(err.Error())
 	}
+	note(r).Targets = []string{"logo"}
 	return writeJSON(w, map[string]int64{"logo": at})
 }
 
-func (s *Server) handleLogoDelete(w http.ResponseWriter, _ *http.Request, _ *auth.User) error {
+func (s *Server) handleLogoDelete(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	note(r).Targets = []string{"logo"}
 	if err := s.Settings.DeleteLogo(); err != nil {
 		return err
 	}

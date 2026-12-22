@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -52,6 +53,10 @@ func (s *Server) handleUserSave(w http.ResponseWriter, r *http.Request, u *auth.
 	if err != nil {
 		return badRequest(err.Error())
 	}
+	note(r).Targets = []string{saved.Name}
+	if id != 0 && in.Password != "" {
+		note(r).Detail = "password"
+	}
 	s.Access.Reload()
 	return writeJSON(w, saved)
 }
@@ -60,6 +65,9 @@ func (s *Server) handleUserDelete(w http.ResponseWriter, r *http.Request, u *aut
 	id, err := pathID(r)
 	if err != nil {
 		return err
+	}
+	if gone, err := s.Auth.UserByID(id); err == nil {
+		note(r).Targets = []string{gone.Name}
 	}
 	if err := s.Auth.DeleteUser(u, id); err != nil {
 		return badRequest(err.Error())
@@ -94,6 +102,7 @@ func (s *Server) handleGroupSave(w http.ResponseWriter, r *http.Request, _ *auth
 	if err != nil {
 		return badRequest(err.Error())
 	}
+	note(r).Targets = []string{g.Name}
 	return writeJSON(w, g)
 }
 
@@ -101,6 +110,12 @@ func (s *Server) handleGroupDelete(w http.ResponseWriter, r *http.Request, _ *au
 	id, err := pathID(r)
 	if err != nil {
 		return err
+	}
+	groups, _ := s.Auth.ListGroups()
+	for _, g := range groups {
+		if g.ID == id {
+			note(r).Targets = []string{g.Name}
+		}
 	}
 	if err := s.Auth.DeleteGroup(id); err != nil {
 		return badRequest(err.Error())
@@ -136,6 +151,7 @@ func (s *Server) handleRuleSave(w http.ResponseWriter, r *http.Request, _ *auth.
 	if err != nil {
 		return badRequest(err.Error())
 	}
+	note(r).Targets, note(r).Detail = []string{rule.Path}, rule.Effect
 	return writeJSON(w, rule)
 }
 
@@ -143,6 +159,11 @@ func (s *Server) handleRuleDelete(w http.ResponseWriter, r *http.Request, _ *aut
 	id, err := pathID(r)
 	if err != nil {
 		return err
+	}
+	for _, x := range s.Access.Rules() {
+		if x.ID == id {
+			note(r).Targets, note(r).Detail = []string{x.Path}, x.Effect
+		}
 	}
 	if err := s.Access.DeleteRule(id); err != nil {
 		return err
@@ -165,6 +186,7 @@ func (s *Server) handleMetaSave(w http.ResponseWriter, r *http.Request, _ *auth.
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
+	note(r).Targets = []string{vfs.Clean(in.Path)}
 	if err := s.Meta.Save(in, auth.HashPassword); err != nil {
 		return badRequest(err.Error())
 	}
@@ -172,6 +194,7 @@ func (s *Server) handleMetaSave(w http.ResponseWriter, r *http.Request, _ *auth.
 }
 
 func (s *Server) handleMetaDelete(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	note(r).Targets = []string{vfs.Clean(r.URL.Query().Get("path"))}
 	if err := s.Meta.Delete(r.URL.Query().Get("path")); err != nil {
 		return err
 	}
@@ -204,6 +227,7 @@ func (s *Server) handleCreateStorage(w http.ResponseWriter, r *http.Request, _ *
 	if err != nil {
 		return badRequest(err.Error())
 	}
+	note(r).Targets = []string{v.MountPath}
 	s.Access.Reload() // 挂载路径和限定的组参与授权判定
 	return writeJSON(w, v)
 }
@@ -221,6 +245,7 @@ func (s *Server) handleUpdateStorage(w http.ResponseWriter, r *http.Request, _ *
 	if err != nil {
 		return badRequest(err.Error())
 	}
+	note(r).Targets = []string{v.MountPath}
 	s.Access.Reload() // 挂载路径和限定的组参与授权判定
 	return writeJSON(w, v)
 }
@@ -229,6 +254,12 @@ func (s *Server) handleDeleteStorage(w http.ResponseWriter, r *http.Request, _ *
 	id, err := pathID(r)
 	if err != nil {
 		return err
+	}
+	list, _ := s.FS.ListStorages()
+	for _, v := range list {
+		if v.ID == id {
+			note(r).Targets = []string{v.MountPath}
+		}
 	}
 	if err := s.FS.DeleteStorage(r.Context(), id); err != nil {
 		return badRequest(err.Error())
@@ -255,6 +286,8 @@ func (s *Server) handleGetSection(w http.ResponseWriter, r *http.Request, _ *aut
 		return writeJSON(w, s.Settings.Login())
 	case "trash":
 		return writeJSON(w, s.Settings.Trash())
+	case "activity":
+		return writeJSON(w, s.Settings.Activity())
 	}
 	return &apiError{http.StatusNotFound, "not_found", "没有这个设置分区"}
 }
@@ -297,6 +330,11 @@ func (s *Server) handleSetSection(w http.ResponseWriter, r *http.Request, _ *aut
 		if err = readJSON(r, &v); err == nil {
 			err = s.Settings.SetTrash(v)
 		}
+	case "activity":
+		var v settings.Activity
+		if err = readJSON(r, &v); err == nil {
+			err = s.Settings.SetActivity(v)
+		}
 	case "login":
 		var v settings.Login
 		if err = readJSON(r, &v); err == nil {
@@ -314,6 +352,7 @@ func (s *Server) handleSetSection(w http.ResponseWriter, r *http.Request, _ *aut
 		}
 		return badRequest(err.Error())
 	}
+	note(r).Targets = []string{r.PathValue("section")}
 	return s.handleGetSection(w, r, nil)
 }
 
@@ -369,6 +408,7 @@ func (s *Server) handleSetOIDC(w http.ResponseWriter, r *http.Request, _ *auth.U
 	if err := s.Settings.SetOIDC(settings.OIDC{Providers: list}); err != nil {
 		return err
 	}
+	note(r).Targets = []string{"oidc"}
 	return s.handleGetOIDC(w, r, nil)
 }
 
@@ -473,6 +513,7 @@ func (s *Server) handleSetOffline(w http.ResponseWriter, r *http.Request, _ *aut
 	if err := s.Settings.SetOffline(st); err != nil {
 		return badRequest(err.Error())
 	}
+	note(r).Targets = []string{"offline"}
 	return s.handleGetOffline(w, r, nil)
 }
 
@@ -552,6 +593,7 @@ func (s *Server) handleOffline(w http.ResponseWriter, r *http.Request, u *auth.U
 		return badRequest("一次最多添加 100 个链接")
 	}
 	ids := []int64{}
+	note(r).Targets, note(r).N, note(r).Detail = []string{dst}, len(in.URLs), sourcesOf(in.URLs)
 	for _, raw := range in.URLs {
 		raw = strings.TrimSpace(raw)
 		if raw == "" {
@@ -591,6 +633,7 @@ func (s *Server) handleOfflineTorrent(w http.ResponseWriter, r *http.Request, u 
 		return badRequest("这不是一个种子文件")
 	}
 	name := q.Get("name")
+	note(r).Targets, note(r).Detail = []string{dst}, name
 	id, err := s.Tasks.Submit(transfer.KindOffline, u.ID, "离线下载 "+name, transfer.OfflineParams{V: 1, Torrent: body, Name: name, Tool: q.Get("tool"), Dst: dst})
 	if err != nil {
 		return err
@@ -610,6 +653,7 @@ func (s *Server) handleIndexBuild(w http.ResponseWriter, r *http.Request, u *aut
 		return err
 	}
 	in.V = 1
+	note(r).Targets = slices.Clone(in.Paths)
 	id, err := s.Tasks.Submit(search.KindIndex, u.ID, "建立搜索索引", in)
 	if err != nil {
 		return err

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tsienwan/lumibox/internal/access"
+	"github.com/tsienwan/lumibox/internal/activity"
 	"github.com/tsienwan/lumibox/internal/archive"
 	"github.com/tsienwan/lumibox/internal/auth"
 	"github.com/tsienwan/lumibox/internal/driver"
@@ -76,6 +77,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request, _ *auth.Use
 	if err != nil {
 		return err
 	}
+	by(note(r), u)
 	return s.replyLogin(w, r, tok, u, true)
 }
 
@@ -95,9 +97,14 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request, _ *auth.Use
 	}
 	tok, u, ticket, err := s.Auth.Login(in.Name, in.Password, s.clientIP(r), r.UserAgent(), in.Remember)
 	if err != nil {
+		if errors.Is(err, auth.ErrBadLogin) {
+			s.loginFailed(r, activity.ViaWeb, failPassword, in.Name)
+		}
 		return err
 	}
+	by(note(r), u)
 	if ticket != "" {
+		note(r).Skip = true // 还差两步验证，登录完再记
 		return writeJSON(w, map[string]string{"ticket": ticket})
 	}
 	return s.replyLogin(w, r, tok, u, in.Remember)
@@ -113,8 +120,13 @@ func (s *Server) handleLogin2FA(w http.ResponseWriter, r *http.Request, _ *auth.
 	}
 	tok, u, persistent, err := s.Auth.LoginSecondFactor(in.Ticket, in.Code, s.clientIP(r), r.UserAgent())
 	if err != nil {
+		if errors.Is(err, auth.ErrBadCode) {
+			s.noteFailed(r, u, activity.ViaWeb, failCode)
+		}
 		return err
 	}
+	by(note(r), u)
+	note(r).Detail = "totp"
 	return s.replyLogin(w, r, tok, u, persistent)
 }
 
@@ -132,12 +144,18 @@ func (s *Server) handlePasskeyFinish(w http.ResponseWriter, r *http.Request, _ *
 	remember := r.URL.Query().Get("remember") == "1"
 	tok, u, err := s.Auth.PasskeyLoginFinish(origin, host, r.URL.Query().Get("ceremony"), s.clientIP(r), r.UserAgent(), remember, r.Body)
 	if err != nil {
+		if errors.Is(err, auth.ErrVerification) {
+			s.noteFailed(r, nil, activity.ViaWeb, failPasskey)
+		}
 		return err
 	}
+	by(note(r), u)
+	note(r).Detail = "passkey"
 	return s.replyLogin(w, r, tok, u, remember)
 }
 
-func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	note(r).Skip = u == nil // 本来就没登录
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		s.Auth.Logout(c.Value)
 	}
@@ -258,6 +276,7 @@ func (s *Server) handleUnlock(w http.ResponseWriter, r *http.Request, u *auth.Us
 	ip := s.clientIP(r)
 	if !s.Auth.Allowed(ip) || !auth.CheckPassword(eff.PasswordHash, in.Password) {
 		s.Auth.NoteFailure(ip)
+		s.noteFailed(r, u, activity.ViaWeb, failFolder, eff.PasswordPath)
 		return &apiError{http.StatusForbidden, "bad_password", "密码不对"}
 	}
 	exp := strconv.FormatInt(time.Now().Add(7*24*time.Hour).Unix(), 10)
@@ -377,6 +396,7 @@ func (s *Server) handleMkdir(w http.ResponseWriter, r *http.Request, u *auth.Use
 		return err
 	}
 	s.changed(path.Join(g, in.Name))
+	note(r).Targets = []string{path.Join(g, in.Name)}
 	return writeJSON(w, it)
 }
 
@@ -404,6 +424,7 @@ func (s *Server) handleRename(w http.ResponseWriter, r *http.Request, u *auth.Us
 	}
 	s.changed(g)
 	s.changed(path.Join(path.Dir(g), in.Name))
+	note(r).Targets, note(r).Detail = []string{g}, in.Name
 	return writeJSON(w, it)
 }
 
@@ -437,15 +458,20 @@ func (s *Server) handleRemove(w http.ResponseWriter, r *http.Request, u *auth.Us
 		Trash bool `json:"trash,omitempty"`
 	}
 	failed, trashed := []failure{}, []int64{}
+	e := note(r)
 	for _, g := range targets {
 		id, err := s.deletePath(r.Context(), u, g, in.Permanent)
 		if err != nil {
 			var me *trash.MoveError
 			failed = append(failed, failure{access.Strip(u, g), err.Error(), errors.As(err, &me)})
-		} else if id != 0 {
+			continue
+		}
+		e.Targets = append(e.Targets, g)
+		if id != 0 {
 			trashed = append(trashed, id)
 		}
 	}
+	noteDeleted(e, len(trashed))
 	return writeJSON(w, map[string]any{"failed": failed, "trashed": trashed})
 }
 
@@ -490,6 +516,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request, u *auth.Us
 		return err
 	}
 	s.changed(path.Join(g, up.Name))
+	note(r).Targets = []string{path.Join(g, up.Name)}
 	return writeJSON(w, it)
 }
 
@@ -843,6 +870,7 @@ func (s *Server) submitCopy(w http.ResponseWriter, r *http.Request, u *auth.User
 		title += " 等 " + strconv.Itoa(len(src)) + " 项"
 	}
 	title += " → " + access.Strip(u, dst)
+	note(r).Targets, note(r).Detail = src, dst
 	id, err := s.Tasks.Submit(kind, u.ID, title, transfer.CopyParams{V: 1, Src: src, Dst: dst, Conflict: in.Conflict})
 	if err != nil {
 		return err
@@ -892,6 +920,7 @@ func (s *Server) handleBatchRename(w http.ResponseWriter, r *http.Request, u *au
 		}
 		seen[p.To] = true
 	}
+	note(r).Targets, note(r).N = []string{g}, len(in.Pairs)
 	id, err := s.Tasks.Submit(transfer.KindRename, u.ID, "批量重命名 "+strconv.Itoa(len(in.Pairs))+" 项（"+access.Strip(u, g)+"）",
 		transfer.RenameParams{V: 1, Dir: g, Pairs: in.Pairs})
 	if err != nil {
@@ -927,6 +956,7 @@ func (s *Server) handleDecompress(w http.ResponseWriter, r *http.Request, u *aut
 	if err := s.checkPassword(r, u, dst); err != nil {
 		return err
 	}
+	note(r).Targets, note(r).Detail = []string{src}, dst
 	id, err := s.Tasks.Submit(transfer.KindDecompress, u.ID, "解压 "+path.Base(src)+" → "+access.Strip(u, dst),
 		transfer.DecompressParams{V: 1, Archive: src, Dst: dst, NewDir: in.NewDir, Conflict: in.Conflict})
 	if err != nil {

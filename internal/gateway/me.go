@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/tsienwan/lumibox/internal/access"
+	"github.com/tsienwan/lumibox/internal/activity"
 	"github.com/tsienwan/lumibox/internal/auth"
 	"github.com/tsienwan/lumibox/internal/backup"
 )
@@ -82,8 +83,17 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request, _ *a
 			code = "not_bound"
 		}
 		s.Log.Info("单点登录失败", "err", err)
+		if code != "expired" {
+			s.noteFailed(r, nil, activity.ViaWeb, failOIDC)
+		}
+		note(r).Skip = true
 		http.Redirect(w, r, "/@login?login_error="+code, http.StatusFound)
 		return nil
+	}
+	by(note(r), res.User)
+	note(r).Detail = "oidc"
+	if res.Linked {
+		note(r).Action, note(r).Detail = "auth.oidc_link", ""
 	}
 	if res.Token != "" {
 		http.SetCookie(w, s.sessionCookieFor(r, res.Token, res.Persistent))
@@ -165,6 +175,7 @@ func (s *Server) checkMyPassword(r *http.Request, u *auth.User, pwd string) erro
 	}
 	if !s.Auth.VerifyPassword(u.ID, pwd) {
 		s.Auth.NoteFailure(ip)
+		s.noteFailed(r, u, activity.ViaWeb, failPassword)
 		return badRequest("密码不对")
 	}
 	return nil
@@ -222,6 +233,9 @@ func (s *Server) handleMyPasskeyFinish(w http.ResponseWriter, r *http.Request, u
 	if len([]rune(name)) > 40 {
 		return badRequest("名字最长 40 个字")
 	}
+	if name != "" {
+		note(r).Targets = []string{name}
+	}
 	if err := s.Auth.PasskeyAddFinish(u, origin, host, q.Get("ceremony"), name, r.Body); err != nil {
 		return err
 	}
@@ -229,6 +243,12 @@ func (s *Server) handleMyPasskeyFinish(w http.ResponseWriter, r *http.Request, u
 }
 
 func (s *Server) handleMyPasskeyDelete(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	pks, _ := s.Auth.ListPasskeys(u.ID)
+	for _, k := range pks {
+		if k.ID == r.PathValue("id") && k.Name != "" {
+			note(r).Targets = []string{k.Name}
+		}
+	}
 	if err := s.Auth.DeletePasskey(u.ID, r.PathValue("id")); err != nil {
 		return badRequest(err.Error())
 	}
@@ -253,6 +273,7 @@ func (s *Server) handleAppPasswordCreate(w http.ResponseWriter, r *http.Request,
 		return badRequest(err.Error())
 	}
 	item.Paths = stripAll(u, item.Paths)
+	note(r).Targets = []string{item.Name}
 	return writeJSON(w, map[string]any{"password": plain, "item": item})
 }
 
@@ -261,6 +282,12 @@ func (s *Server) handleAppPasswordDelete(w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		return err
 	}
+	apps, _ := s.Auth.ListAppPasswords(u.ID)
+	for _, a := range apps {
+		if a.ID == id {
+			note(r).Targets = []string{a.Name}
+		}
+	}
 	if err := s.Auth.DeleteAppPassword(u.ID, id); err != nil {
 		return badRequest(err.Error())
 	}
@@ -268,6 +295,7 @@ func (s *Server) handleAppPasswordDelete(w http.ResponseWriter, r *http.Request,
 }
 
 func (s *Server) handleOIDCUnlink(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	note(r).Targets = []string{r.PathValue("id")}
 	if err := s.Auth.OIDCUnlink(u.ID, r.PathValue("id")); err != nil {
 		return err
 	}
