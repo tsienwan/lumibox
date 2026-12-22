@@ -94,8 +94,8 @@ export function SearchView({ query, path, guest, admin, goTasks, onUndo, onTask,
     if (can("rename")) out.push({ label: t("重命名"), icon: <Pencil />, onClick: () => setDialog({ kind: "rename", hit: h }) });
     if (can("copy")) out.push({ label: t("复制到…"), icon: <Copy />, onClick: () => setDialog({ kind: "copy", hit: h }) });
     if (can("move")) out.push({ label: t("移动到…"), icon: <FolderInput />, onClick: () => setDialog({ kind: "move", hit: h }) });
-    if (can("move")) out.push({ label: t("剪切"), icon: <Scissors />, onClick: () => { setClip({ mode: "cut", dir: parentOf(h.path), names: [h.name] }); toast(t("已剪切 {n} 项，到目标目录粘贴", { n: 1 })); } });
-    if (can("copy")) out.push({ label: t("复制"), icon: <ClipboardCopy />, onClick: () => { setClip({ mode: "copy", dir: parentOf(h.path), names: [h.name] }); toast(t("已复制 {n} 项，到目标目录粘贴", { n: 1 })); } });
+    if (can("move")) out.push({ label: t("剪切"), icon: <Scissors />, onClick: () => clipTo(h, "cut") });
+    if (can("copy")) out.push({ label: t("复制"), icon: <ClipboardCopy />, onClick: () => clipTo(h, "copy") });
     if (!guest && can("share")) out.push({ label: t("分享"), icon: <Share2 />, onClick: () => setDialog({ kind: "share", hit: h }) });
     if (!guest) out.push(isFavorite(favs, h.path) ? { label: t("取消收藏"), icon: <StarOff />, onClick: () => toggleFavorites([h.path]) } : { label: t("加入收藏"), icon: <Star />, onClick: () => toggleFavorites([h.path]) });
     if (can("delete")) out.push({ label: "", sep: true }, { label: t("删除"), icon: <Trash2 />, danger: true, onClick: () => setDialog({ kind: "delete", hit: h }) });
@@ -103,13 +103,20 @@ export function SearchView({ query, path, guest, admin, goTasks, onUndo, onTask,
     out.push({ label: t("详情"), icon: <Info />, onClick: () => setDialog({ kind: "details", hit: h }) });
     return out;
   };
+  const clipTo = (h: SearchHit, mode: "cut" | "copy") => {
+    if (h.mount || !at(h)?.perms.includes(mode === "cut" ? "move" : "copy")) return false;
+    setClip({ mode, dir: parentOf(h.path), names: [h.name] });
+    toast(mode === "cut" ? t("已剪切 {n} 项，到目标目录粘贴", { n: 1 }) : t("已复制 {n} 项，到目标目录粘贴", { n: 1 }));
+    return true;
+  };
   const openMenu = (h: SearchHit, x: number, y: number) => { setCur(h.path); setMenu({ x, y, label: t("更多操作"), title: h.name, sub: parentOf(h.path), items: menuFor(h) }); };
   const onKey = (e: React.KeyboardEvent, h: SearchHit) => {
     const rows = [...(list.current?.querySelectorAll<HTMLElement>("button.hit") ?? [])];
     const i = rows.indexOf(e.currentTarget as HTMLElement);
     const to = e.key === "ArrowDown" ? i + 1 : e.key === "ArrowUp" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : -1;
     if (rows[to]) rows[to].focus();
-    else if (e.key === "Enter") go(h, true);
+    else if (e.key === "Enter" || e.key === " ") go(h, true);
+    else if ((e.ctrlKey || e.metaKey) && /^[xc]$/i.test(e.key)) { if (window.getSelection()?.toString() || !clipTo(h, e.key.toLowerCase() === "x" ? "cut" : "copy")) return; }
     else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) { const r = e.currentTarget.getBoundingClientRect(); openMenu(h, r.left + 60, r.bottom - 6); }
     else if (e.key === "F2" && !h.mount && at(h)?.perms.includes("rename")) setDialog({ kind: "rename", hit: h });
     else if (e.key === "Delete" && !h.mount && at(h)?.perms.includes("delete")) setDialog({ kind: "delete", hit: h });

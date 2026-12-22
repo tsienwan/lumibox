@@ -1118,12 +1118,6 @@ img.site-logo { display: block; flex: none; object-fit: contain; }
 .secret-gen .input { flex: 1; min-width: 0; }
 .secret-gen .btn { flex: none; }
 
-/* 键盘快捷键一览 */
-.keys-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.keys-table td { padding: 6px 4px; border-bottom: 1px solid var(--border); vertical-align: middle; }
-.keys-table tr:last-child td { border-bottom: 0; }
-.keys-table td:first-child { width: 42%; white-space: nowrap; }
-.keys-table kbd { display: inline-block; padding: 2px 7px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 6px; background: var(--hover); font: 600 12px/1.5 var(--mono); color: var(--text); }
 
 @keyframes sheet-up { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
 

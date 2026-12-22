@@ -8,8 +8,8 @@ import {
 import { DetailsDialog } from "./files/DetailsDialog";
 import { api, archiveURL, hasThumb, saveContent, signedURL, thumbURL, type ApiError, type Item, type ListReply } from "../api";
 import { useT } from "../i18n";
-import { isArchive, join, parentOf, pathFromURL, urlFromPath } from "../paths";
-import { ContextMenu, Empty, Md, Modal, Sheet, SheetItems, copyText, fmtSize, fmtTime, toast, toastErr, type CtxItem, Menu, useNarrow } from "../components/ui";
+import { baseName, isArchive, join, parentOf, pathFromURL, urlFromPath } from "../paths";
+import { ContextMenu, Empty, Md, Sheet, SheetItems, copyText, fmtSize, fmtTime, toast, toastErr, type CtxItem, Menu, useNarrow } from "../components/ui";
 import { GridView, ListView, parseSort, sortItems, type DragHandlers, type SortState } from "../components/FileList";
 import { ReceiveDialog } from "../components/ReceiveDialog";
 import { ShareDialog } from "../components/ShareDialog";
@@ -41,7 +41,7 @@ function save(k: string, v: unknown) { try { localStorage.setItem(k, JSON.string
 type Dialog =
   | { kind: "mkdir" } | { kind: "rename"; item: Item } | { kind: "delete"; names: string[] }
   | { kind: "copy" | "move" | "batch"; names: string[] } | { kind: "share"; names: string[]; self?: boolean } | { kind: "receive"; path: string } | { kind: "offline" }
-  | { kind: "decompress"; name: string } | { kind: "archive"; item: Item } | { kind: "details"; item: Item } | { kind: "keys" } | { kind: "storage"; path: string; mode: "edit" | "icon" }
+  | { kind: "decompress"; name: string } | { kind: "archive"; item: Item } | { kind: "details"; item: Item } | { kind: "storage"; path: string; mode: "edit" | "icon" }
   | { kind: "xfer"; mode: "copy" | "move"; from: string; names: string[]; to: string; fromClip?: boolean };
 
 interface ArchivePreview { archive: string; item: Item; inner: string; siblings: Item[]; innerDir: string }
@@ -65,8 +65,8 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
   const [userSort, setUserSort] = useState<SortState | null>(() => load("lumibox.sort"));
   const [userView, setUserView] = useState<View | null>(() => load("lumibox.view"));
   const [sel, setSel] = useState<Set<string>>(new Set());
-  const anchor = useRef<number>(-1);
-  const cursor = useRef<number>(-1); // Shift + 方向键连选时，当前移到了哪一项
+  const anchor = useRef(""); // 连选的起点
+  const cursor = useRef({ i: -1, name: "" }); // 键盘移到了哪一项
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [arcPreview, setArcPreview] = useState<ArchivePreview | null>(null);
@@ -105,7 +105,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
     } finally { if (seq === reqSeq.current) setLoading(false); }
   }, [path]);
 
-  useEffect(() => { setSel(new Set()); setPicking(false); anchor.current = -1; setData(null); setError(null); setPreview(null); refresh(); }, [refresh]);
+  useEffect(() => { setSel(new Set()); setPicking(false); anchor.current = ""; cursor.current = { i: -1, name: "" }; setFocusName(undefined); setData(null); setError(null); setPreview(null); refresh(); }, [refresh]);
 
   const leaveSearch = useRef(() => {});
   leaveSearch.current = () => { if (search) nav(urlFromPath(path), { replace: true }); };
@@ -239,12 +239,15 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
       else open(sorted[idx]);
       return;
     }
+    const start = sorted.findIndex((x) => x.name === anchor.current);
+    cursor.current = { i: idx, name };
     // 单击文件夹不勾选也不进入（双击才进入）；要选文件夹用勾选框，或按住 Ctrl / Shift 点。
     if (sorted[idx].is_dir && plain) return;
     setSel((prev) => {
       const next = new Set(e.metaKey || e.ctrlKey ? prev : []);
-      if (e.shiftKey && anchor.current >= 0) {
-        const [a, b] = [Math.min(anchor.current, idx), Math.max(anchor.current, idx)];
+      const from = e.shiftKey ? start : -1;
+      if (from >= 0) {
+        const [a, b] = [Math.min(from, idx), Math.max(from, idx)];
         for (let i = a; i <= b; i++) next.add(sorted[i].name);
       } else if ((e.metaKey || e.ctrlKey) && prev.has(name)) {
         next.delete(name);
@@ -253,7 +256,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
       }
       return next;
     });
-    if (!e.shiftKey) anchor.current = idx;
+    if (!e.shiftKey) anchor.current = name;
   };
   const toggle = (name: string) => setSel((prev) => { const n = new Set(prev); if (n.has(name)) n.delete(name); else n.add(name); return n; });
   const allSelected = sorted.length > 0 && sel.size === sorted.length;
@@ -432,46 +435,88 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
 
   // ---- 键盘 ----
   const searchInput = useRef<HTMLInputElement>(null);
-  // moveCursor 用方向键在列表里移动：选中移到的那一项并把焦点放上去；按住 Shift 时从起点连选。
-  const moveCursor = (delta: number, extend: boolean) => {
-    if (!sorted.length) return;
-    const cur = anchor.current >= 0 && anchor.current < sorted.length ? anchor.current : -1;
-    const last = [...sel].map((n) => sorted.findIndex((x) => x.name === n)).filter((i) => i >= 0);
-    const from = extend && cursor.current >= 0 ? cursor.current : last.length ? (delta > 0 ? Math.max(...last) : Math.min(...last)) : cur;
-    const to = from < 0 ? (delta > 0 ? 0 : sorted.length - 1) : Math.min(sorted.length - 1, Math.max(0, from + delta));
-    cursor.current = to;
-    if (extend && cur >= 0) {
-      const [a, b] = [Math.min(cur, to), Math.max(cur, to)];
-      setSel(new Set(sorted.slice(a, b + 1).map((x) => x.name)));
-    } else {
-      anchor.current = to;
-      setSel(new Set([sorted[to].name]));
-    }
+  const indexOf = useMemo(() => new Map(sorted.map((x, i) => [x.name, i])), [sorted]);
+  // 键盘从哪一项出发：焦点在哪一行就是哪一行，否则是上次点的、移到的那一项。那一项已经不在了（刚删掉）时返回它原来的位置，gone 为真。
+  const here = (): { i: number; gone?: boolean } => {
+    const row = document.activeElement?.closest<HTMLElement>("[data-name]");
+    const i = indexOf.get(row && box.current?.contains(row) ? row.dataset.name! : cursor.current.name);
+    return i !== undefined ? { i } : { i: Math.min(cursor.current.i, sorted.length - 1), gone: true };
+  };
+  // 把选中和焦点移到第 to 项；extend（按住 Shift）时从起点连选到这里。
+  const moveTo = (to: number, extend: boolean) => {
+    const start = extend ? indexOf.get(anchor.current) ?? here().i : -1;
     const name = sorted[to].name;
-    setFocusName(name);
+    if (start >= 0) {
+      anchor.current = sorted[start].name;
+      setSel(new Set(sorted.slice(Math.min(start, to), Math.max(start, to) + 1).map((x) => x.name)));
+    } else {
+      anchor.current = name;
+      setSel(new Set([name]));
+    }
+    cursor.current = { i: to, name };
+    setFocusName(name); // 还没画出来的行由列表滚过去再给焦点
     requestAnimationFrame(() => {
       const el = box.current?.querySelector<HTMLElement>(`[data-name="${CSS.escape(name)}"]`);
       el?.scrollIntoView({ block: "nearest" });
       el?.querySelector<HTMLElement>("button.link")?.focus({ preventScroll: true });
     });
   };
-  // 网格视图一行有几格：网格自己按宽度算好记在 data-cols 上。
-  const gridCols = () => Math.max(1, Number(box.current?.querySelector<HTMLElement>("[data-cols]")?.dataset.cols) || 1);
+  // 按键要移到哪一项；不是移动用的键返回 -1。网格一行有几格、一屏有几行，都看画出来的样子。
+  const keyTarget = (key: string): number => {
+    const last = sorted.length - 1, { i, gone } = here();
+    const grid = view === "grid";
+    const cols = grid ? Math.max(1, Number(box.current?.querySelector<HTMLElement>("[data-cols]")?.dataset.cols) || 1) : 1;
+    if (key === "Home") return 0;
+    if (key === "End") return last;
+    if (key === "PageDown" || key === "PageUp") {
+      const row = box.current?.querySelector<HTMLElement>("[data-name]"), pane = box.current?.querySelector<HTMLElement>(".lb-filelist");
+      const page = Math.max(1, Math.floor((pane?.clientHeight ?? 0) / (row?.offsetHeight || 52)) - 1) * cols;
+      return Math.min(last, Math.max(0, i + (key === "PageDown" ? page : -page)));
+    }
+    const step = key === "ArrowDown" ? cols : key === "ArrowUp" ? -cols : grid && key === "ArrowRight" ? 1 : grid && key === "ArrowLeft" ? -1 : 0;
+    if (!step) return -1;
+    if (i < 0) return step > 0 ? 0 : last;
+    if (gone) return i;
+    if (i + step < 0) return cols > 1 && step < -1 ? i : 0;
+    // 最后一行没排满时，从上一行往下移到最后一项；已经在最后一行就不动。
+    if (i + step > last) return cols > 1 && step > 1 && Math.floor(i / cols) === Math.floor(last / cols) ? i : last;
+    return i + step;
+  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (dialog || preview || ctx || arcPreview || (e.target as HTMLElement).closest("input:not([type=checkbox]), textarea, select, [role=dialog]")) return;
+      const at = e.target as HTMLElement;
+      if (e.defaultPrevented || dialog || preview || ctx || arcPreview || at.closest("input:not([type=checkbox]), textarea, select, [role=dialog], [role=menu], [role=listbox]")
+        || document.querySelector("[aria-modal=true]")) return;
       const bare = !e.ctrlKey && !e.metaKey && !e.altKey;
       if (e.key === "/" && bare) { e.preventDefault(); searchInput.current?.focus(); return; }
-      if (e.key === "?" && !e.ctrlKey && !e.metaKey) { e.preventDefault(); setDialog({ kind: "keys" }); return; }
-      if ((e.key === "ArrowDown" || e.key === "ArrowUp" || (view === "grid" && (e.key === "ArrowLeft" || e.key === "ArrowRight"))) && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        e.preventDefault();
-        const step = view === "grid" && (e.key === "ArrowDown" || e.key === "ArrowUp") ? gridCols() : 1;
-        moveCursor(e.key === "ArrowDown" || e.key === "ArrowRight" ? step : -step, e.shiftKey);
+      // 看搜索结果时，列表里的按键由结果自己处理；这里只管移进去和退出来。
+      if (search) {
+        if (bare && e.key === "ArrowDown") { e.preventDefault(); box.current?.querySelector<HTMLElement>("button.hit")?.focus(); }
+        else if (bare && (e.key === "Backspace" || e.key === "Escape")) { e.preventDefault(); nav(urlFromPath(path)); }
         return;
       }
-      if ((e.key === "Backspace" && bare || e.key === "ArrowUp" && e.altKey) && path !== "/") { e.preventDefault(); nav(urlFromPath(parentOf(path))); return; }
+      if (e.metaKey && e.key === "Backspace") { if (sel.size && can("delete") && !selItems.some(fixed)) { e.preventDefault(); setDialog({ kind: "delete", names: [...sel] }); } return; }
+      if ((e.key === "Backspace" && bare || e.key === "ArrowUp" && e.altKey) && path !== "/") {
+        // 回到上级之后停在刚才的目录上，接着用方向键。
+        e.preventDefault(); nav(urlFromPath(parentOf(path)), { state: { focus: baseName(path) } }); return;
+      }
+      if (bare && sorted.length) {
+        const to = keyTarget(e.key);
+        if (to >= 0) { e.preventDefault(); moveTo(to, e.shiftKey); return; }
+      }
+      // 空格预览：焦点在某一行的名字上就是那一项，否则是选中的那一项。别的按钮、勾选框上的空格照常。
+      if (e.key === " " && bare) {
+        const link = at.closest("[data-name] button.link");
+        if (!link && at.closest("button, a, input, label, summary, [role=button], [tabindex]")) return;
+        const it = sorted[link ? here().i : sel.size === 1 ? indexOf.get([...sel][0]) ?? -1 : -1];
+        if (!it) return;
+        e.preventDefault();
+        if (it.is_dir) setDialog({ kind: "details", item: it });
+        else open(it);
+        return;
+      }
       // 焦点在按钮上时回车由按钮自己处理（名字按钮就是打开）。
-      if (e.key === "Enter" && bare && sel.size === 1 && !(e.target as HTMLElement).closest("button, a")) {
+      if (e.key === "Enter" && bare && sel.size === 1 && !at.closest("button, a")) {
         const it = sorted.find((x) => sel.has(x.name));
         if (it) { e.preventDefault(); open(it); }
         return;
@@ -487,19 +532,22 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
       }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v" && canPaste) { e.preventDefault(); paste(); }
       else if (e.key === "Escape") setSel(new Set());
-      else if (e.key === "Delete" && sel.size && can("delete")) setDialog({ kind: "delete", names: [...sel] });
+      else if (e.key === "Delete" && sel.size && can("delete") && !selItems.some(fixed)) setDialog({ kind: "delete", names: [...sel] });
       else if (e.key === "Enter" && e.altKey && sel.size === 1) { const it = sorted.find((x) => sel.has(x.name)); if (it) { e.preventDefault(); setDialog({ kind: "details", item: it }); } }
       else if (e.key === "F2" && sel.size === 1 && can("rename")) { const it = sorted.find((x) => sel.has(x.name)); if (it && !fixed(it)) setDialog({ kind: "rename", item: it }); }
-      else if ((e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) && !search) {
+      else if ((e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey))) {
         // 焦点不在某一行上时，菜单出现在列表中间；什么都没选时是当前目录的菜单。
         e.preventDefault();
         const r = box.current?.getBoundingClientRect();
         setCtx({ x: r ? r.left + r.width / 2 - 90 : 200, y: r ? r.top + 80 : 200, names: [...sel] });
       }
     };
+    // 有的浏览器松开空格时还会点一下按钮，打开就成了两次。
+    const onUp = (e: KeyboardEvent) => { if (e.key === " " && (e.target as HTMLElement).closest?.("[data-name] button.link")) e.preventDefault(); };
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [dialog, preview, ctx, arcPreview, sorted, sel, can, canPaste, clip, path, view, search]);
+    document.addEventListener("keyup", onUp);
+    return () => { document.removeEventListener("keydown", onKey); document.removeEventListener("keyup", onUp); };
+  }, [dialog, preview, ctx, arcPreview, sorted, sel, can, canPaste, clip, path, view, search, indexOf]);
 
   const single = selItems.length === 1 ? selItems[0] : null;
   const selFixed = selItems.some(fixed);
@@ -625,7 +673,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
           {dragging && <div className="lb-drop"><UploadCloud /><span>{writable ? t("松开即可上传到这里") : t("这里不能上传")}</span></div>}
           {sel.size > 0 && !search && !narrow && (
             <div className="selbar float" role="toolbar" aria-label={t("选中的项目")}>
-              <span><b>{sel.size}</b> {t("项已选择")}</span>
+              <span aria-live="polite" aria-atomic="true"><b>{sel.size}</b> {t("项已选择")}</span>
               <span className="grow" />
               {single && !single.is_dir && <a className="btn sm" title={t("下载")} aria-label={t("下载")} href={fileURL(single, true)}><Download /><span className="lbl">{t("下载")}</span></a>}
               {(single?.is_dir || selItems.length > 1) && canZip(selItems) && <button className="btn sm" title={t("打包下载")} aria-label={t("打包下载")} onClick={() => zipDownload([...sel])}><FolderDown /><span className="lbl">{t("打包下载")}</span></button>}
@@ -749,7 +797,12 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
             canWrite={writable} save={writable ? async (blob) => { await saveContent(join(path, pvItem.name), blob); refresh(true); } : undefined}
             progress={progress} open={(name) => { const it = byName.get(name); if (it) open(it); }}
             qualities={() => api.videoStreams(join(path, pvItem.name)).then((r) => r.streams ?? [], () => [])}
-            onClose={() => setPreview(null)} />
+            onClose={() => {
+              setPreview(null);
+              // 看着看着翻到了别的文件：选中和焦点跟过去，关掉以后接着删除、改名的就是刚看的这个。
+              const i = indexOf.get(pvItem.name);
+              if (i !== undefined && !touchOnly() && !narrow && cursor.current.name !== pvItem.name) moveTo(i, false);
+            }} />
         </Suspense>
       )}
       {arcPreview && (
@@ -777,7 +830,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
       {dialog?.kind === "mkdir" && <NameDialog title={t("新建文件夹")} initial="" action={t("新建")} onClose={() => setDialog(null)}
         onSubmit={async (name) => { await api.mkdir(path, name); toast(t("已新建文件夹")); refresh(true); }} />}
       {dialog?.kind === "rename" && <NameDialog title={t("重命名")} initial={dialog.item.name} action={t("保存")} onClose={() => setDialog(null)}
-        onSubmit={async (name) => { await api.rename(join(path, dialog.item.name), name); setSel(new Set()); refresh(true); }} />}
+        onSubmit={async (name) => { await api.rename(join(path, dialog.item.name), name); setSel(new Set(narrow ? [] : [name])); setFocusName(name); refresh(true); }} />}
       {dialog?.kind === "delete" && <DeleteDialog names={dialog.names} mode={data?.delete} days={data?.trash_days} onClose={() => setDialog(null)}
         onConfirm={async (permanent) => {
           const { failed, trashed } = await api.remove(dialog.names.map((n) => join(path, n)), permanent);
@@ -793,7 +846,6 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
         onClose={() => setDialog(null)} />}
       {dialog?.kind === "batch" && <BatchRenameDialog dir={path} names={sorted.filter((x) => dialog.names.includes(x.name)).map((x) => x.name)}
         existing={sorted.map((x) => x.name)} goTasks={goTasks} onClose={() => { setDialog(null); watchTasks(); }} />}
-      {dialog?.kind === "keys" && <KeysDialog onClose={() => setDialog(null)} />}
       {dialog?.kind === "share" && <ShareDialog paths={dialog.self ? [path] : dialog.names.map((n) => join(path, n))} onClose={() => setDialog(null)} />}
       {dialog?.kind === "receive" && <ReceiveDialog path={dialog.path} onClose={() => setDialog(null)} />}
       {dialog?.kind === "offline" && <OfflineDialog dir={path} goTasks={goTasks} onClose={() => { setDialog(null); watchTasks(); }} />}
@@ -805,23 +857,5 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
           onClose={() => setDialog(null)} />
       )}
     </>
-  );
-}
-
-/** 键盘快捷键一览（在文件页按 ? 打开）。 */
-function KeysDialog({ onClose }: { onClose: () => void }) {
-  const t = useT();
-  const rows: [string, string][] = [
-    ["↑ ↓", t("上下移动选中")], ["← →", t("网格视图里左右移动")], ["Shift + ↑ ↓", t("连选")],
-    ["Enter", t("打开选中的一项")], ["Backspace / Alt + ↑", t("返回上一级目录")],
-    ["Ctrl + A", t("全选")], ["Ctrl + C / X / V", t("复制、剪切、粘贴")], ["Delete", t("删除")], ["F2", t("重命名")],
-    ["Alt + Enter", t("详细信息")], ["Shift + F10", t("打开右键菜单")], ["/", t("跳到搜索框")], ["Esc", t("取消选中")], ["?", t("显示这个列表")],
-  ];
-  return (
-    <Modal title={t("键盘快捷键")} onClose={onClose} foot={<button className="btn primary" onClick={onClose}>{t("知道了")}</button>}>
-      <table className="keys-table">
-        <tbody>{rows.map(([k, v]) => <tr key={k}><td><kbd>{k}</kbd></td><td>{v}</td></tr>)}</tbody>
-      </table>
-    </Modal>
   );
 }

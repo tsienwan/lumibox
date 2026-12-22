@@ -151,6 +151,21 @@ function menuKey(e: React.KeyboardEvent, it: Item, onMenu?: FileListProps["onMen
   }
 }
 
+/** 滚到 focusName 那一项并把焦点放上去（跳转过来、键盘移动、改名之后）。每个名字只做一次：之后列表刷新时不再抢焦点。near 表示那一行已经画出来了。 */
+function useFocusName(box: React.RefObject<HTMLDivElement | null>, items: Item[], focusName: string | undefined, scroll: (index: number, near: boolean) => void) {
+  const done = useRef("");
+  useEffect(() => {
+    if (!focusName) { done.current = ""; return; }
+    if (done.current === focusName) return;
+    const i = items.findIndex((x) => x.name === focusName);
+    if (i < 0) return;
+    const find = () => box.current?.querySelector<HTMLElement>(`[data-name="${CSS.escape(focusName)}"] button.link`);
+    scroll(i, !!find());
+    const id = setTimeout(() => { done.current = focusName; find()?.focus({ preventScroll: true }); }, 60);
+    return () => clearTimeout(id);
+  }, [focusName, items]);
+}
+
 export function ListView({ items, sel, click, toggle, allSelected, selectAll, open, onMenu, rowMenu, sort, setSort, focusName, label, drag, thumb, compact, selecting, press }: FileListProps) {
   const t = useT();
   const dnd = useDnd(compact ? undefined : drag);
@@ -160,14 +175,7 @@ export function ListView({ items, sel, click, toggle, allSelected, selectAll, op
   const v = useVirtualizer({ count: items.length, getScrollElement: () => scroller.current, estimateSize: () => rowH, overscan: 12 });
   useEffect(() => { v.measure(); }, [rowH]);
   const selectable = !!sel;
-  useEffect(() => {
-    if (!focusName) return;
-    const i = items.findIndex((x) => x.name === focusName);
-    if (i < 0) return;
-    v.scrollToIndex(i, { align: "center" });
-    const id = setTimeout(() => scroller.current?.querySelector<HTMLElement>(`[data-name="${CSS.escape(focusName)}"] button.link`)?.focus(), 60);
-    return () => clearTimeout(id);
-  }, [focusName, items]);
+  useFocusName(scroller, items, focusName, (i, near) => v.scrollToIndex(i, { align: near ? "auto" : "center" }));
   const head = (key: SortKey, text: string) => setSort ? (
     <button onClick={() => setSort({ key, desc: sort.key === key ? !sort.desc : false })}>
       {text}{sort.key === key && (sort.desc ? <ArrowDown aria-label={t("降序")} /> : <ArrowUp aria-label={t("升序")} />)}
@@ -313,14 +321,7 @@ export function GridView({ items, sel, click, toggle, allSelected, selectAll, op
     count: rows, getScrollElement: () => box.current, estimateSize: () => 206, overscan: 3,
     gap: GRID_GAP, paddingStart: GRID_PAD, paddingEnd: GRID_PAD, scrollMargin: margin,
   });
-  useEffect(() => {
-    if (!focusName) return;
-    const i = items.findIndex((x) => x.name === focusName);
-    if (i < 0) return;
-    v.scrollToIndex(Math.floor(i / cols), { align: "auto" });
-    const id = setTimeout(() => box.current?.querySelector<HTMLElement>(`[data-name="${CSS.escape(focusName)}"] button.tname`)?.focus({ preventScroll: true }), 60);
-    return () => clearTimeout(id);
-  }, [focusName, items, cols]);
+  useFocusName(box, items, focusName, (i) => v.scrollToIndex(Math.floor(i / cols), { align: "auto" }));
   return (
     <div className="lb-filelist" ref={box}>
       {sel && selectAll && !compact && (
@@ -332,16 +333,16 @@ export function GridView({ items, sel, click, toggle, allSelected, selectAll, op
           <span className="muted">{sel.size > 0 ? t("已选 {n} / {total} 项", { n: sel.size, total: items.length }) : t("共 {n} 项", { n: items.length })}</span>
         </div>
       )}
-      <div ref={grid} className="lb-grid-v" role="listbox" aria-multiselectable={sel ? true : undefined} aria-label={label} data-cols={cols}
+      <div ref={grid} className="lb-grid-v" role="grid" aria-rowcount={rows} aria-colcount={cols} aria-multiselectable={sel ? true : undefined} aria-label={label} data-cols={cols}
         style={{ height: v.getTotalSize(), position: "relative" }}>
         {v.getVirtualItems().map((r) => (
-          <div key={r.key} data-index={r.index} ref={v.measureElement} className="lb-grid" role="presentation"
+          <div key={r.key} data-index={r.index} ref={v.measureElement} className="lb-grid" role="row" aria-rowindex={r.index + 1}
             style={{ position: "absolute", top: r.start - margin, left: 0, right: 0, gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
         {items.slice(r.index * cols, r.index * cols + cols).map((it, j) => {
           const i = r.index * cols + j;
           const on = !!sel?.has(it.name);
           return (
-            <div key={it.name} data-name={it.name} className={"lb-tile" + (on ? " selected" : "") + (dnd.over === it.name ? " drop-target" : "") + (compact ? " m-tile" : "")} role="option" aria-selected={on}
+            <div key={it.name} data-name={it.name} className={"lb-tile" + (on ? " selected" : "") + (dnd.over === it.name ? " drop-target" : "") + (compact ? " m-tile" : "")} role="gridcell" aria-colindex={j + 1} aria-selected={on}
               {...dnd.props(it)} {...lp.props(i)}
               onClick={(e) => { if (lp.consumed()) return; click?.(e, i); }} onDoubleClick={compact ? undefined : () => open(it)}
               onContextMenu={onMenu ? (e) => { e.preventDefault(); if (!lp.touching.current && !selecting) onMenu(it, e.clientX, e.clientY); } : undefined}

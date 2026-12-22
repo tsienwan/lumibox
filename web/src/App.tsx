@@ -18,6 +18,7 @@ import { setRecentOn } from "./recent";
 // 文件页之外的页面按需加载，主包只放登录和文件页。
 const Tasks = lazy(() => import("./pages/Tasks").then((m) => ({ default: m.Tasks })));
 const Palette = lazy(() => import("./components/Palette"));
+const KeysDialog = lazy(() => import("./components/KeysDialog"));
 const Recent = lazy(() => import("./pages/Recent").then((m) => ({ default: m.Recent })));
 const Shares = lazy(() => import("./pages/Shares").then((m) => ({ default: m.Shares })));
 const Trash = lazy(() => import("./pages/Trash").then((m) => ({ default: m.Trash })));
@@ -155,10 +156,11 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
   const go = (to: string) => { setMeOpen(false); nav(to); };
   // 快速跳转：开着对话框、预览时不打开，免得跳走后没保存的改动丢了。
   const [jump, setJump] = useState(false);
+  const [keys, setKeys] = useState(false);
   useEffect(() => {
-    if (!user) return;
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "k") return;
+      if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.defaultPrevented && !(e.target as HTMLElement).closest("input, textarea, select, [contenteditable]") && !document.querySelector("[aria-modal=true]")) { e.preventDefault(); setKeys(true); return; }
+      if (!user || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "k") return;
       e.preventDefault();
       if (!document.querySelector("[aria-modal=true]")) setJump(true);
     };
@@ -287,7 +289,8 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
           </>}
         </Sheet>}
       </>}
-      {jump && user && <Suspense fallback={null}><Palette pages={pages} admin={admin} recent={!!boot.recent} onClose={() => setJump(false)} /></Suspense>}
+      {jump && user && <Suspense fallback={null}><Palette pages={pages} admin={admin} recent={!!boot.recent} onClose={() => setJump(false)} onKeys={() => setKeys(true)} /></Suspense>}
+      {keys && <Suspense fallback={null}><KeysDialog onClose={() => setKeys(false)} /></Suspense>}
     </div>
     </UploadsProvider>
   );

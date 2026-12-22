@@ -129,11 +129,14 @@ export function Modal({ title, onClose, children, foot, wide, onBack, backLabel,
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
-  // 打开时把焦点移进对话框，关闭后还给原来的元素。
+  // 打开时把焦点移进对话框，关闭后还给原来的元素。画出来之前就记下：里面带 autoFocus 的按钮一出现就会把焦点拿走。
+  const [prev] = useState(() => document.activeElement as HTMLElement | null);
+  const inner = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
     const el = ref.current;
-    if (el && !el.contains(document.activeElement)) el.querySelector<HTMLElement>("[autofocus], input, textarea, select, button:not(.modal-x):not(.modal-back)")?.focus();
+    if (inner.current) inner.current.focus(); // 开发模式下副作用会跑两遍，第二遍回到第一遍的位置
+    else if (el && !el.contains(document.activeElement)) el.querySelector<HTMLElement>("[autofocus], input, textarea, select, button:not(.modal-x):not(.modal-back)")?.focus();
+    inner.current = document.activeElement as HTMLElement | null;
     return () => { if (prev && document.contains(prev)) prev.focus(); };
   }, []);
   useFocusTrap(ref);

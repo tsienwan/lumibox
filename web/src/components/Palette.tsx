@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
-import { CornerDownLeft, LoaderCircle, Search } from "lucide-react";
+import { CornerDownLeft, Keyboard, LoaderCircle, Search } from "lucide-react";
 import { api, type Item as FsItem, type RecentReply, type SearchHit } from "../api";
 import { favoriteTarget, shownFavorites, useFavorites } from "../favorites";
 import { FileIcon } from "../fileicon";
@@ -45,7 +45,7 @@ const plain = (name: string, is_dir: boolean): FsItem => ({ name, is_dir, size: 
 const goTo = (x: { path: string; name: string; is_dir: boolean }) =>
   x.is_dir ? { to: urlFromPath(x.path) } : { to: urlFromPath(parentOf(x.path)), state: { focus: x.name, open: true } };
 
-export default function Palette({ pages, admin, recent, onClose }: { pages: PalettePage[]; admin: boolean; recent: boolean; onClose: () => void }) {
+export default function Palette({ pages, admin, recent, onClose, onKeys }: { pages: PalettePage[]; admin: boolean; recent: boolean; onClose: () => void; onKeys: () => void }) {
   const t = useT();
   const nav = useNavigate();
   const favs = useFavorites();
@@ -107,6 +107,7 @@ export default function Palette({ pages, admin, recent, onClose }: { pages: Pale
       const p = join("/", it.name);
       if (it.is_dir && !seen.has(p)) out.push({ id: "root:" + p, group: "root", label: it.name, sub: it.driver_name ? t(it.driver_name) : undefined, to: urlFromPath(p), icon: <FileIcon item={it} size={24} />, words: p + " " + (it.driver ?? ""), base: 8 });
     }
+    if (matchMedia("(hover: hover)").matches) out.push({ id: "keys", group: "page", label: t("键盘快捷键"), sub: "?", to: "", icon: <Keyboard />, words: "keyboard shortcuts keys", base: 1 });
     for (const p of pages) out.push({ id: "page:" + p.to, group: "page", label: p.label, to: p.to, icon: p.icon, words: p.to, base: 5 });
     const s = settingsSections(t, admin);
     for (const x of [...s.mine, ...s.site]) out.push({ id: "set:" + x.v, group: "set", label: x.label, to: "/@settings?s=" + x.v, icon: x.icon, words: t("设置") + " settings " + x.v, base: 4 });
@@ -141,6 +142,7 @@ export default function Palette({ pages, admin, recent, onClose }: { pages: Pale
   const go = (it: Entry | undefined) => {
     if (!it) return;
     onClose();
+    if (it.id === "keys") { onKeys(); return; }
     nav(it.to, it.state ? { state: it.state } : undefined);
   };
   const onKey = (e: KeyboardEvent) => {

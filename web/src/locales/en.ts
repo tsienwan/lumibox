@@ -1,6 +1,17 @@
 // 英文词典：键是中文原文。带 {名字} 的是模板，服务端发来的已经填好值的句子也会按模板翻译。
 // 用 go run ./tools/i18n 检查有没有漏。
 export default {
+  // 键盘
+  "移到旁边一项（左右用在网格里）": "Next item (← → in grid view)",
+  "到开头、结尾，翻一页": "Start, end, or a page at a time",
+  "连选，也能配合 Home、End": "Extend selection (Home and End too)",
+  "空格": "Space",
+  "预览，再按一下关掉": "Preview, press again to close",
+  "回上一级目录": "Go to the parent folder",
+  "看详情": "Show details",
+  "在当前目录里搜索": "Search in this folder",
+  "整理": "Organize",
+  "看这张表": "Show this list",
   // 搜索筛选
   "搜索条件不对": "Invalid search filters",
   "其他文件": "Other files",
@@ -577,17 +588,10 @@ export default {
   "都保留": "Keep both",
   "另存为 {name}": "Save as {name}",
   "在当前目录及子目录里搜索，按回车开始；在列表里按 / 跳到这里": "Search this folder and its subfolders; press Enter to start. Press / in the list to jump here",
-  "上下移动选中": "Move the selection up or down",
-  "网格视图里左右移动": "Move left or right in grid view",
-  "连选": "Extend the selection",
-  "打开选中的一项": "Open the selected item",
-  "返回上一级目录": "Go to the parent folder",
   "复制、剪切、粘贴": "Copy, cut, paste",
   "详细信息": "Details",
   "打开右键菜单": "Open the context menu",
-  "跳到搜索框": "Jump to the search box",
   "取消选中": "Clear the selection",
-  "显示这个列表": "Show this list",
   "键盘快捷键": "Keyboard shortcuts",
   "知道了": "Got it",
   "账号菜单": "Account menu",
