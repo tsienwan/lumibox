@@ -408,6 +408,7 @@ export const api = {
   /** 准备打包下载：返回几分钟内有效的下载地址。skipped 是没有下载权限或需要目录密码、没有打进包里的项数。 */
   zip: (paths: string[]) => call<{ url: string; name: string; files: number; size: number; skipped: number }>("POST", V + "/fs/zip", { paths }),
   archive: (path: string) => call<{ entries: ArchiveEntry[] | null }>("GET", V + "/fs/archive?" + q({ path })),
+  compress: (paths: string[], dst: string, name: string) => call<{ task: number }>("POST", V + "/fs/compress", { paths, dst, name }),
   decompress: (path: string, dst: string, new_dir: boolean, conflict: Conflict) => call<{ task: number }>("POST", V + "/fs/decompress", { path, dst, new_dir, conflict }),
   search: (qs: string, scope: string) => call<{ hits: SearchHit[] | null; indexed: boolean }>("GET", V + "/fs/search?" + q({ q: qs, scope })),
   offline: (urls: string[], dst: string, tool: string) => call<{ tasks: number[] }>("POST", V + "/fs/offline", { urls, dst, tool }),

@@ -570,6 +570,22 @@ func (m *Manager) Put(ctx context.Context, dir string, up driver.Upload) (Item, 
 	if !ok {
 		return Item{}, driver.ErrNotSupported
 	}
+	if up.Size < 0 && mt.Info.SizeFirst {
+		tmp, err := driver.NewTemp()
+		if err != nil {
+			return Item{}, err
+		}
+		defer tmp.Close()
+		if up.Size, err = io.Copy(tmp, readerFunc(func(p []byte) (int, error) {
+			if err := ctx.Err(); err != nil {
+				return 0, err
+			}
+			return up.Reader.Read(p)
+		})); err != nil {
+			return Item{}, err
+		}
+		up.Reader = io.NewSectionReader(tmp, 0, up.Size)
+	}
 	if hm, hin, keep := m.replaces(ctx, path.Join(Clean(dir), up.Name), up); keep {
 		it, ok, err := m.putKeeping(ctx, hm, hin, up)
 		if ok {
@@ -584,6 +600,10 @@ func (m *Manager) Put(ctx context.Context, dir string, up driver.Upload) (Item, 
 	m.invalidate(mt, inner)
 	return Item{Entry: e}, err
 }
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 // Drivers 列出可用的驱动和它们的配置表单。
 type DriverView struct {

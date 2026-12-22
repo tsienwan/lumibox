@@ -176,6 +176,7 @@ func New(cfg Config, d Deps) *Server {
 	}
 	d.Tasks.Register(kindTrash, 1, s.runEmptyTrash)
 	d.Tasks.Register(kindBackup, 1, s.runBackup)
+	d.Tasks.Register(kindCompress, 1, s.runCompress)
 	if d.Transfer != nil {
 		d.Transfer.RegisterSync(d.Tasks, s.syncer())
 	}
@@ -273,6 +274,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/fs/video", s.api(s.handleVideoStreams, viewer))
 	m.HandleFunc("GET /api/v1/fs/video/play", s.api(s.handleVideoPlay, viewer))
 	m.HandleFunc("GET /api/v1/fs/video/seg", s.api(s.handleVideoSeg, viewer))
+	m.HandleFunc("POST /api/v1/fs/compress", s.apiT(s.logged("file.compress", s.handleCompress), loggedIn, withToken))
 	m.HandleFunc("POST /api/v1/fs/decompress", s.apiT(s.logged("file.extract", s.handleDecompress), loggedIn, withToken))
 	m.HandleFunc("GET /api/v1/fs/search", s.apiT(s.handleSearch, viewer, withToken))
 	m.HandleFunc("POST /api/v1/fs/offline", s.apiT(s.logged("file.offline", s.handleOffline), loggedIn, withToken))

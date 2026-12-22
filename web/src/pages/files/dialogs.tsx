@@ -216,6 +216,32 @@ export function TransferConfirm({ mode, from, names, to, onClose, onDone, goTask
   );
 }
 
+/** 压缩成一个 zip 存进网盘：创建一个任务。 */
+export function CompressDialog({ dir, names, initial, onClose, goTasks }: { dir: string; names: string[]; initial: string; onClose: () => void; goTasks?: () => void }) {
+  const t = useT();
+  const [dst, setDst] = useState(dir);
+  const [name, setName] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const file = /\.zip$/i.test(name.trim()) ? name.trim() : name.trim() + ".zip";
+  const submit = async () => {
+    setBusy(true);
+    try { await api.compress(names.map((n) => join(dir, n)), dst, file); taskToast(goTasks); onClose(); } catch (e) { toastErr(e); } finally { setBusy(false); }
+  };
+  return (
+    <Modal wide title={t("压缩到…")} onClose={onClose} foot={<>
+      <span className="grow muted ellipsis" style={{ fontSize: 13 }} title={join(dst, file)}>{name.trim() && t("目标：{path}", { path: join(dst, file) })}</span>
+      <button className="btn primary" disabled={busy || !name.trim()} onClick={submit}>{t("压缩")}</button>
+    </>}>
+      <form className="field" onSubmit={(e) => { e.preventDefault(); if (name.trim() && !busy) submit(); }}>
+        <label htmlFor="zip-name">{t("压缩包的名字")}</label>
+        <div className="inline-num"><input id="zip-name" className="input" style={{ flex: 1, width: "auto" }} value={name} maxLength={200} autoComplete="off" spellCheck={false} onChange={(e) => setName(e.target.value)} /><span>.zip</span></div>
+      </form>
+      <p className="dim">{names.length === 1 ? t("把“{name}”压缩后存到：", { name: names[0] }) : t("把选中的 {n} 项压缩后存到：", { n: names.length })}</p>
+      <DirPicker value={dst} onChange={setDst} initial={dir} />
+    </Modal>
+  );
+}
+
 /** 解压到某个目录：创建一个任务。 */
 export function DecompressDialog({ path, dir, onClose, goTasks }: { path: string; dir: string; onClose: () => void; goTasks?: () => void }) {
   const t = useT();

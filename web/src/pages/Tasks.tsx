@@ -7,7 +7,7 @@ import { Confirm, Empty, PageHead, Pills, fmtSize, fmtSpeed, fmtUnix, toastErr, 
 
 /** 任务种类的名字。 */
 export const taskKinds = (t: (s: string) => string): Record<string, string> => ({
-  copy: t("复制"), move: t("移动"), rename: t("批量重命名"), decompress: t("解压"), offline: t("离线下载"), index: t("建立索引"), trash: t("清空回收站"), backup: t("备份"), sync: t("同步"),
+  copy: t("复制"), move: t("移动"), rename: t("批量重命名"), decompress: t("解压"), compress: t("压缩"), offline: t("离线下载"), index: t("建立索引"), trash: t("清空回收站"), backup: t("备份"), sync: t("同步"),
 });
 
 const active = (s: Task["state"]) => s === "waiting" || s === "running";

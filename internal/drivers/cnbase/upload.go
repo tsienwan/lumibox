@@ -9,8 +9,9 @@ import (
 	"fmt"
 	"hash"
 	"io"
-	"os"
 	"sync"
+
+	"github.com/tsienwan/lumibox/internal/driver"
 )
 
 // ctxReader 在每次读取前检查 ctx，让长时间的拷贝能被取消。
@@ -32,7 +33,7 @@ func CtxReader(ctx context.Context, r io.Reader) io.Reader { return ctxReader{ct
 // Spool 是落到临时文件里的上传内容，同时算好了整体和分块的哈希。
 // 秒传和需要先报告哈希的网盘（百度、115、123）都要先完整读一遍数据。
 type Spool struct {
-	f      *os.File
+	f      *driver.Temp
 	Size   int64
 	MD5    string   // 小写十六进制
 	SHA1   string   // 小写十六进制
@@ -41,9 +42,9 @@ type Spool struct {
 
 // NewSpool 把 r 的内容写进临时文件。size >= 0 时校验读到的长度；blockSize > 0 时同时算分块 MD5。
 func NewSpool(ctx context.Context, r io.Reader, size, blockSize int64) (*Spool, error) {
-	f, err := os.CreateTemp("", "lumibox-upload-*")
+	f, err := driver.NewTemp()
 	if err != nil {
-		return nil, fmt.Errorf("创建临时文件失败：%w", err)
+		return nil, err
 	}
 	s := &Spool{f: f}
 	ok := false
@@ -117,9 +118,7 @@ func (s *Spool) Close() error {
 	if s == nil || s.f == nil {
 		return nil
 	}
-	name := s.f.Name()
 	err := s.f.Close()
-	_ = os.Remove(name)
 	s.f = nil
 	return err
 }

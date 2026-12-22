@@ -25,7 +25,7 @@ import (
 // taskNames 是各种任务在通知里的叫法。
 var taskNames = map[string]string{
 	transfer.KindCopy: "复制", transfer.KindMove: "移动", transfer.KindRename: "批量重命名", transfer.KindDecompress: "解压",
-	transfer.KindOffline: "离线下载", search.KindIndex: "建立索引", kindTrash: "清空回收站", kindBackup: "备份", transfer.KindSync: "同步",
+	transfer.KindOffline: "离线下载", search.KindIndex: "建立索引", kindTrash: "清空回收站", kindBackup: "备份", kindCompress: "压缩", transfer.KindSync: "同步",
 }
 
 // notifyLocked 在一个地址连着没通过验证、被暂停时发通知；同一个地址一小时最多一条。
