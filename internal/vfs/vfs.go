@@ -176,6 +176,20 @@ func (m *Manager) LockOf(p string) (int64, string, time.Duration) {
 	return 0, "", 0
 }
 
+// LocksUnder 返回挂在 p 下面（不含 p 自己）、要在网页上单独解锁的存储的路径。
+func (m *Manager) LocksUnder(p string) []string {
+	p = strings.TrimSuffix(Clean(p), "/") + "/"
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []string
+	for _, mt := range m.byID {
+		if l, ok := mt.Driver.(driver.Locker); ok && l.LockAfter() > 0 && strings.HasPrefix(mt.Path, p) {
+			out = append(out, mt.Path)
+		}
+	}
+	return out
+}
+
 // backingDirs 返回正常加载的存储报告的、要在列表里隐藏的目录（见 driver.Backed）。
 func (m *Manager) backingDirs() []string {
 	m.mu.RLock()
