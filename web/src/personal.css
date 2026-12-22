@@ -1,0 +1,47 @@
+/* 收藏：侧栏的一组、首页的一条、整理对话框 */
+.nav-main { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.nav-main > section { display: flex; flex-direction: column; gap: 2px; }
+.nav-main > *, .nav-main > section > * { flex: none; }
+.fav-head { display: flex; align-items: center; justify-content: space-between; height: 38px; padding: 12px 6px 2px 12px; }
+.fav-head .icon-btn { color: var(--text-3); }
+.fav-row { position: relative; display: flex; align-items: center; }
+.fav-row .nav-item { flex: 1; min-width: 0; }
+.fav-row .ficon, .fav-chip .ficon { width: 22px; height: 22px; border-radius: 7px; margin: 0 -2.5px; }
+.fav-row .ficon svg, .fav-chip .ficon svg { width: 13px; height: 13px; color: inherit; }
+.fav-row .off, .fav-chip .off { color: var(--text-3); }
+.fav-row:has(.fav-x) .nav-item { padding-right: 38px; }
+.fav-x { position: absolute; right: 6px; }
+.fav-more { color: var(--text-3); font-size: 13px; }
+.ficon.fav-off { --fc: var(--text-3); }
+[data-sort].dragging { opacity: 0.55; cursor: grabbing; }
+
+.fav-strip { flex: none; display: flex; align-items: center; gap: 6px; padding-bottom: 12px; }
+.fav-scroll { flex: 1; min-width: 0; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: -3px; padding: 3px; }
+.fav-scroll::-webkit-scrollbar { display: none; }
+.fav-chip { flex: none; display: flex; align-items: center; max-width: 230px; height: 42px; padding-right: 4px; border-radius: 12px; border: 1px solid var(--border); background: var(--field); }
+@media (hover: hover) { .fav-chip:hover { border-color: var(--border-strong); } }
+.fav-link { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; height: 100%; padding: 0 10px 0 12px; border-radius: 12px; }
+.fav-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; font-weight: 540; }
+.fav-why { font-size: 12px; font-weight: 400; color: var(--text-3); }
+.fav-chip .fav-why { font-size: 11px; }
+
+.fav-list { list-style: none; margin: 0 -8px; padding: 0; }
+.fav-list li { display: flex; align-items: center; gap: 2px; height: 52px; border-radius: 12px; }
+@media (hover: hover) { .fav-list li:hover { background: var(--hover); } }
+.fav-list li.dragging { background: var(--hover); }
+.fav-grip { flex: none; width: 32px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 10px; background: transparent; color: var(--text-3); cursor: grab; touch-action: none; }
+.fav-grip svg { width: 17px; height: 17px; }
+.fav-list .off { color: var(--text-3); }
+.details-head .details-name { flex: 1; min-width: 0; }
+.details-fav { flex: none; }
+
+/* 首页上面有一条收藏时，文件列表占剩下的高度 */
+.files-content:has(> .fav-strip) .lb-filebox { flex: 1; height: auto; }
+.files-content.has-extras:has(> .fav-strip) .lb-filebox { flex: none; height: min(640px, 74vh); }
+
+@media (max-width: 860px) {
+  .fav-strip { padding: 2px 6px 8px 16px; }
+  .fav-chip { height: 44px; max-width: 200px; }
+  .fav-grip { width: 40px; }
+  .fav-list li { height: 58px; }
+}

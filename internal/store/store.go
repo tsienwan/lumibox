@@ -361,6 +361,24 @@ var migrations = []string{
 		disabled   INTEGER NOT NULL DEFAULT 0,
 		created_at INTEGER NOT NULL
 	);`,
+
+	// 17：收藏。path 是全局路径，shown 是上一次给本人看到的路径（没权限看了就只显示它）；
+	// missing 表示上一次核对时已经不在了。播放进度也要按路径找（改名、移动时跟着改），补一个索引。
+	`CREATE TABLE favorites (
+		id         INTEGER PRIMARY KEY,
+		user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		path       TEXT    NOT NULL,
+		parent     TEXT    NOT NULL,
+		is_dir     INTEGER NOT NULL,
+		shown      TEXT    NOT NULL,
+		pos        INTEGER NOT NULL,
+		missing    INTEGER NOT NULL DEFAULT 0,
+		checked_at INTEGER NOT NULL DEFAULT 0,
+		UNIQUE (user_id, path)
+	);
+	CREATE INDEX favorites_path ON favorites(path);
+	CREATE INDEX favorites_parent ON favorites(parent);
+	CREATE INDEX play_progress_path ON play_progress(path);`,
 }
 
 // Open 打开（必要时创建）数据库并执行未执行过的迁移；要改结构时先留一份快照（见 snapshot.go）。

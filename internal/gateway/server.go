@@ -34,6 +34,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/meta"
 	"github.com/tsienwan/lumibox/internal/notify"
 	"github.com/tsienwan/lumibox/internal/offline"
+	"github.com/tsienwan/lumibox/internal/personal"
 	"github.com/tsienwan/lumibox/internal/receive"
 	"github.com/tsienwan/lumibox/internal/schedule"
 	"github.com/tsienwan/lumibox/internal/search"
@@ -80,6 +81,7 @@ type Deps struct {
 	Activity *activity.Store  // 为空时按数据库自己建一个
 	Notify   *notify.Notifier // 为空时自己建一个
 	Schedule *schedule.Store  // 为空时按数据库自己建一个
+	Personal *personal.Store  // 为空时按数据库自己建一个
 	Secrets  *secrets.Store
 	Log      *slog.Logger
 	Static   fs.FS
@@ -149,6 +151,10 @@ func New(cfg Config, d Deps) *Server {
 		s.Schedule = schedule.New(d.DB, d.Log)
 	}
 	s.Schedule.Start, s.Schedule.OnError = s.startSchedule, s.scheduleFailed
+	if s.Personal == nil {
+		s.Personal = personal.New(d.DB)
+	}
+	d.FS.OnMoved = s.moved
 	d.Auth.OnLocked = s.notifyLocked
 	d.Tasks.OnDone = func(t task.Done) {
 		s.Schedule.Finish(t)
@@ -213,6 +219,10 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/me/sessions/revoke-others", s.api(s.logged("auth.session_revoke", s.handleSessionRevokeOthers), loggedIn))
 	m.HandleFunc("GET /api/v1/me/progress", s.api(s.handleGetProgress, loggedIn))
 	m.HandleFunc("PUT /api/v1/me/progress", s.api(s.handleSetProgress, loggedIn))
+	m.HandleFunc("GET /api/v1/me/favorites", s.api(s.handleFavorites, loggedIn))
+	m.HandleFunc("POST /api/v1/me/favorites", s.api(s.handleFavoriteAdd, loggedIn))
+	m.HandleFunc("POST /api/v1/me/favorites/remove", s.api(s.handleFavoriteRemove, loggedIn))
+	m.HandleFunc("PUT /api/v1/me/favorites/order", s.api(s.handleFavoriteOrder, loggedIn))
 	m.HandleFunc("PUT /api/v1/me/avatar", s.api(s.handleAvatarSet, loggedIn))
 	m.HandleFunc("DELETE /api/v1/me/avatar", s.api(s.handleAvatarDelete, loggedIn))
 	m.HandleFunc("GET /api/v1/avatars/{id}", s.api(s.handleAvatarGet, loggedIn))

@@ -23,6 +23,8 @@ export interface Item {
   sign?: string;
 }
 export interface DirMeta { readme?: string; header?: string; sort?: string; view?: string }
+/** 一项收藏。locked 时 path 是要先去解锁的目录；denied（没权限了）时是上一次看到的位置。 */
+export interface Favorite { id: number; path: string; name: string; is_dir: boolean; state: "ok" | "missing" | "denied" | "locked" }
 export interface ListReply { path: string; items: Item[]; write: boolean; perms?: string[]; meta?: DirMeta; vault?: { path: string; lock_after: number } | null;
   /** 在这里删除会怎样：trash 移到 Lumibox 的回收站，native 进网盘自带的回收站，permanent 不能恢复。 */
   delete?: DeleteMode; trash_days?: number }
@@ -340,6 +342,10 @@ export const api = {
   oidcUnlink: (id: string) => call<unknown>("DELETE", V + "/me/oidc/" + encodeURIComponent(id)),
   getProgress: (path: string) => call<{ seconds: number | null }>("GET", V + "/me/progress?" + q({ path })),
   setProgress: (path: string, seconds: number) => call<unknown>("PUT", V + "/me/progress", { path, seconds }),
+  favorites: () => call<{ items: Favorite[] }>("GET", V + "/me/favorites"),
+  addFavorites: (paths: string[]) => call<{ items: Favorite[] }>("POST", V + "/me/favorites", { paths }),
+  removeFavorites: (ids: number[]) => call<{ items: Favorite[] }>("POST", V + "/me/favorites/remove", { ids }),
+  orderFavorites: (ids: number[]) => call<{ items: Favorite[] }>("PUT", V + "/me/favorites/order", { ids }),
 
   // ---- 文件 ----
   list: (path: string, refresh = false) => call<ListReply>("GET", V + "/fs/list?" + q({ path, ...(refresh ? { refresh: "1" } : {}) })),

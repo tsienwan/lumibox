@@ -322,11 +322,17 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request, u *auth.User
 	}
 	listed := time.Now()
 	items, missing, err := s.FS.ListPartial(r.Context(), g, q.Get("refresh") == "1")
+	if errors.Is(err, vfs.ErrNotFound) {
+		s.Personal.Gone(g)
+	}
 	if err != nil {
 		return err
 	}
-	if missing == nil && s.Settings.Index().AutoSync {
-		s.Search.SyncDir(g, items, listed)
+	if missing == nil {
+		s.Personal.Listed(g, items)
+		if s.Settings.Index().AutoSync {
+			s.Search.SyncDir(g, items, listed)
+		}
 	}
 	vfs.SortItems(items)
 	eff := s.Meta.Resolve(g)
@@ -809,16 +815,8 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, u *auth.Us
 		return err
 	}
 	hits, err := s.Search.Search(r.Context(), q.Get("q"), scope, 200, func(p string) bool {
-		if !s.Access.CanSee(u, p) || s.checkVault(r, p, false) != nil || s.FS.InBacking(p) {
-			return false
-		}
-		if !u.IsAdmin() {
-			eff := s.Meta.Resolve(path.Dir(p))
-			if eff.Hidden(path.Base(p)) || (eff.PasswordHash != "" && !s.unlocked(r, eff)) {
-				return false
-			}
-		}
-		return true
+		state, _ := s.look(r, u, p)
+		return state == seeOK
 	})
 	if err != nil {
 		return badRequest(err.Error())

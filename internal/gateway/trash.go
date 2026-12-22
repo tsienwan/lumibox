@@ -36,6 +36,7 @@ func (s *Server) deletePath(ctx context.Context, u *auth.User, g string, permane
 	id, err := s.Trash.Delete(ctx, g, u.ID, permanent)
 	if err == nil {
 		s.changed(g)
+		s.Personal.Gone(g)
 	}
 	return id, err
 }
@@ -154,6 +155,7 @@ func (s *Server) handleTrashRestore(w http.ResponseWriter, r *http.Request, u *a
 		restored = append(restored, access.Strip(u, dst))
 		note(r).Targets = append(note(r).Targets, dst)
 		s.changedTree(dst)
+		s.Personal.Back(dst)
 		return nil
 	})
 	if err != nil {

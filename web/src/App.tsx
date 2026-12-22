@@ -11,6 +11,8 @@ import { ReauthHost } from "./components/Reauth";
 import { Login, Setup, redirectTarget } from "./pages/Login";
 import { Files } from "./pages/Files";
 import { UploadsProvider } from "./pages/files/uploads";
+import { SideFavorites, useFavoriteHere } from "./components/Favorites";
+import { clearFavorites, loadFavorites, refreshFavorites } from "./favorites";
 
 // 文件页之外的页面按需加载，主包只放登录和文件页。
 const Tasks = lazy(() => import("./pages/Tasks").then((m) => ({ default: m.Tasks })));
@@ -143,6 +145,9 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
   const broken = useBrokenStorages(admin);
   const narrow = useNarrow();
   const [meOpen, setMeOpen] = useState(false);
+  useEffect(() => { if (!user) return; loadFavorites(); return clearFavorites; }, [user?.id]);
+  useVisibleInterval(refreshFavorites, 60_000, !!user);
+  const favHere = useFavoriteHere();
   const go = (to: string) => { setMeOpen(false); nav(to); };
   const logout = async () => { try { await api.logout(); } catch (e) { toastErr(e); } reload(); nav("/@login"); };
   const brokenBadge = broken > 0 && <span className="nav-badge" title={t("{n} 个存储出错", { n: broken })} aria-label={t("{n} 个存储出错", { n: broken })}>{broken}</span>;
@@ -156,12 +161,13 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
             : <>{!!boot.site.logo && <SiteLogo v={boot.site.logo} />}<b className="ellipsis">{boot.site.title || t("文件")}</b></>}
         </div>
         <nav className="nav-main" aria-label={t("主导航")}>
-          <NavLink to="/" className={() => "nav-item" + (inFiles ? " active" : "")} aria-current={inFiles ? "page" : undefined}><FolderOpen /><span>{t("文件")}</span></NavLink>
+          <NavLink to="/" className={() => "nav-item" + (inFiles && !favHere ? " active" : "")} aria-current={inFiles && !favHere ? "page" : undefined}><FolderOpen /><span>{t("文件")}</span></NavLink>
           {user && <>
             <NavLink to="/@tasks" className={navCls}><ListChecks /><span>{t("任务")}</span></NavLink>
             <NavLink to="/@shares" className={navCls}><Share2 /><span>{t("分享")}</span></NavLink>
             <NavLink to="/@trash" className={navCls}><Trash2 /><span>{t("回收站")}</span></NavLink>
             <NavLink to="/@settings" className={navCls}><SettingsIcon /><span>{t("设置")}</span></NavLink>
+            <SideFavorites />
           </>}
           {admin && <>
             <div className="nav-label">{t("管理")}</div>

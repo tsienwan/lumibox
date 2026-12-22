@@ -51,6 +51,10 @@ type Manager struct {
 	log     *slog.Logger
 	http    *http.Client
 
+	// OnMoved 在改名、移动成功之后调用（可以为空）：from 连同下面的内容变成了 to，
+	// except 是挂在 from 下面的其他存储，它们没有动。启动时设一次。
+	OnMoved func(from, to string, except []string)
+
 	mu   sync.RWMutex
 	tree *tree
 	byID map[int64]*Mount
@@ -500,7 +504,29 @@ func (m *Manager) Rename(ctx context.Context, p, newName string) (Item, error) {
 	}
 	e, err := rn.Rename(ctx, driver.Ref{Path: inner}, strings.TrimSpace(newName))
 	m.invalidate(mt, path.Dir(inner))
+	if err == nil {
+		m.Moved(p, path.Join(path.Dir(Clean(p)), strings.TrimSpace(newName)))
+	}
 	return Item{Entry: e}, err
+}
+
+// Moved 通知 from 已经变成了 to。改名和同一存储内的移动会自己通知；跨存储的移动由任务逐个复制再删除，搬完一项通知一次。
+// 移进、移出回收站不算。
+func (m *Manager) Moved(from, to string) {
+	from, to = Clean(from), Clean(to)
+	if m.OnMoved == nil || from == to || inTrash(from) || inTrash(to) {
+		return
+	}
+	var except []string
+	pre := strings.TrimSuffix(from, "/") + "/"
+	m.mu.RLock()
+	for _, mt := range m.byID {
+		if mt.Path != from && mt.Path != to && strings.HasPrefix(mt.Path, pre) {
+			except = append(except, mt.Path)
+		}
+	}
+	m.mu.RUnlock()
+	m.OnMoved(from, to, except)
 }
 
 // Remove 直接删除文件或目录，不经过 Lumibox 的回收站（存储自带回收站的，由存储放进去）。

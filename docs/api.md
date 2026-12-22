@@ -77,6 +77,10 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | POST | `/me/sessions/revoke-others` | 除当前设备外全部退出 → `{revoked}` |
 | GET | `/me/progress?path=` | → `{seconds}`（没有记录时 `seconds` 为 null） |
 | PUT | `/me/progress` | `{path, seconds}` |
+| GET | `/me/favorites` | 收藏 → `{items:[{id,path,name,is_dir,state}]}`，按本人排的顺序。`state`：`ok`；`missing` 原来的位置没有了；`denied` 没有权限，`path` 是上一次看到的位置；`locked` 在锁着的加密库或没输过密码的目录里，`path` 是要去解锁的那个目录 |
+| POST | `/me/favorites` | `{paths:[…]}` 加到最后面（已经收藏的不动；一共最多 200 项）→ 同上 |
+| POST | `/me/favorites/remove` | `{ids:[…]}` → 同上 |
+| PUT | `/me/favorites/order` | `{ids:[…]}` 按这个顺序排，没提到的排在后面 → 同上 |
 | PUT | `/me/avatar` | 请求体是图片（PNG、JPEG、GIF，不超过 1 MiB）→ `{avatar}`（更新时间）。服务器居中裁成 256×256 并重新编码成 PNG |
 | DELETE | `/me/avatar` | 移除头像 |
 | GET | `/avatars/{id}?v=` | 头像 PNG（要求登录）；`v` 取 `/boot` 或用户列表里的 `avatar`，为 0 表示没有头像 |

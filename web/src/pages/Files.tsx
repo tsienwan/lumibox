@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import {
   ArrowDown, ArrowLeft, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, Folder, Plus, X, CircleAlert, ClipboardCopy, ClipboardPaste, Copy, CloudDownload, Download, Ellipsis, ExternalLink, Eye, FileArchive, FolderInput, FolderOpen, FolderDown,
   FolderPlus, FolderUp, House, LayoutGrid, Lock, Link as LinkIcon, List as ListIcon, LoaderCircle, LogIn, Pencil, PencilLine, RefreshCw, Search, Share2,
-  ImagePlus, Inbox, Info, ListChecks, Scissors, Settings2, Trash2, Upload, UploadCloud,
+  ImagePlus, Inbox, Info, ListChecks, Scissors, Settings2, Star, StarOff, Trash2, Upload, UploadCloud,
 } from "lucide-react";
 import { DetailsDialog } from "./files/DetailsDialog";
 import { api, archiveURL, hasThumb, saveContent, signedURL, thumbURL, type ApiError, type Item, type ListReply, type SearchHit } from "../api";
@@ -18,6 +18,8 @@ import { BatchRenameDialog, CopyMoveDialog, DecompressDialog, DeleteDialog, Name
 import { useVaultIdle } from "./files/vault";
 import { DRAG_TYPE, setClip, useClip } from "./files/clipboard";
 import { ArchiveView } from "./files/ArchiveView";
+import { FavStrip } from "../components/Favorites";
+import { favoritesOutdated, isFavorite, refreshFavorites, toggleFavorites, useFavorites } from "../favorites";
 import { canPickFolder, collectDrop, fromDirInput, useUploadsContext, type PendingFile } from "./files/uploads";
 
 export { pathFromURL, urlFromPath };
@@ -92,10 +94,12 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
       if (seq !== reqSeq.current) return;
       dataPath.current = path;
       setData(r); setError(null);
+      if (force || favoritesOutdated(path, r.items)) refreshFavorites(); // 改名、移动、删除、恢复、解锁之后都会强制刷新
     } catch (e) {
       if (seq !== reqSeq.current) return;
       const ae = e as ApiError;
       setData(null); setError({ msg: ae.message, code: ae.code ?? "", status: ae.status ?? 0 });
+      if (ae.status === 404) refreshFavorites();
     } finally { if (seq === reqSeq.current) setLoading(false); }
   }, [path]);
 
@@ -106,6 +110,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
     reqSeq.current++;
     setPreview(null); setArcPreview(null); setDialog(null); setCtx(null); setSearch(null); setSel(new Set());
     setData(null); setError({ msg: "", code: "vault_locked", status: 403 });
+    window.setTimeout(refreshFavorites, 300); // 等服务器也锁上，再把里面的收藏收起来
   }, []);
   useVaultIdle(data?.vault, vaultLocked);
   const lockVault = () => { const vp = data?.vault?.path; if (vp) api.vaultLock(vp).catch(() => {}); vaultLocked(); };
@@ -161,6 +166,11 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
   const fileURL = (it: Item, attach = false) => signedURL(join(path, it.name), it.sign, attach);
   const thumbOf = useCallback((it: Item) => (hasThumb(it) ? thumbURL(join(path, it.name), it) : undefined), [path]);
   const segs = path.split("/").filter(Boolean);
+  // ---- 收藏 ----
+  const favs = useFavorites();
+  const favItem = (paths: string[], label = t("加入收藏")): CtxItem => paths.every((p) => isFavorite(favs, p))
+    ? { label: t("取消收藏"), icon: <StarOff />, onClick: () => toggleFavorites(paths) }
+    : { label, icon: <Star />, onClick: () => toggleFavorites(paths) };
   const selItems = sorted.filter((x) => sel.has(x.name));
 
   // ---- 剪切 / 复制 / 粘贴（可以跨存储） ----
@@ -323,6 +333,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
     out.push({ label: t("复制这个目录的链接"), icon: <LinkIcon />, onClick: () => copyText(location.origin + urlFromPath(path), t("已复制链接")) });
     if (!guest && path !== "/" && can("share")) out.push({ label: t("分享这个目录"), icon: <Share2 />, onClick: () => setDialog({ kind: "share", names: [], self: true }) });
     if (canReceive && path !== "/") out.push({ label: t("收文件链接"), icon: <Inbox />, onClick: () => setDialog({ kind: "receive", path }) });
+    if (!guest && path !== "/") out.push(favItem([path], t("收藏这个目录")));
     const items: CtxItem[] = [];
     for (const x of out) {
       if (x.sep && (items.length === 0 || items[items.length - 1].sep)) continue;
@@ -358,6 +369,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
     if (one && !one.is_dir && isArchive(one.name) && can("archive")) out.push({ label: t("解压到…"), icon: <FileArchive />, onClick: () => setDialog({ kind: "decompress", name: one.name }) });
     if (!guest && can("share") && !anyFixed) out.push({ label: t("分享"), icon: <Share2 />, onClick: () => setDialog({ kind: "share", names }) });
     if (one?.is_dir && canReceive) out.push({ label: t("收文件链接"), icon: <Inbox />, onClick: () => setDialog({ kind: "receive", path: join(path, one.name) }) });
+    if (!guest && its.length) out.push(favItem(names.map((n) => join(path, n))));
     sep();
     if (can("delete") && !anyFixed) out.push({ label: t("删除"), icon: <Trash2 />, danger: true, onClick: () => setDialog({ kind: "delete", names }) });
     sep();
@@ -596,6 +608,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
       <input ref={(el) => { dirInput.current = el; if (el) el.webkitdirectory = true; }} type="file" multiple hidden onChange={(e) => { enqueue(fromDirInput([...(e.target.files ?? [])])); e.target.value = ""; }} />
 
       <div className={"lb-content files-content" + (extras ? " has-extras" : "")}>
+        {!guest && path === "/" && !search && !selecting && <FavStrip />}
         {meta?.header && !search && <section className="glass md-card" aria-label={t("目录说明")}><Md text={meta.header} /></section>}
         <section ref={box} className={(narrow ? "lb-filebox m-box" : "glass lb-filebox") + (sel.size > 0 && !search && !narrow ? " has-selbar" : "")} aria-busy={loading}
           onContextMenu={onBlankMenu}
@@ -704,6 +717,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
             { label: t("复制这个目录的链接"), icon: <LinkIcon />, onClick: () => copyText(location.origin + urlFromPath(path), t("已复制链接")) },
             ...(!guest && path !== "/" && can("share") ? [{ label: t("分享这个目录"), icon: <Share2 />, onClick: () => setDialog({ kind: "share", names: [], self: true }) }] : []),
             ...(canReceive && path !== "/" ? [{ label: t("收文件链接"), icon: <Inbox />, onClick: () => setDialog({ kind: "receive", path }) }] : []),
+            ...(!guest && path !== "/" ? [favItem([path], t("收藏这个目录"))] : []),
           ]} />
           <div className="menu-sep" role="separator" />
           <div className="pref-row">
@@ -760,7 +774,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
         <StorageQuickEdit path={dialog.path} mode={dialog.mode} onClose={() => setDialog(null)}
           onSaved={() => { setDialog(null); refresh(true); }} />
       </Suspense>}
-      {dialog?.kind === "details" && <DetailsDialog dir={path} item={dialog.item} admin={admin} onClose={() => setDialog(null)}
+      {dialog?.kind === "details" && <DetailsDialog dir={path} item={dialog.item} admin={admin} canFavorite={!guest} onClose={() => setDialog(null)}
         onEditStorage={editStorage} onChangeIcon={changeIcon} />}
       {dialog?.kind === "mkdir" && <NameDialog title={t("新建文件夹")} initial="" action={t("新建")} onClose={() => setDialog(null)}
         onSubmit={async (name) => { await api.mkdir(path, name); toast(t("已新建文件夹")); refresh(true); }} />}
