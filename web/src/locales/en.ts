@@ -1884,7 +1884,7 @@ export default {
   "打不开目标目录：{err}": "Can't open the destination folder: {err}",
   "{time} 截止": "Open until {time}",
   "一共最多收": "Total limit",
-  "上传的人会看到，例如：聚会照片": "Shown to uploaders, e.g. Party photos",
+  "上传的人会看到，例如：聚会照片": "Shown to uploaders",
   "不收这种类型的文件": "This file type isn't accepted",
   "不限，或者写 jpg, png, pdf": "Any, or e.g. jpg, png, pdf",
   "个": "files",

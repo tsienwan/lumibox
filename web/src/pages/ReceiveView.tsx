@@ -51,7 +51,7 @@ function Drop({ id, info, reload }: { id: string; info: PublicReceive; reload: (
   const speed = active.reduce((s, u) => s + u.speed, 0);
   const limits = [
     info.max_size ? t("单个文件不超过 {size}", { size: fmtSize(info.max_size) }) : "",
-    info.exts?.length ? t("只收 {list}", { list: info.exts.join("、") }) : "",
+    info.exts?.length ? t("只收 {list}", { list: info.exts.join(", ") }) : "",
     info.left_files !== undefined && info.left_bytes !== undefined ? t("还能收 {n} 个文件、{size}", { n: info.left_files, size: fmtSize(info.left_bytes) })
       : info.left_files !== undefined ? t("还能收 {n} 个文件", { n: info.left_files })
         : info.left_bytes !== undefined ? t("还能收 {size}", { size: fmtSize(info.left_bytes) }) : "",
