@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import {
-  CalendarClock, ChevronRight, ChevronsUpDown, Ellipsis, FolderCog, FolderOpen, HardDrive, History, ListChecks, LogIn, LogOut, ScrollText, Settings as SettingsIcon, Share2, ShieldCheck, Trash2, UserRound, Users as UsersIcon,
+  CalendarClock, ChevronRight, ChevronsUpDown, Ellipsis, FolderCog, FolderOpen, HardDrive, History, ListChecks, LogIn, LogOut, ScrollText, Search, Settings as SettingsIcon, Share2, ShieldCheck, Trash2, UserRound, Users as UsersIcon,
 } from "lucide-react";
 import { api, logoURL, type Boot } from "./api";
 import { languages, langMode, setLang, useT, type LangMode } from "./i18n";
@@ -17,6 +17,7 @@ import { setRecentOn } from "./recent";
 
 // 文件页之外的页面按需加载，主包只放登录和文件页。
 const Tasks = lazy(() => import("./pages/Tasks").then((m) => ({ default: m.Tasks })));
+const Palette = lazy(() => import("./components/Palette"));
 const Recent = lazy(() => import("./pages/Recent").then((m) => ({ default: m.Recent })));
 const Shares = lazy(() => import("./pages/Shares").then((m) => ({ default: m.Shares })));
 const Trash = lazy(() => import("./pages/Trash").then((m) => ({ default: m.Trash })));
@@ -152,6 +153,28 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
   useEffect(() => setRecentOn(!!boot.recent), [boot.recent]);
   const favHere = useFavoriteHere();
   const go = (to: string) => { setMeOpen(false); nav(to); };
+  // 快速跳转：开着对话框、预览时不打开，免得跳走后没保存的改动丢了。
+  const [jump, setJump] = useState(false);
+  useEffect(() => {
+    if (!user) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "k") return;
+      e.preventDefault();
+      if (!document.querySelector("[aria-modal=true]")) setJump(true);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [user?.id]);
+  const jumpKey = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl+K";
+  const pages = [
+    { to: "/", icon: <FolderOpen />, label: t("文件") },
+    ...(boot.recent ? [{ to: "/@recent", icon: <History />, label: t("最近") }] : []),
+    { to: "/@tasks", icon: <ListChecks />, label: t("任务") },
+    { to: "/@shares", icon: <Share2 />, label: t("分享") },
+    { to: "/@trash", icon: <Trash2 />, label: t("回收站") },
+    { to: "/@settings", icon: <SettingsIcon />, label: t("设置") },
+    ...(admin ? adminItems : []),
+  ];
   const logout = async () => { try { await api.logout(); } catch (e) { toastErr(e); } reload(); nav("/@login"); };
   const brokenBadge = broken > 0 && <span className="nav-badge" title={t("{n} 个存储出错", { n: broken })} aria-label={t("{n} 个存储出错", { n: broken })}>{broken}</span>;
   return (
@@ -160,7 +183,8 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
       {!narrow && <aside className="lb-sidebar">
         {/* 没登录的访客看不到程序名和标识，只看到站点名 */}
         <div className="lb-brand">
-          {user ? <><SiteLogo v={boot.site.logo} /><b className="ellipsis">{boot.site.title || "Lumibox"}</b></>
+          {user ? <><SiteLogo v={boot.site.logo} /><b className="ellipsis grow">{boot.site.title || "Lumibox"}</b>
+            <button className="icon-btn sm bare pal-open" onClick={() => setJump(true)} aria-label={t("快速跳转")} title={t("快速跳转（{key}）", { key: jumpKey })}><Search /></button></>
             : <>{!!boot.site.logo && <SiteLogo v={boot.site.logo} />}<b className="ellipsis">{boot.site.title || t("文件")}</b></>}
         </div>
         <nav className="nav-main" aria-label={t("主导航")}>
@@ -229,13 +253,14 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
         </Routes>
       </main>
       {narrow && <>
-        {/* 手机：底部只放四个标签；设置、管理、语言、主题和账号都收进“我的” */}
+        {/* 手机：底部只放五个标签；设置、管理、语言、主题和账号都收进“我的” */}
         <nav className="lb-tabbar" aria-label={t("主导航")}>
           <NavLink to="/" className={() => "tab" + (inFiles ? " active" : "")} aria-current={inFiles ? "page" : undefined}><FolderOpen /><span>{t("文件")}</span></NavLink>
           {user && <>
             <NavLink to="/@tasks" className={({ isActive }) => "tab" + (isActive ? " active" : "")}><ListChecks /><span>{t("任务")}</span></NavLink>
             <NavLink to="/@shares" className={({ isActive }) => "tab" + (isActive ? " active" : "")}><Share2 /><span>{t("分享")}</span></NavLink>
           </>}
+          {user && <button className="tab" onClick={() => setJump(true)} aria-haspopup="dialog" aria-expanded={jump}><Search /><span>{t("跳转")}</span></button>}
           <button className={"tab" + (!inFiles && !loc.pathname.startsWith("/@tasks") && !loc.pathname.startsWith("/@shares") ? " active" : "")} onClick={() => setMeOpen(true)} aria-haspopup="dialog" aria-expanded={meOpen}>
             {user ? <Avatar id={user.id} name={user.name} v={boot.avatar} size={24} /> : <Ellipsis />}<span>{user ? t("我的") : t("更多")}</span>{brokenBadge}
           </button>
@@ -262,6 +287,7 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
           </>}
         </Sheet>}
       </>}
+      {jump && user && <Suspense fallback={null}><Palette pages={pages} admin={admin} recent={!!boot.recent} onClose={() => setJump(false)} /></Suspense>}
     </div>
     </UploadsProvider>
   );

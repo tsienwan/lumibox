@@ -69,7 +69,7 @@ function useTrouble() {
   return (f: Favorite) => f.state === "missing" ? t("原来的位置没有了") : f.state === "denied" ? t("没有权限") : f.state === "locked" ? t("已锁定，打开后解锁") : "";
 }
 
-function FavIcon({ f }: { f: Favorite }): ReactNode {
+export function FavIcon({ f }: { f: Favorite }): ReactNode {
   if (f.state === "missing") return <span className="ficon fav-off" aria-hidden="true"><Unlink2 /></span>;
   if (f.state === "denied") return <span className="ficon fav-off" aria-hidden="true"><CircleOff /></span>;
   if (f.state === "locked") return <span className="ficon fav-off" aria-hidden="true"><Lock /></span>;

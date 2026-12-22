@@ -19,11 +19,8 @@ import type { Boot } from "../api";
 type SiteSec = "site" | "look" | "guest" | "login" | "links" | "tasks" | "oidc" | "offline" | "notify" | "index" | "backup" | "update";
 type Sec = AccountSec | SiteSec;
 
-export function Settings({ boot, onSaved }: { boot: Boot; onSaved: () => void }) {
-  const t = useT();
-  const [params, setParams] = useSearchParams();
-  const user = boot.user!;
-  const admin = user.role === "admin";
+/** 全部分区：左边的列表用，快速跳转也从这里取。 */
+export function settingsSections(t: ReturnType<typeof useT>, admin: boolean) {
   const mine: { v: AccountSec; label: string; icon: ReactNode }[] = [
     { v: "account", label: t("账号"), icon: <UserRound /> },
     { v: "security", label: t("登录安全"), icon: <ShieldCheck /> },
@@ -44,6 +41,15 @@ export function Settings({ boot, onSaved }: { boot: Boot; onSaved: () => void })
     { v: "backup", label: t("备份与还原"), icon: <ArchiveRestore /> },
     { v: "update", label: t("更新"), icon: <CircleArrowUp /> },
   ] : [];
+  return { mine, site };
+}
+
+export function Settings({ boot, onSaved }: { boot: Boot; onSaved: () => void }) {
+  const t = useT();
+  const [params, setParams] = useSearchParams();
+  const user = boot.user!;
+  const admin = user.role === "admin";
+  const { mine, site } = settingsSections(t, admin);
   const all: { v: Sec }[] = [...mine, ...site];
   const cur = (all.find((s) => s.v === params.get("s"))?.v ?? "account") as Sec;
   const go = (s: Sec) => setParams(s === "account" ? {} : { s }, { replace: true });

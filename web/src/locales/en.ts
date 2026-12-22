@@ -1,6 +1,13 @@
 // 英文词典：键是中文原文。带 {名字} 的是模板，服务端发来的已经填好值的句子也会按模板翻译。
 // 用 go run ./tools/i18n 检查有没有漏。
 export default {
+  // 快速跳转
+  "快速跳转": "Quick jump",
+  "快速跳转（{key}）": "Quick jump ({key})",
+  "跳转": "Jump",
+  "去哪个目录、文件、页面或设置": "Go to a folder, file, page or setting",
+  "页面": "Pages",
+  "没有找到“{q}”": "Nothing found for “{q}”",
   // 最近
   "最近": "Recent",
   "只有你自己看得到。": "Only you can see this.",

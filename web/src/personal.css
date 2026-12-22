@@ -74,3 +74,5 @@
   .lb-topbar:has(> .toolbar > .pop-anchor:only-child) { flex-wrap: nowrap; }
   .lb-topbar:has(> .toolbar > .pop-anchor:only-child) > .toolbar { flex: none; }
 }
+.lb-brand .pal-open svg { width: 17px; height: 17px; }
+.lb-brand .pal-open { flex: none; margin-right: -6px; color: var(--text-3); }
