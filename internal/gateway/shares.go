@@ -332,5 +332,5 @@ func (s *Server) handleShareDownload(w http.ResponseWriter, r *http.Request, _ *
 	if err != nil || g == "" {
 		return share.ErrNotFound
 	}
-	return s.serveFile(w, r, g, sh.Proxy, attach)
+	return s.serveFile(w, carryShare(r, sh.CreatorID), g, sh.Proxy, attach)
 }

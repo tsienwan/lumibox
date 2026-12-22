@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tsienwan/lumibox/internal/driver"
+	"github.com/tsienwan/lumibox/internal/flow"
 )
 
 // segIdle 是上游这么久没有新数据就当连接卡死、断开重来；segWait 是播放器要的分片正在预取时最多等多久，
@@ -258,8 +259,8 @@ func mediaSegments(raw []byte, base string) []string {
 	return out
 }
 
-// videoSegFetcher 返回带着驱动请求头去取上游地址的函数，给预取用。
-func (s *Server) videoSegFetcher(g string, src *driver.VideoSource) func(ctx context.Context, u string) (*http.Response, error) {
+// videoSegFetcher 返回带着驱动请求头去取上游地址的函数，给预取用。预取不跟着请求结束，from 只用来说明是谁在看。
+func (s *Server) videoSegFetcher(from context.Context, g string, src *driver.VideoSource) func(ctx context.Context, u string) (*http.Response, error) {
 	client := s.videoClient(g)
 	return func(ctx context.Context, u string) (*http.Response, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
@@ -271,6 +272,10 @@ func (s *Server) videoSegFetcher(g string, src *driver.VideoSource) func(ctx con
 				req.Header.Add(k, v)
 			}
 		}
-		return client.Do(req)
+		resp, err := client.Do(req)
+		if err == nil {
+			resp.Body = s.fromVideo(flow.Copy(ctx, from), resp.Body)
+		}
+		return resp, err
 	}
 }

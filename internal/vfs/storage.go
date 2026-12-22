@@ -42,8 +42,8 @@ type Mount struct {
 	Error    string
 	CacheTTL time.Duration
 	Trash    string // 回收站设置：TrashDefault、TrashOn 或 TrashOff
-	// Proxy 不为空时，这个存储的出站请求（驱动的接口调用、服务器代取的下载和视频）都经这个代理发出；
-	// HTTP 是走这个代理的客户端。Proxy 里带着代理的用户名和密码，只能交给 HTTP 客户端，不能显示、记日志或报错时带出来。
+	// HTTP 是这个存储的出站客户端（带限速）。Proxy 不为空时，它的出站请求（驱动的接口调用、服务器代取的下载和视频）
+	// 都经这个代理发出。Proxy 里带着代理的用户名和密码，只能交给 HTTP 客户端，不能显示、记日志或报错时带出来。
 	Proxy *url.URL
 	HTTP  *http.Client
 }
@@ -504,7 +504,7 @@ type env struct {
 	info   driver.Info
 	config string
 	log    *slog.Logger
-	http   *http.Client // 存储设了出口代理时用它
+	http   *http.Client
 }
 
 func (e *env) Config(dst any) error {
@@ -558,12 +558,7 @@ func (e *env) SaveSecret(field, value string) error {
 	return e.m.secrets.Put(secretName(e.id, field), []byte(value))
 }
 
-func (e *env) HTTP() *http.Client {
-	if e.http != nil {
-		return e.http
-	}
-	return e.m.http
-}
+func (e *env) HTTP() *http.Client    { return e.http }
 func (e *env) Logger() *slog.Logger  { return e.log }
 func (e *env) Limits() driver.Limits { return driver.Limits{UploadConcurrency: 3} }
 

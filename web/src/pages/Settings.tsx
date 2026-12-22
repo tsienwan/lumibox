@@ -3,7 +3,7 @@ import { Select } from "../components/Select";
 import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
-  ArchiveRestore, Bell, Bot, CircleAlert, Clock, CircleArrowUp, CircleCheck, ExternalLink, LoaderCircle, RefreshCw, CloudDownload, Database, Eye, FileArchive, Globe, History, ImageUp, Languages, Link2, ListChecks, LogIn, Palette, Plus, RotateCcw, Search, ShieldCheck, Trash2, UploadCloud, UserRound, X,
+  ArchiveRestore, Bell, Bot, CircleAlert, Clock, CircleArrowUp, CircleCheck, ExternalLink, LoaderCircle, RefreshCw, CloudDownload, Database, Eye, FileArchive, Gauge, Globe, History, ImageUp, Languages, Link2, ListChecks, LogIn, Palette, Plus, RotateCcw, Search, ShieldCheck, Trash2, UploadCloud, UserRound, X,
 } from "lucide-react";
 import {
   api, downloadBackup, type Field, type GuestSettings, type IndexSettings, type LinkSettings, type LoginSettings, type OIDCProvider, type OfflineConfig, type Site, type TaskSettings, type UpdateStatus,
@@ -14,10 +14,11 @@ import { taskToast } from "./files/dialogs";
 import { AccountPane, type AccountSec } from "./Account";
 import { NotifySection } from "./Notify";
 import { VersionsSection } from "./Versions";
+import { LimitsCard } from "./Traffic";
 import { Card, SaveBtn } from "../components/SettingsCard";
 import type { Boot } from "../api";
 
-type SiteSec = "site" | "look" | "guest" | "login" | "links" | "tasks" | "oidc" | "offline" | "notify" | "index" | "versions" | "backup" | "update";
+type SiteSec = "site" | "look" | "guest" | "login" | "links" | "tasks" | "oidc" | "offline" | "notify" | "index" | "versions" | "traffic" | "backup" | "update";
 type Sec = AccountSec | SiteSec;
 
 export function Settings({ boot, onSaved }: { boot: Boot; onSaved: () => void }) {
@@ -43,6 +44,7 @@ export function Settings({ boot, onSaved }: { boot: Boot; onSaved: () => void })
     { v: "notify", label: t("通知"), icon: <Bell /> },
     { v: "index", label: t("搜索索引"), icon: <Search /> },
     { v: "versions", label: t("历史版本"), icon: <History /> },
+    { v: "traffic", label: t("限速"), icon: <Gauge /> },
     { v: "backup", label: t("备份与还原"), icon: <ArchiveRestore /> },
     { v: "update", label: t("更新"), icon: <CircleArrowUp /> },
   ] : [];
@@ -78,6 +80,7 @@ export function Settings({ boot, onSaved }: { boot: Boot; onSaved: () => void })
             {cur === "notify" && <NotifySection />}
             {cur === "index" && <IndexSection />}
             {cur === "versions" && <VersionsSection />}
+            {cur === "traffic" && <LimitsCard />}
             {cur === "backup" && <BackupSection />}
             {cur === "update" && <UpdateSection />}
           </div>

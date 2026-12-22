@@ -19,6 +19,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/archive"
 	"github.com/tsienwan/lumibox/internal/auth"
 	"github.com/tsienwan/lumibox/internal/driver"
+	"github.com/tsienwan/lumibox/internal/flow"
 	"github.com/tsienwan/lumibox/internal/meta"
 	"github.com/tsienwan/lumibox/internal/transfer"
 	"github.com/tsienwan/lumibox/internal/trash"
@@ -506,7 +507,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request, u *auth.Us
 	if err := s.checkPassword(r, u, g); err != nil {
 		return err
 	}
-	up := driver.Upload{Name: strings.TrimSpace(name), Size: r.ContentLength, Reader: r.Body, Overwrite: q.Get("overwrite") == "1"}
+	up := driver.Upload{Name: strings.TrimSpace(name), Size: r.ContentLength, Overwrite: q.Get("overwrite") == "1"}
 	if up.Overwrite {
 		if _, err := s.FS.Stat(r.Context(), path.Join(g, up.Name)); err == nil {
 			if err := s.Access.Decide(u, path.Join(g, up.Name), access.Delete); err != nil {
@@ -517,6 +518,8 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request, u *auth.Us
 	if ms, err := strconv.ParseInt(q.Get("mtime"), 10, 64); err == nil && ms > 0 {
 		up.ModTime = time.UnixMilli(ms)
 	}
+	r = carry(r, u)
+	up.Reader = s.FS.Flow.FromClient(r.Context(), r.Body)
 	it, err := s.FS.Put(r.Context(), g, up)
 	if err != nil {
 		return err
@@ -607,7 +610,7 @@ func (s *Server) handleDownload(forceProxy bool) handler {
 		if isPlaylist(g) && !attach && r.Method == http.MethodGet {
 			return s.servePlaylist(w, r, ru, g)
 		}
-		return s.serveFile(w, r, g, forceProxy, attach)
+		return s.serveFile(w, carry(r, ru), g, forceProxy, attach)
 	}
 }
 
@@ -640,11 +643,12 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, g string, for
 			size = it.Size
 		}
 	}
-	serveRange(w, r, op.Name, l.ModTime, size, rr, attach)
+	s.serveRange(w, r, op.Name, l.ModTime, size, rr, attach)
 	return nil
 }
 
-func serveRange(w http.ResponseWriter, r *http.Request, name string, mtime time.Time, size int64, rr driver.RangeReader, attach bool) {
+// serveRange 把 rr 里的内容发给客户端，支持 Range。r 要先标上来历（见 carry）。
+func (s *Server) serveRange(w http.ResponseWriter, r *http.Request, name string, mtime time.Time, size int64, rr driver.RangeReader, attach bool) {
 	ctype, disp := contentType(name, attach)
 	h := w.Header()
 	h.Set("Content-Type", ctype)
@@ -654,7 +658,7 @@ func serveRange(w http.ResponseWriter, r *http.Request, name string, mtime time.
 	h.Set("X-Frame-Options", "SAMEORIGIN")
 	h.Set("Cache-Control", "private, no-cache")
 	h.Set("Accept-Ranges", "bytes")
-	rs := &rangeSeeker{ctx: r.Context(), rr: rr, size: size}
+	rs := &rangeSeeker{ctx: r.Context(), rr: rr, size: size, meter: s.FS.Flow}
 	defer rs.Close()
 	http.ServeContent(w, r, "", mtime, rs)
 }
@@ -687,11 +691,13 @@ func contentType(name string, attach bool) (string, string) {
 
 // rangeSeeker 把 RangeReader 适配成 io.ReadSeeker，交给 http.ServeContent 处理条件请求和 Range。
 type rangeSeeker struct {
-	ctx  context.Context
-	rr   driver.RangeReader
-	size int64
-	off  int64
-	cur  io.ReadCloser
+	ctx   context.Context
+	rr    driver.RangeReader
+	size  int64
+	meter *flow.Meter
+	off   int64
+	cur   io.ReadCloser
+	body  io.Reader // cur 包上限速
 }
 
 func (s *rangeSeeker) Read(p []byte) (int, error) {
@@ -703,9 +709,9 @@ func (s *rangeSeeker) Read(p []byte) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		s.cur = rc
+		s.cur, s.body = rc, s.meter.ToClient(s.ctx, rc)
 	}
-	n, err := s.cur.Read(p)
+	n, err := s.body.Read(p)
 	s.off += int64(n)
 	return n, err
 }
@@ -777,6 +783,7 @@ func (s *Server) handleArchiveEntry(w http.ResponseWriter, r *http.Request, u *a
 		}
 	}
 	inner := r.URL.Query().Get("inner")
+	r = carry(r, ru)
 	rr, size, done, err := s.FS.RangeReaderFor(r.Context(), g)
 	if err != nil {
 		return err
@@ -796,7 +803,7 @@ func (s *Server) handleArchiveEntry(w http.ResponseWriter, r *http.Request, u *a
 	if r.Method == http.MethodHead {
 		return nil
 	}
-	io.Copy(w, rc)
+	io.Copy(w, s.FS.Flow.ToClient(r.Context(), rc))
 	return nil
 }
 

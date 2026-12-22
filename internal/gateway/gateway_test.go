@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tsienwan/lumibox/internal/driver"
+	"github.com/tsienwan/lumibox/internal/flow"
 )
 
 func TestContentType(t *testing.T) {
@@ -76,7 +77,7 @@ func TestRangeSeekerServeContent(t *testing.T) {
 	r := httptest.NewRequest("GET", "/d/x", nil)
 	r.Header.Set("Range", "bytes=4-7")
 	w := httptest.NewRecorder()
-	rs := &rangeSeeker{ctx: context.Background(), rr: rr, size: int64(len(data))}
+	rs := &rangeSeeker{ctx: context.Background(), rr: rr, size: int64(len(data)), meter: &flow.Meter{}}
 	http.ServeContent(w, r, "", time.Time{}, rs)
 	if w.Code != http.StatusPartialContent || w.Body.String() != "4567" {
 		t.Fatalf("Range 响应不对：%d %q", w.Code, w.Body.String())

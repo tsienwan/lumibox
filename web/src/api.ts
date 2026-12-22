@@ -69,11 +69,13 @@ export interface Me {
 /** 一条操作记录。targets 最多 50 个，n 是实际的个数；detail 按动作解释（新名字、目标目录、失败原因等）。 */
 export interface ActivityEvent { id: number; at: number; user_id: number; user: string; via: string; client: string; ip: string; action: string; targets: string[]; n: number; detail: string }
 
-export type SettingsSection = "guest" | "links" | "login" | "tasks" | "index" | "trash" | "activity" | "versions";
+export type SettingsSection = "guest" | "links" | "login" | "tasks" | "index" | "trash" | "activity" | "versions" | "limits";
 /** 一个历史版本。mtime 是这份内容自己的修改时间，at 是被覆盖的时间，都是秒。 */
 export interface FileVersion { id: number; size: number; mtime: number; at: number }
 /** 历史版本的设置，和每个存储占了多少空间。 */
 export interface VersionUsage { count: number; days: number; storages: { mount: string; count: number; bytes: number }[] }
+/** 限速，KB/s，0 表示不限；from、to 为空表示全天。 */
+export interface Limits { download: number; upload: number; task: number; from: string; to: string; tz: string }
 export type Conflict = "skip" | "overwrite" | "rename";
 export interface ArchiveEntry { path: string; size: number; mtime: string; is_dir: boolean }
 export interface SearchHit { path: string; name: string; is_dir: boolean; size: number; mtime: string }

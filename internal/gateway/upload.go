@@ -257,10 +257,10 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request, u *au
 	if err != nil {
 		return err
 	}
-	return s.takeChunk(w, r, ses)
+	return s.takeChunk(w, carry(r, u), ses)
 }
 
-// takeChunk 收下路径里 index 指的那一片。
+// takeChunk 收下路径里 index 指的那一片。r 要先标上来历（见 carry）。
 func (s *Server) takeChunk(w http.ResponseWriter, r *http.Request, ses *uploadSession) error {
 	idx, err := strconv.Atoi(r.PathValue("index"))
 	if err != nil || idx < 0 || idx >= ses.chunks {
@@ -277,7 +277,7 @@ func (s *Server) takeChunk(w http.ResponseWriter, r *http.Request, ses *uploadSe
 		}
 		return err
 	}
-	n, err := io.Copy(f, io.LimitReader(r.Body, want+1))
+	n, err := io.Copy(f, io.LimitReader(s.FS.Flow.FromClient(r.Context(), r.Body), want+1))
 	f.Close()
 	if err != nil || n != want {
 		os.Remove(f.Name())
@@ -342,7 +342,7 @@ func (s *Server) handleUploadComplete(w http.ResponseWriter, r *http.Request, u 
 	if err != nil {
 		return err
 	}
-	it, err := s.saveUpload(r.Context(), ses, func(over bool) (string, error) {
+	it, err := s.saveUpload(carry(r, u).Context(), ses, func(over bool) (string, error) {
 		// 权限可能在上传期间变了：再判定一次。
 		if err := s.Access.Decide(u, ses.dir, access.Write); err != nil {
 			return "", err

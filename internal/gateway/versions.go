@@ -107,12 +107,13 @@ func (s *Server) handleVersionFile(w http.ResponseWriter, r *http.Request, u *au
 	if err != nil {
 		return err
 	}
+	r = carry(r, u)
 	rr, done, err := s.Versions.Open(r.Context(), v)
 	if err != nil {
 		return err
 	}
 	defer done()
-	serveRange(w, r, path.Base(g), time.Unix(v.ModTime, 0), v.Size, rr, r.URL.Query().Get("download") == "1")
+	s.serveRange(w, r, path.Base(g), time.Unix(v.ModTime, 0), v.Size, rr, r.URL.Query().Get("download") == "1")
 	return nil
 }
 

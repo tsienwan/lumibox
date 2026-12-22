@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -80,7 +81,8 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 		h.SaveCheckpoint(string(b))
 	}
 	if cp.Handle == "" {
-		hd, err := tool.Add(ctx, offline.Source{URL: p.URL, Torrent: p.Torrent, Name: p.Name}, toolDir)
+		hd, err := tool.Add(ctx, offline.Source{URL: p.URL, Torrent: p.Torrent, Name: p.Name,
+			Wrap: func(r io.Reader) io.Reader { return s.FS.Flow.FromRemote(ctx, r) }}, toolDir)
 		if err != nil {
 			return err
 		}

@@ -48,6 +48,28 @@ type Tasks struct {
 	DecompressWorkers int `json:"decompress_workers"`
 }
 
+// Limits 是经过服务器的文件内容的限速，单位 KB/s，0 表示不限。
+type Limits struct {
+	Download int64 `json:"download"` // 由服务器中转的下载
+	Upload   int64 `json:"upload"`
+	Task     int64 `json:"task"` // 后台任务
+	// 只在每天这段时间里限（“08:00”这样的写法，结束可以早于开始，表示跨过半夜），按 TZ 的时间；都为空表示全天。
+	From string `json:"from"`
+	To   string `json:"to"`
+	TZ   string `json:"tz"`
+}
+
+// Window 把时段换成从 0 点算起的分钟数和时区；全天时两个分钟数相等。
+func (l Limits) Window() (from, to int, zone *time.Location) {
+	a, err1 := time.Parse("15:04", l.From)
+	b, err2 := time.Parse("15:04", l.To)
+	zone, err3 := time.LoadLocation(l.TZ)
+	if err1 != nil || err2 != nil || err3 != nil {
+		return 0, 0, time.UTC
+	}
+	return a.Hour()*60 + a.Minute(), b.Hour()*60 + b.Minute(), zone
+}
+
 // Index 是搜索索引的设置。
 type Index struct {
 	AutoSync bool `json:"auto_sync"` // 浏览目录时顺带校正索引
@@ -280,6 +302,44 @@ func (s *Store) SetTasks(v Tasks) error {
 		}
 	}
 	return s.set("tasks", v)
+}
+
+// Limits 返回限速设置；出厂不限。
+func (s *Store) Limits() Limits {
+	var v Limits
+	s.get("limits", &v)
+	return v
+}
+
+// 限速的范围：太小了连一段视频的开头都传不完，网盘也会当成断线。
+const (
+	minLimit = 16       // KB/s
+	maxLimit = 10 << 20 // KB/s，10 GB/s
+)
+
+// SetLimits 保存限速设置。
+func (s *Store) SetLimits(v Limits) error {
+	for _, n := range []int64{v.Download, v.Upload, v.Task} {
+		if n != 0 && (n < minLimit || n > maxLimit) {
+			return errors.New("限速最低 16 KB/s，0 表示不限")
+		}
+	}
+	if v.From == "" && v.To == "" {
+		v.TZ = ""
+		return s.set("limits", v)
+	}
+	for _, at := range []string{v.From, v.To} {
+		if _, err := time.Parse("15:04", at); err != nil || len(at) != 5 {
+			return errors.New("请填写时段的开始和结束时间")
+		}
+	}
+	if v.From == v.To {
+		return errors.New("时段的开始和结束不能是同一个时间；要全天限速就不设时段")
+	}
+	if _, err := time.LoadLocation(v.TZ); err != nil || v.TZ == "" || v.TZ == "Local" {
+		return errors.New("不认识的时区")
+	}
+	return s.set("limits", v)
 }
 
 // Index 返回索引设置。

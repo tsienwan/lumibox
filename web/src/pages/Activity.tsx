@@ -58,7 +58,7 @@ const details = (t: T): Record<string, Record<string, string>> => ({
 
 const sections = (t: T): Record<string, string> => ({
   site: t("站点"), logo: t("站点标志"), guest: t("访客"), login: t("登录有效期"), links: t("签名链接"), tasks: t("任务并发"), index: t("搜索索引"),
-  notify: t("通知"), trash: t("回收站保留时间"), activity: t("操作记录保留时间"), versions: t("历史版本"), oidc: t("单点登录"), offline: t("离线下载"), update: t("升级方式"),
+  notify: t("通知"), trash: t("回收站保留时间"), activity: t("操作记录保留时间"), versions: t("历史版本"), limits: t("限速"), oidc: t("单点登录"), offline: t("离线下载"), update: t("升级方式"),
 });
 
 /** 对象是哪些：一个写名字，多个写第一个和总数。 */

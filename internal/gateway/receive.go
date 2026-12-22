@@ -310,14 +310,15 @@ func (s *Server) receiveSession(r *http.Request) (*uploadSession, error) {
 }
 
 func (s *Server) handleReceiveChunk(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
-	if _, err := s.loadReceive(r, false); err != nil {
+	l, err := s.loadReceive(r, false)
+	if err != nil {
 		return err
 	}
 	ses, err := s.receiveSession(r)
 	if err != nil {
 		return err
 	}
-	return s.takeChunk(w, r, ses)
+	return s.takeChunk(w, carryShare(r, l.CreatorID), ses)
 }
 
 func (s *Server) handleReceiveAbort(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
@@ -339,7 +340,7 @@ func (s *Server) handleReceiveComplete(w http.ResponseWriter, r *http.Request, _
 		return err
 	}
 	free := func() {}
-	it, err := s.saveUpload(r.Context(), ses, func(bool) (string, error) {
+	it, err := s.saveUpload(carryShare(r, l.CreatorID).Context(), ses, func(bool) (string, error) {
 		name, release, err := s.claimName(r.Context(), ses.dir, ses.name)
 		if err != nil {
 			return "", err

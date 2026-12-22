@@ -117,7 +117,7 @@ type Remover interface {
 
 // Putter 上传文件。实现必须做到：
 //   - 响应 ctx 取消；
-//   - 从 up.Reader 读取数据（上层已经套好限速和进度统计）；
+//   - 从 up.Reader 读取数据（上层已经套好进度统计；限速在 Env.HTTP 里，自己建连接的套在这里，见 Info.Direct）；
 //   - 分片上传时并发不超过 Env.Limits().UploadConcurrency。
 type Putter interface {
 	Put(ctx context.Context, dir Ref, up Upload) (Entry, error)

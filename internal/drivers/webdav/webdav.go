@@ -64,16 +64,16 @@ func (w *WebDAV) Init(ctx context.Context, env driver.Env) error {
 		tr = http.DefaultTransport
 	}
 	if w.cfg.InsecureTLS {
-		ht, ok := tr.(*http.Transport)
+		ct, ok := driver.CloneTransport(tr, func(ht *http.Transport) {
+			if ht.TLSClientConfig == nil {
+				ht.TLSClientConfig = &tls.Config{}
+			}
+			ht.TLSClientConfig.InsecureSkipVerify = true
+		})
 		if !ok {
 			return errors.New("当前的出站连接不支持跳过证书校验")
 		}
-		ht = ht.Clone()
-		if ht.TLSClientConfig == nil {
-			ht.TLSClientConfig = &tls.Config{}
-		}
-		ht.TLSClientConfig.InsecureSkipVerify = true
-		tr = ht
+		tr = ct
 	}
 	w.client = &http.Client{
 		Transport: tr,

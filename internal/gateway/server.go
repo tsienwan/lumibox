@@ -176,6 +176,7 @@ func New(cfg Config, d Deps) *Server {
 		}}
 	s.cleanUploads()
 	s.applyLoginPolicy()
+	s.applyLimits()
 	s.routes()
 	return s
 }
