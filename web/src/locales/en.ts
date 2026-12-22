@@ -1,6 +1,23 @@
 // 英文词典：键是中文原文。带 {名字} 的是模板，服务端发来的已经填好值的句子也会按模板翻译。
 // 用 go run ./tools/i18n 检查有没有漏。
 export default {
+  // 从手机系统分享存进来、装到主屏幕
+  "存进来": "Save here",
+  "{n} 个文件，共 {size}": "{n} files, {size}",
+  "正在接收文件…": "Receiving files…",
+  "没有收到文件": "No files received",
+  "回到相册或文件管理，重新分享一次。": "Go back to your gallery or file manager and share them again.",
+  "去看文件": "Browse files",
+  "要存的文件": "Files to save",
+  "存到哪里": "Save to",
+  "存到 {dir}": "Save to {dir}",
+  "这个目录里不能上传，选别的目录。": "You can't upload to this folder. Choose another one.",
+  "装到主屏幕": "Add to Home Screen",
+  "装好了": "Installed",
+  "装好了。在相册里点“分享”，选 {name} 就能存进来": "Installed. Share photos from your gallery and pick {name} to save them",
+  "点 Safari 工具栏上的分享按钮": "Tap the Share button in Safari's toolbar",
+  "往下找到“添加到主屏幕”，点一下": "Scroll down and tap “Add to Home Screen”",
+  "以后从主屏幕打开，像应用一样全屏显示": "Open it from the Home Screen to use it full screen, like an app",
   // 分享的访问记录和二维码
   "二维码": "QR code",
   "{link} 的二维码": "QR code for {link}",

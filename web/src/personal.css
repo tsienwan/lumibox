@@ -145,3 +145,21 @@
   .sd-day { padding: 10px 12px 8px; }
   .sd-day figcaption .muted { display: none; }
 }
+
+/* 从手机系统分享存进来 */
+.si-files { list-style: none; margin: 0; padding: 14px; display: grid; grid-auto-flow: column; grid-auto-columns: 92px; gap: 12px; overflow-x: auto; }
+.si-files li { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 12px; text-align: center; color: var(--text-2); }
+.si-pic { display: grid; place-items: center; width: 92px; height: 92px; border-radius: 14px; overflow: hidden; background: var(--hover); }
+.si-pic img { width: 100%; height: 100%; object-fit: cover; }
+.si-files .si-more { justify-content: center; font-size: 15px; font-weight: 600; }
+.si-dir { padding-bottom: 14px; }
+.si-dir > :last-child { margin: 14px 16px 0; }
+.si-go { position: sticky; bottom: 0; z-index: 5; display: flex; flex-direction: column; gap: 8px; padding: 12px 28px 16px; }
+.si-go .btn { align-self: flex-end; min-width: 200px; max-width: 100%; justify-content: center; }
+.si-no { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); }
+.si-no svg { width: 16px; height: 16px; flex: none; }
+@media (max-width: 860px) {
+  .si-go { padding: 10px 16px 12px; background: var(--glass-strong); backdrop-filter: blur(24px); border-top: 1px solid var(--border); }
+  .si-go .btn { width: 100%; height: 48px; font-size: 16px; }
+}
+.install-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }

@@ -14,10 +14,13 @@ import { UploadsProvider } from "./pages/files/uploads";
 import { SideFavorites, useFavoriteHere } from "./components/Favorites";
 import { clearFavorites, loadFavorites, refreshFavorites } from "./favorites";
 import { setRecentOn } from "./recent";
+import { setupApp } from "./pwa";
+import { InstallItem, InstallSteps } from "./components/InstallItem";
 
 // 文件页之外的页面按需加载，主包只放登录和文件页。
 const Tasks = lazy(() => import("./pages/Tasks").then((m) => ({ default: m.Tasks })));
 const Palette = lazy(() => import("./components/Palette"));
+const ShareIn = lazy(() => import("./pages/ShareIn").then((m) => ({ default: m.ShareIn })));
 const KeysDialog = lazy(() => import("./components/KeysDialog"));
 const Recent = lazy(() => import("./pages/Recent").then((m) => ({ default: m.Recent })));
 const Shares = lazy(() => import("./pages/Shares").then((m) => ({ default: m.Shares })));
@@ -152,11 +155,13 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
   useEffect(() => { if (!user) return; loadFavorites(); return clearFavorites; }, [user?.id]);
   useVisibleInterval(refreshFavorites, 60_000, !!user);
   useEffect(() => setRecentOn(!!boot.recent), [boot.recent]);
+  useEffect(() => { if (user) setupApp(); }, [user?.id]);
   const favHere = useFavoriteHere();
   const go = (to: string) => { setMeOpen(false); nav(to); };
   // 快速跳转：开着对话框、预览时不打开，免得跳走后没保存的改动丢了。
   const [jump, setJump] = useState(false);
   const [keys, setKeys] = useState(false);
+  const [steps, setSteps] = useState(false);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.defaultPrevented && !(e.target as HTMLElement).closest("input, textarea, select, [contenteditable]") && !document.querySelector("[aria-modal=true]")) { e.preventDefault(); setKeys(true); return; }
@@ -238,6 +243,7 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
       <main className={"lb-main" + (inFiles ? "" : " lb-page")}>
         <Routes>
           <Route path="/@recent" element={needUser(<Recent onOff={reload} />)} />
+          <Route path="/@share-in" element={needUser(<ShareIn uid={user?.id ?? 0} />)} />
           <Route path="/@tasks" element={needUser(<Tasks admin={admin} />)} />
           <Route path="/@shares" element={needUser(<Shares admin={admin} />)} />
           <Route path="/@trash" element={needUser(<Trash admin={admin} goTasks={() => nav("/@tasks")} />)} />
@@ -276,6 +282,7 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
             {boot.recent && <button className="sheet-item" onClick={() => go("/@recent")}><History /><span>{t("最近")}</span><ChevronRight className="chev" aria-hidden="true" /></button>}
             <button className="sheet-item" onClick={() => go("/@trash")}><Trash2 /><span>{t("回收站")}</span><ChevronRight className="chev" aria-hidden="true" /></button>
             <button className="sheet-item" onClick={() => go("/@settings")}><SettingsIcon /><span>{t("设置")}</span><ChevronRight className="chev" aria-hidden="true" /></button>
+            <InstallItem name={boot.site.title || "Lumibox"} onSteps={() => { setMeOpen(false); setSteps(true); }} />
             {admin && <>
               <div className="menu-label">{t("管理")}</div>
               {adminItems.map((x) => <button key={x.to} className="sheet-item" onClick={() => go(x.to)}>{x.icon}<span>{x.label}</span>{x.to === "/@admin/storages" && brokenBadge}<ChevronRight className="chev" aria-hidden="true" /></button>)}
@@ -290,6 +297,7 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
         </Sheet>}
       </>}
       {jump && user && <Suspense fallback={null}><Palette pages={pages} admin={admin} recent={!!boot.recent} onClose={() => setJump(false)} onKeys={() => setKeys(true)} /></Suspense>}
+      {steps && <InstallSteps onClose={() => setSteps(false)} />}
       {keys && <Suspense fallback={null}><KeysDialog onClose={() => setKeys(false)} /></Suspense>}
     </div>
     </UploadsProvider>

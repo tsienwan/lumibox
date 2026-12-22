@@ -237,6 +237,7 @@ func (s *Server) routes() {
 	m.HandleFunc("PUT /api/v1/me/avatar", s.api(s.handleAvatarSet, loggedIn))
 	m.HandleFunc("DELETE /api/v1/me/avatar", s.api(s.handleAvatarDelete, loggedIn))
 	m.HandleFunc("GET /api/v1/avatars/{id}", s.api(s.handleAvatarGet, loggedIn))
+	m.HandleFunc("GET /api/v1/manifest", s.api(s.handleManifest, loggedIn))
 	m.HandleFunc("GET /api/v1/site/logo", s.api(s.handleLogoGet, anyone))
 	m.HandleFunc("PUT /api/v1/admin/site/logo", s.api(s.logged("setting.save", s.handleLogoSet), adminOnly))
 	m.HandleFunc("DELETE /api/v1/admin/site/logo", s.api(s.logged("setting.save", s.handleLogoDelete), adminOnly))
@@ -730,6 +731,11 @@ func (s *Server) handleThemeCSS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
+	// 手机系统分享来的文件本该由浏览器里的 service worker 接住；它不在时会发到这里，不收，让页面说明一下。
+	if r.Method == http.MethodPost && r.URL.Path == shareInPath {
+		http.Redirect(w, r, shareInPath, http.StatusSeeOther)
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -746,6 +752,8 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 			if strings.HasPrefix(p, "assets/") {
 				// 文件名带内容哈希，内容变了地址就变，可以一直缓存。
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else if p == "sw.js" {
+				w.Header().Set("Cache-Control", "no-cache") // 换版本后马上用新的
 			} else {
 				// 图标这类不带哈希的文件：缓存一天，换版本后最多晚一天更新。
 				w.Header().Set("Cache-Control", "public, max-age=86400")
