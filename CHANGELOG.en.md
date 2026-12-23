@@ -4,6 +4,25 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.3.1
+
+### Security
+
+- **Folder passwords survive renames and moves**: renaming or moving a password-protected folder used to leave the password on the old path, so anyone who could see the parent folder could open it without one. The password, hide rules, readme and deny rules now go with the folder, whether you rename it in the browser, in a batch, over WebDAV, through the API or an AI tool, move it to another storage, or change the mount path. If they can't be carried over, the folder isn't touched and you're told why.
+- Files deleted from a password-protected folder still need the password after the folder is renamed, and so do items restored under a new name.
+
+### Improved
+
+- When you rename something in place, its allow rules, shares and upload links follow and keep working. They don't follow a move to another folder, so set those again.
+- Restoring from the trash puts files back into the renamed folder instead of recreating one with the old name.
+- If a move would merge two folders with the same name but different passwords, it stops and asks you to rename one first.
+
+### Check after upgrading
+
+- Folders you renamed or moved before this version don't get their password back automatically. Go through Folder settings and Permissions and correct any entry that still has the old path.
+- Each browser has to enter folder passwords once more.
+- Settings still can't follow changes made outside Lumibox (in the cloud drive's own app or on the server's disk); update the path by hand.
+
 ## v0.3.0
 
 ### New
