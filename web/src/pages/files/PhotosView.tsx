@@ -45,8 +45,17 @@ function toShots(lib: Lib): Shot[] {
   return out.sort((a, b) => b.at - a.at || (a.item.name < b.item.name ? -1 : 1));
 }
 
+/** 日期格式化器建一个很慢，滚动时每帧几十格都要用，所以按“语言 + 样式”各留一个；换了语言键就不同，自然用新的。 */
+const formats = new Map<string, Intl.DateTimeFormat>();
+function dateFormat(style: string, opt: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const lang = currentLang(), key = lang + " " + style;
+  let f = formats.get(key);
+  if (!f) formats.set(key, f = new Intl.DateTimeFormat(lang, { ...opt, timeZone: "UTC" }));
+  return f;
+}
+
 function monthText(m: number, style: "long" | "short" = "long"): string {
-  return new Intl.DateTimeFormat(currentLang(), { year: "numeric", month: style, timeZone: "UTC" }).format(new Date(Date.UTC(Math.floor(m / 12), m % 12, 1)));
+  return dateFormat("month-" + style, { year: "numeric", month: style }).format(new Date(Date.UTC(Math.floor(m / 12), m % 12, 1)));
 }
 
 export function PhotosView({ path, tick, days, progress, onReveal, onRemoved, goTrash }: {
@@ -192,7 +201,7 @@ export function PhotosView({ path, tick, days, progress, onReveal, onRemoved, go
     return <Empty icon={<Images />} title={t("这里没有照片")}>{t("这个目录和它的子目录里都没有图片和视频。")}</Empty>;
   }
   const status = state.scanning ? t("正在更新…") : state.reading ? t("正在读拍摄时间，还有 {n} 个", { n: state.reading }) : "";
-  const dateText = (s: Shot) => (s.at ? new Intl.DateTimeFormat(currentLang(), { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }).format(new Date(s.at * 1000)) : "");
+  const dateText = (s: Shot) => (s.at ? dateFormat("shot", { dateStyle: "medium", timeStyle: "short" }).format(new Date(s.at * 1000)) : "");
   return (
     <div className="ph-view">
       <div className="ph-bar">
