@@ -165,12 +165,15 @@ export function Files({ guest = false, admin = false, onFind }: { guest?: boolea
   const sorted = useMemo(() => (items ? sortItems(items, sort) : []), [items, sort.key, sort.desc]);
   const byName = useMemo(() => new Map(sorted.map((x) => [x.name, x])), [sorted]);
 
+  // can、thumbOf、onMenu 是普通函数，不要包 useCallback：依赖不同的几个 useCallback 会各自抓着别的渲染留下的变量，
+  // 一环扣一环，每打开一次目录就把当时的整份列表多留一份，页面开久了内存一直涨。列表的行没有用 memo，包了也不省事；
+  // 以后要给行加 memo，回调改成从 ref 里取最新的值。
   /** 当前目录上能不能做某个动作。服务器没给 perms 时按 write 推断。 */
-  const can = useCallback((a: string) => {
+  const can = (a: string) => {
     if (!data) return false;
     if (data.perms) return data.perms.includes(a) || (a === "write" && data.write);
     return data.write && ["write", "rename", "delete", "copy", "move"].includes(a);
-  }, [data]);
+  };
   const writable = can("write");
   const canReceive = !guest && can("share") && writable;
   // 撤销删除：提示还在的时候人可能已经去了别的目录，所以刷新的是当时所在的目录。
@@ -189,7 +192,7 @@ export function Files({ guest = false, admin = false, onFind }: { guest?: boolea
   const editStorage = (p: string) => setDialog({ kind: "storage", path: p, mode: "edit" });
   const changeIcon = (p: string) => setDialog({ kind: "storage", path: p, mode: "icon" });
   const fileURL = (it: Item, attach = false) => signedURL(join(path, it.name), it.sign, attach);
-  const thumbOf = useCallback((it: Item) => (hasThumb(it) ? thumbURL(join(path, it.name), it) : undefined), [path]);
+  const thumbOf = (it: Item) => (hasThumb(it) ? thumbURL(join(path, it.name), it) : undefined);
   const segs = path.split("/").filter(Boolean);
   // ---- 收藏 ----
   const favs = useFavorites();
@@ -327,11 +330,11 @@ export function Files({ guest = false, admin = false, onFind }: { guest?: boolea
   };
 
   // ---- 右键菜单 ----
-  const onMenu = useCallback((it: Item, x: number, y: number) => {
+  const onMenu = (it: Item, x: number, y: number) => {
     // 在已经选中的几项之一上右键：菜单作用于全部选中的项（和桌面的文件管理器一样）；
     // 在没选中的项上右键或点“⋯”：只作用于这一项，不改动选择。
     setCtx({ x, y, names: sel.size > 1 && sel.has(it.name) ? [...sel] : [it.name] });
-  }, [sel]);
+  };
 
   // 在列表空白处右键：当前目录的菜单（新建、上传、粘贴、全选、视图……）。
   const onBlankMenu = (e: React.MouseEvent) => {
@@ -581,7 +584,7 @@ export function Files({ guest = false, admin = false, onFind }: { guest?: boolea
     document.addEventListener("keydown", onKey);
     document.addEventListener("keyup", onUp);
     return () => { document.removeEventListener("keydown", onKey); document.removeEventListener("keyup", onUp); };
-  }, [dialog, preview, ctx, arcPreview, sorted, sel, can, canPaste, clip, path, view, search, indexOf]);
+  }, [dialog, preview, ctx, arcPreview, sorted, sel, data, canPaste, clip, path, view, search, indexOf]);
 
   const single = selItems.length === 1 ? selItems[0] : null;
   const selFixed = selItems.some(fixed);
