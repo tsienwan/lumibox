@@ -73,7 +73,7 @@ files.example.com {
 | 代理在哪里 | 填什么 |
 | --- | --- |
 | Lumibox 在 Docker 里（用上面的 compose 文件），代理装在宿主机上 | Docker 网桥的地址，例如 `192.0.2.1`。用 `docker network inspect lumibox_default -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}'` 查 |
-| 代理在另一个容器里 | 两个容器共用的网络的网段，例如 `192.0.2.0/24`。用上面的命令查，把 `Gateway` 换成 `Subnet` |
+| 代理在另一个容器里 | 代理容器在共用网络里的地址，例如 `192.0.2.10`。在代理的 compose 文件里用 `ipv4_address` 给它固定一个，免得重建后变了。不要填整个网段：有些环境里访客看起来也是从网桥地址来的，填了网段，谁都能伪造来源，绕过输错密码的限制 |
 | 代理和 Lumibox 都直接装在同一台机器上 | `127.0.0.1`（代理用 IPv6 连过来时是 `::1`） |
 
 `lumibox_default` 是 compose 给这个目录建的网络，名字不一样时用 `docker network ls` 看。没填或填错时，日志里和管理员的“设置”页顶上会写出 Lumibox 实际看到的地址，照着填就行。只填自己的反向代理：单纯转发端口、不处理 HTTP 的程序不要填，不然谁都能伪造来源，绕过输错密码的限制。

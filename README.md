@@ -73,7 +73,7 @@ Whenever there is a reverse proxy in front, set `LUMIBOX_TRUSTED_PROXIES` to its
 | Where the proxy runs | What to set |
 | --- | --- |
 | Lumibox in Docker (the compose file above), proxy installed on the host | The address of the Docker bridge, for example `192.0.2.1`. Look it up with `docker network inspect lumibox_default -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}'` |
-| Proxy in another container | The subnet of the network both containers share, for example `192.0.2.0/24`. Same command, with `Subnet` instead of `Gateway` |
+| Proxy in another container | The proxy container's own address on the network both share, for example `192.0.2.10`. Give it a fixed one with `ipv4_address` in the proxy's compose file so it doesn't change when the container is recreated. Don't enter the whole subnet: in some setups visitors also appear to come from the bridge address, and then anyone could fake where they come from and get around the wrong-password limit |
 | Proxy and Lumibox both installed directly on the same machine | `127.0.0.1` (`::1` if the proxy connects over IPv6) |
 
 `lumibox_default` is the network compose creates for this directory; if yours has another name, find it with `docker network ls`. When the setting is missing or wrong, the log and the top of the administrator's **Settings** page show the address Lumibox actually sees, so you can copy it from there. Only list your own reverse proxy: a program that merely forwards a port without handling HTTP must not be listed, or anyone could fake where they come from and get around the wrong-password limit.

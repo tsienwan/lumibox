@@ -27,8 +27,8 @@ services:
       # 有人连着输错几次密码，谁都要等 5 分钟才能登录。只填自己的反向代理，单纯转发端口的程序不要填。
       # 代理装在宿主机上：填 Docker 网桥的地址，用 docker network inspect lumibox_default 查里面的 Gateway，例如：
       # LUMIBOX_TRUSTED_PROXIES: "192.0.2.1"
-      # 代理在另一个容器里：填两个容器共用的网络的网段，同一条命令查里面的 Subnet，例如：
-      # LUMIBOX_TRUSTED_PROXIES: "192.0.2.0/24"
+      # 代理在另一个容器里：填代理容器自己的地址（用 ipv4_address 给它固定一个），不要填整个网段，例如：
+      # LUMIBOX_TRUSTED_PROXIES: "192.0.2.10"
       # 主密钥单独保管（见下面的 secrets）；不设置时自动生成在 /data/master.key：
       # LUMIBOX_MASTER_KEY_FILE: /run/secrets/lumibox_master_key
     # secrets:
