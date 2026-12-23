@@ -44,13 +44,14 @@ export function redirectTarget(): string {
   return r.startsWith("/") && !r.startsWith("//") ? r : "/";
 }
 
-/** 单点登录失败时服务器带回来的原因：中文句子直接翻译，代码换成说明。 */
-function loginErrorText(code: string, t: (s: string, v?: Record<string, string | number>) => string): string {
+/** 单点登录或绑定失败时服务器带回来的原因：中文句子直接翻译，代码换成说明。 */
+export function loginErrorText(code: string, t: (s: string, v?: Record<string, string | number>) => string): string {
   if (/\p{Script=Han}/u.test(code)) return t(code);
   const known: Record<string, string> = {
     state: t("单点登录已过期，请重新开始"),
     expired: t("单点登录已过期，请重新开始"),
     not_bound: t("这个账号还没有绑定。请先用密码登录，在个人设置里绑定，或者请管理员打开自动注册。"),
+    taken: t("这个身份已经绑定了别的账号。要绑到这个账号，先用原来的账号登录并解绑。"),
     disabled: t("这个账号已被停用"),
     denied: t("身份提供方拒绝了这次登录"),
   };

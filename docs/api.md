@@ -43,7 +43,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | POST | `/auth/login/2fa` | `{ticket,code}` → `{user}`；`code` 可以是 6 位动态码或恢复码 |
 | POST | `/auth/passkey/begin` | → `{ceremony, options}`（options 交给 `navigator.credentials.get`，即 `options.publicKey`） |
 | POST | `/auth/passkey/finish?ceremony=…&remember=1` | 请求体是凭据的 JSON（`PublicKeyCredential` 序列化） → `{user}`；`remember=1` 表示保持登录 |
-| GET | `/auth/oidc/{id}/start?redirect=/路径&remember=1` | 302 到身份提供方；回来后 302 到 `redirect`，失败时到 `/@login?login_error=原因代码` |
+| GET | `/auth/oidc/{id}/start?redirect=/路径&remember=1` | 302 到身份提供方；回来后 302 到 `redirect`，失败时到 `/@login?login_error=原因代码`（浏览器里已经登录着时到 `/@settings?s=security&login_error=原因代码`）。发起时写一个 cookie，要在同一个浏览器里走完 |
 | POST | `/auth/logout` | |
 | POST | `/auth/refresh` | 登录。会话令牌用满 12 小时就换一个新的，通过 `Set-Cookie` 交回；网页定期调用。旧令牌只在之后 2 分钟内还认，过了这段时间还有人拿旧令牌来，整个会话作废（返回 401），两边都要重新登录 |
 | POST | `/auth/reauth` | 登录。再验证身份，三选一：`{password}` 登录密码（绑定了动态码的账号不接受）；`{code}` 动态码；`{ceremony, credential}` Passkey（先调 `/auth/reauth/passkey`） |
@@ -70,7 +70,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | DELETE | `/me/mcp-tokens/{id}` | 吊销（立即失效，MCP 和 HTTP 接口都不能再用） |
 
 应用密码和 API 令牌的 `paths` 是能访问的目录（按用户看到的路径，以 `/` 开头），最多 20 个；不填表示用户能访问的全部目录。保存时去掉重复的和被别的目录包含的（填了 `/a` 就不必再填 `/a/b`，`/photos` 不包含 `/photos2`），按字典序排好后返回；包含 `/` 时只剩 `/`。
-| GET | `/me/oidc/{id}/link` | 302 去绑定单点登录账号；最近没验证过身份时 302 回设置页 |
+| GET | `/me/oidc/{id}/link` | 302 去绑定单点登录账号；最近没验证过身份时 302 回设置页。回来时要在同一个浏览器里、仍然登录着这个账号；这个身份已经绑定了别的账号时不改，原因代码是 `taken` |
 | DELETE | `/me/oidc/{id}` | 解除绑定 |
 | GET | `/me/sessions` | 登录设备 → `[{id, created_at, seen_at, ip, ua, persistent, current}]`，最近用过的在前；`id` 是会话的固定编号（不是令牌） |
 | DELETE | `/me/sessions/{id}` | 让这个设备退出 |

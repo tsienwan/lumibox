@@ -1155,6 +1155,8 @@ export default {
   "这个浏览器不支持 Passkey，或者页面不是通过 HTTPS 打开的。": "This browser doesn't support passkeys, or the page wasn't opened over HTTPS.",
   "这个目录需要密码": "This folder needs a password",
   "这个账号已被停用": "This account has been disabled",
+  "这个身份已经绑定了别的账号": "This identity is already linked to another account",
+  "这个身份已经绑定了别的账号。要绑到这个账号，先用原来的账号登录并解绑。": "This identity is already linked to another account. To link it here, sign in to that account and unlink it first.",
   "这个账号还没有绑定。请先用密码登录，在个人设置里绑定，或者请管理员打开自动注册。": "This account isn't linked yet. Sign in with your password and link it under Account, or ask an admin to turn on auto-registration.",
   "这些恢复码只显示这一次。手机丢了时可以用它们登录，每个只能用一次。请保存在安全的地方。": "These recovery codes are shown only once. If you lose your phone you can sign in with them; each works once. Keep them somewhere safe.",
   "这里是空的": "Nothing here",

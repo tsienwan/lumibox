@@ -29,7 +29,11 @@ func ValidOIDCID(id string) bool { return oidcIDRe.MatchString(id) }
 // OIDCSecretName 是提供方的 client secret 在凭据库里的名字。
 func OIDCSecretName(id string) string { return "auth/oidc/" + id }
 
+// OIDCTTL 是从发起到回来最多隔多久。
+const OIDCTTL = 10 * time.Minute
+
 type oidcState struct {
+	browser  string // 发起的浏览器手里那个随机值的摘要，回来时要对得上
 	provider string
 	verifier string
 	nonce    string
@@ -43,6 +47,7 @@ type oidcState struct {
 var (
 	ErrOIDCState    = errors.New("单点登录已过期，请重新开始")
 	ErrOIDCNotBound = errors.New("这个账号还没有绑定。请先用密码登录，在个人设置里绑定，或者请管理员打开自动注册。")
+	ErrOIDCTaken    = errors.New("这个身份已经绑定了别的账号")
 )
 
 func (s *Service) oauthConfig(ctx context.Context, p OIDCProvider, callback string) (*oauth2.Config, *oidc.IDTokenVerifier, error) {
@@ -64,14 +69,22 @@ func (s *Service) oauthConfig(ctx context.Context, p OIDCProvider, callback stri
 	return cfg, prov.Verifier(&oidc.Config{ClientID: p.ClientID}), nil
 }
 
-// OIDCStart 开始单点登录，返回要跳转的地址。linkUID 不为 0 表示给已登录用户绑定。
+// OIDCRedirect 是发起单点登录的结果。
+type OIDCRedirect struct {
+	URL     string // 要跳转的地址
+	State   string // 这一次的编号，回调地址里会带着
+	Browser string // 只交给发起的浏览器（写进 cookie）的随机值，回调时要带回来
+}
+
+// OIDCStart 开始单点登录。linkUID 不为 0 表示给已登录用户绑定。
 // persistent 是登录页上的“保持登录”（绑定时不用）。
-func (s *Service) OIDCStart(ctx context.Context, p OIDCProvider, callback string, linkUID int64, redirect string, persistent bool) (string, error) {
+func (s *Service) OIDCStart(ctx context.Context, p OIDCProvider, callback string, linkUID int64, redirect string, persistent bool) (*OIDCRedirect, error) {
 	cfg, _, err := s.oauthConfig(ctx, p, callback)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	st := &oidcState{provider: p.ID, verifier: oauth2.GenerateVerifier(), nonce: randToken(16), linkUID: linkUID, redirect: redirect, persistent: persistent, expires: time.Now().Add(10 * time.Minute)}
+	browser := randToken(24)
+	st := &oidcState{browser: hashToken(browser), provider: p.ID, verifier: oauth2.GenerateVerifier(), nonce: randToken(16), linkUID: linkUID, redirect: redirect, persistent: persistent, expires: time.Now().Add(OIDCTTL)}
 	id := randToken(24)
 	s.mu.Lock()
 	if s.oidcStates == nil {
@@ -84,7 +97,7 @@ func (s *Service) OIDCStart(ctx context.Context, p OIDCProvider, callback string
 	}
 	s.oidcStates[id] = st
 	s.mu.Unlock()
-	return cfg.AuthCodeURL(id, oauth2.S256ChallengeOption(st.verifier), oidc.Nonce(st.nonce)), nil
+	return &OIDCRedirect{URL: cfg.AuthCodeURL(id, oauth2.S256ChallengeOption(st.verifier), oidc.Nonce(st.nonce)), State: id, Browser: browser}, nil
 }
 
 // OIDCResult 是单点登录回调的结果。
@@ -97,12 +110,14 @@ type OIDCResult struct {
 }
 
 // OIDCCallback 处理回调：校验 state、换 token、校验 ID Token，然后登录、绑定或自动注册。
-func (s *Service) OIDCCallback(ctx context.Context, lookup func(id string) (OIDCProvider, bool), callback, state, code, ip, ua string) (*OIDCResult, error) {
+// browser 是 OIDCStart 交给浏览器的随机值，current 是这个浏览器现在登录的用户（没登录时为 0）：
+// 回调地址是可以发给别人的，不核对的话，别人点开就会登录进发起人的账号，或者把自己的身份绑到发起人的账号上。
+func (s *Service) OIDCCallback(ctx context.Context, lookup func(id string) (OIDCProvider, bool), callback, state, code, browser string, current int64, ip, ua string) (*OIDCResult, error) {
 	s.mu.Lock()
 	st := s.oidcStates[state]
 	delete(s.oidcStates, state)
 	s.mu.Unlock()
-	if st == nil || time.Now().After(st.expires) {
+	if st == nil || time.Now().After(st.expires) || !constEq(hashToken(browser), st.browser) || st.linkUID != 0 && st.linkUID != current {
 		return nil, ErrOIDCState
 	}
 	p, ok := lookup(st.provider)
@@ -130,8 +145,16 @@ func (s *Service) OIDCCallback(ctx context.Context, lookup func(id string) (OIDC
 	sub := idt.Subject
 	if st.linkUID != 0 {
 		if _, err := s.db.Exec(`INSERT INTO oidc_links(provider, subject, user_id, created_at) VALUES (?, ?, ?, ?)
-			ON CONFLICT(provider, subject) DO UPDATE SET user_id = excluded.user_id`, p.ID, sub, st.linkUID, time.Now().Unix()); err != nil {
+			ON CONFLICT(provider, subject) DO NOTHING`, p.ID, sub, st.linkUID, time.Now().Unix()); err != nil {
 			return nil, err
+		}
+		// 已经绑在别的账号上的不改过来：要换，先在原来的账号里解绑。
+		var owner int64
+		if err := s.db.QueryRow(`SELECT user_id FROM oidc_links WHERE provider = ? AND subject = ?`, p.ID, sub).Scan(&owner); err != nil {
+			return nil, err
+		}
+		if owner != st.linkUID {
+			return nil, ErrOIDCTaken
 		}
 		u, err := s.UserByID(st.linkUID)
 		return &OIDCResult{User: u, Linked: true, Redirect: st.redirect}, err
@@ -141,7 +164,7 @@ func (s *Service) OIDCCallback(ctx context.Context, lookup func(id string) (OIDC
 		if !p.AutoRegister {
 			return nil, ErrOIDCNotBound
 		}
-		u, err := s.autoRegister(p, sub, claims.PreferredUsername, claims.Email)
+		u, err := s.autoRegister(ctx, p, sub, claims.PreferredUsername, claims.Email)
 		if err != nil {
 			return nil, err
 		}
@@ -158,7 +181,7 @@ func (s *Service) OIDCCallback(ctx context.Context, lookup func(id string) (OIDC
 var nameClean = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 
 // autoRegister 给第一次用单点登录的人建一个普通用户（随机密码，只能通过单点登录或管理员重设后登录）。
-func (s *Service) autoRegister(p OIDCProvider, sub, preferred, email string) (*User, error) {
+func (s *Service) autoRegister(ctx context.Context, p OIDCProvider, sub, preferred, email string) (*User, error) {
 	base := preferred
 	if base == "" {
 		base, _, _ = strings.Cut(email, "@")
@@ -174,7 +197,7 @@ func (s *Service) autoRegister(p OIDCProvider, sub, preferred, email string) (*U
 	var u *User
 	var err error
 	for i := 0; i < 20; i++ {
-		u, err = s.CreateUser(name, randToken(24), RoleUser, "/")
+		u, err = s.createUser(ctx, name, randToken(24), RoleUser, "/")
 		if err == nil {
 			break
 		}

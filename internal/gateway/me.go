@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/tsienwan/lumibox/internal/access"
@@ -29,7 +30,7 @@ func (s *Server) oidcProvider(id string) (auth.OIDCProvider, bool) {
 
 func (s *Server) oidcCallback(r *http.Request) string {
 	origin, _ := s.origin(r)
-	return origin + "/api/v1/auth/oidc/callback"
+	return origin + oidcCallbackPath
 }
 
 func safeRedirect(p string) string {
@@ -39,17 +40,34 @@ func safeRedirect(p string) string {
 	return p
 }
 
+const oidcCallbackPath = "/api/v1/auth/oidc/callback"
+
+// oidcCookie 是发起单点登录时交给浏览器的随机值，回调时核对是不是同一个浏览器。
+// 名字里带着这一次的编号：开着几个标签页分别登录时，互相不覆盖。
+func (s *Server) oidcCookie(r *http.Request, state, value string, maxAge int) *http.Cookie {
+	return &http.Cookie{Name: "lumibox_oidc_" + state, Value: value, Path: oidcCallbackPath, HttpOnly: true, Secure: s.secure(r),
+		SameSite: http.SameSiteLaxMode, MaxAge: maxAge} // 从身份提供方跳回来是跨站跳转，Strict 带不上
+}
+
 func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
 	p, ok := s.oidcProvider(r.PathValue("id"))
 	if !ok {
 		return &apiError{http.StatusNotFound, "not_found", "没有这个单点登录提供方"}
 	}
-	to, err := s.Auth.OIDCStart(r.Context(), p, s.oidcCallback(r), 0, safeRedirect(r.URL.Query().Get("redirect")), r.URL.Query().Get("remember") == "1")
+	// 回调一定落在对外地址上。从别的地址（例如局域网地址）打开的，先转到那里再开始，不然 cookie 写在这边，回来时带不上。
+	// 反向代理可能改写了 Host，看着总是不一样，所以只转一次。
+	q := r.URL.Query()
+	if o, err := url.Parse(s.oidcCallback(r)); err == nil && !strings.EqualFold(o.Host, r.Host) && !q.Has("here") {
+		q.Set("here", "1")
+		http.Redirect(w, r, o.Scheme+"://"+o.Host+r.URL.EscapedPath()+"?"+q.Encode(), http.StatusFound)
+		return nil
+	}
+	to, err := s.Auth.OIDCStart(r.Context(), p, s.oidcCallback(r), 0, safeRedirect(q.Get("redirect")), q.Get("remember") == "1")
 	if err != nil {
 		http.Redirect(w, r, "/@login?login_error=unavailable", http.StatusFound)
 		return nil
 	}
-	http.Redirect(w, r, to, http.StatusFound)
+	s.goOIDC(w, r, to)
 	return nil
 }
 
@@ -67,13 +85,27 @@ func (s *Server) handleOIDCLink(w http.ResponseWriter, r *http.Request, u *auth.
 	if err != nil {
 		return err
 	}
-	http.Redirect(w, r, to, http.StatusFound)
+	s.goOIDC(w, r, to)
 	return nil
 }
 
-func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+// goOIDC 写下核对用的 cookie，再跳去身份提供方。
+func (s *Server) goOIDC(w http.ResponseWriter, r *http.Request, to *auth.OIDCRedirect) {
+	http.SetCookie(w, s.oidcCookie(r, to.State, to.Browser, int(auth.OIDCTTL.Seconds())))
+	http.Redirect(w, r, to.URL, http.StatusFound)
+}
+
+func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request, u *auth.User) error {
 	q := r.URL.Query()
-	res, err := s.Auth.OIDCCallback(r.Context(), s.oidcProvider, s.oidcCallback(r), q.Get("state"), q.Get("code"), s.clientIP(r), r.UserAgent())
+	state, browser, current := q.Get("state"), "", int64(0)
+	if c, err := r.Cookie("lumibox_oidc_" + state); err == nil {
+		browser = c.Value
+		http.SetCookie(w, s.oidcCookie(r, state, "", -1)) // 只用一次
+	}
+	if u != nil {
+		current = u.ID
+	}
+	res, err := s.Auth.OIDCCallback(r.Context(), s.oidcProvider, s.oidcCallback(r), state, q.Get("code"), browser, current, s.clientIP(r), r.UserAgent())
 	if err != nil {
 		code := "failed"
 		switch {
@@ -81,13 +113,19 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request, _ *a
 			code = "expired"
 		case errors.Is(err, auth.ErrOIDCNotBound):
 			code = "not_bound"
+		case errors.Is(err, auth.ErrOIDCTaken):
+			code = "taken"
 		}
 		s.Log.Info("单点登录失败", "err", err)
 		if code != "expired" {
 			s.noteFailed(r, nil, activity.ViaWeb, failOIDC)
 		}
 		note(r).Skip = true
-		http.Redirect(w, r, "/@login?login_error="+code, http.StatusFound)
+		back := "/@login?login_error="
+		if u != nil { // 登录着的人看不到登录页，绑定没成功要在设置里说明
+			back = "/@settings?s=security&login_error="
+		}
+		http.Redirect(w, r, back+code, http.StatusFound)
 		return nil
 	}
 	by(note(r), res.User)

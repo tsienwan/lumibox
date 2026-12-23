@@ -10,6 +10,7 @@ import { createCredential, passkeySupported } from "../webauthn";
 import { Avatar, Confirm, CopyField, Empty, Modal, SwitchRow, copyText, fmtUnix, toast, toastErr } from "../components/ui";
 import { ScopeField } from "../components/ScopeField";
 import { allScopes, maxScopes, scopePaths, type ScopeState } from "../scopes";
+import { loginErrorText } from "./Login";
 
 /** 设置页里属于个人的分区。 */
 export type AccountSec = "account" | "security" | "access" | "prefs";
@@ -24,7 +25,9 @@ export function AccountPane({ sec, user, avatar, recent, onChanged }: { sec: Acc
   if (sec === "prefs") return <PrefsCard />;
   if (err) return <div className="note crit" role="alert"><CircleAlert /><span>{err}</span></div>;
   if (!me) return <section className="glass"><Empty /></section>;
+  const linkErr = new URLSearchParams(location.search).get("login_error"); // 绑定单点登录没成功，服务器跳回来时带着原因
   if (sec === "security") return <>
+    {linkErr && <div className="note crit" role="alert"><CircleAlert /><span>{loginErrorText(linkErr, t)}</span></div>}
     <TotpCard me={me} reload={reload} />
     <PasskeyCard me={me} reload={reload} />
     {(me.providers ?? []).length > 0 && <OidcCard me={me} reload={reload} />}
