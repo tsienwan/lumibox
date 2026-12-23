@@ -4,6 +4,19 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.4.1
+
+### Improved
+
+- **One search button on phones**: "Jump" is gone from the bottom bar. The magnifier at the top opens a single search page that takes you straight to files, pages and settings, or searches the current folder or all files. "Cancel" on the results page brings you back to the folder you started from.
+- The search page on phones has a new layout: favorites and storages are two columns of cards, and recent files show the name and the path on separate lines. Long names wrap instead of being squeezed onto one line and cut off.
+
+### Fixed
+
+- On phones, the bottom of the search page was hidden, and the last few rows couldn't be scrolled into view while the keyboard was open.
+- On phones, rows on the search page stayed gray after you touched them.
+- A storage you had opened recently disappeared from "Storage" on the search page (quick jump, Ctrl K, on a computer).
+
 ## v0.4.0
 
 ### Added
