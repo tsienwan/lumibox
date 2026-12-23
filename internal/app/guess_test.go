@@ -62,6 +62,26 @@ func TestGuessAtOnce(t *testing.T) {
 	}
 }
 
+// 有的代理把 X-Forwarded-For 另起一行写，对方自己带来的那一行留在前面：每次换一个假来源，猜密码照样要限速。
+func TestGuessWithForgedSource(t *testing.T) {
+	g := newGW(t, behindProxy)
+	got := map[int]int{}
+	for i := range 12 {
+		req, _ := http.NewRequest("POST", g.ts.URL+"/api/v1/auth/login", strings.NewReader(`{"name":"admin","password":"wrong"}`))
+		req.Header.Set("Origin", g.ts.URL)
+		req.Header["X-Forwarded-For"] = []string{fmt.Sprintf("198.51.100.%d", i+1), "203.0.113.9"}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		got[resp.StatusCode]++
+	}
+	if got[401] != auth.MaxFails || got[429] != 12-auth.MaxFails {
+		t.Errorf("换着假来源猜 12 次，应该只核对 %d 次，其余被限速：%v", auth.MaxFails, got)
+	}
+}
+
 // WebDAV 客户端会同时发来很多请求，每个都带着应用密码。密码是对的就不能因为“同时在核对的太多”而失败，
 // 哪怕这个地址刚输错过几次。
 func TestManyWebDAVRequestsAtOnce(t *testing.T) {

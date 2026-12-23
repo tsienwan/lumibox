@@ -649,6 +649,7 @@ func (s *Server) origin(r *http.Request) (origin, host string) {
 }
 
 // clientIP 返回真实客户端地址：只有直连方是可信代理时才看 X-Forwarded-For，并从右往左取第一个不可信的地址。
+// 有的代理（比如 HAProxy）另起一行写，不和对方自己带来的那行合并：几行要按先后接起来看，只看第一行就信了对方编的地址。
 func (s *Server) clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -658,9 +659,9 @@ func (s *Server) clientIP(r *http.Request) string {
 	if err != nil || !s.trusted(addr) {
 		return host
 	}
-	parts := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	parts := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
 	for i := len(parts) - 1; i >= 0; i-- {
-		a, err := netip.ParseAddr(strings.TrimSpace(parts[i]))
+		a, err := forwardedAddr(strings.TrimSpace(parts[i]))
 		if err != nil {
 			break
 		}
@@ -669,6 +670,17 @@ func (s *Server) clientIP(r *http.Request) string {
 		}
 	}
 	return host
+}
+
+// forwardedAddr 认出 X-Forwarded-For 里的一项。有的代理连端口一起写：203.0.113.9:4567、[2001:db8::1]:443。
+func forwardedAddr(v string) (netip.Addr, error) {
+	if ap, err := netip.ParseAddrPort(v); err == nil {
+		return ap.Addr(), nil
+	}
+	if in, ok := strings.CutPrefix(v, "["); ok {
+		v = strings.TrimSuffix(in, "]")
+	}
+	return netip.ParseAddr(v)
 }
 
 func (s *Server) trusted(a netip.Addr) bool {
