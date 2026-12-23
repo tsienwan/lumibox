@@ -40,7 +40,7 @@ export type DeleteMode = "trash" | "native" | "permanent";
 /** 回收站里的一项。path 是原来的位置；lost 是不清楚原来在哪里、只给管理员看的。 */
 export interface TrashItem { id: number; path: string; name: string; is_dir: boolean; size: number; mtime: number; deleted_at: number; by?: string; lost?: boolean }
 export interface Field {
-  name: string; label: string; type: "string" | "number" | "bool" | "select" | "text";
+  name: string; label: string; type: "string" | "number" | "bool" | "select" | "text" | "dir" | "dirs";
   default?: string; options?: string[]; required?: boolean; secret?: boolean; help?: string;
   /** 凭据可以随机生成："auto" 新建时预先填好（留空服务器也会生成），"offer" 只给一个生成按钮。 */
   generate?: "auto" | "offer";

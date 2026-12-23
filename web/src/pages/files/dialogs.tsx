@@ -1,11 +1,13 @@
-// 文件页的对话框：新建 / 重命名、删除、选择目标目录（复制、移动、解压）、批量重命名、离线下载、目录密码。
+// 文件页的对话框：新建 / 重命名、删除、复制和移动、压缩和解压、批量重命名、离线下载、目录密码。
 import { Select } from "../../components/Select";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, ChevronRight, CircleAlert, Fingerprint, Folder, FolderOpen, House, LoaderCircle, Lock, LockOpen, Trash2 } from "lucide-react";
+import { ChevronRight, CircleAlert, Fingerprint, Lock, LockOpen, Trash2 } from "lucide-react";
 import { api, type ApiError, type Conflict, type DeleteMode, type Tool } from "../../api";
 import { getAssertion, passkeySupported } from "../../webauthn";
 import { t, useT } from "../../i18n";
 import { join, splitExt } from "../../paths";
+import { DirField } from "../../components/DirField";
+import { DirPicker } from "../../components/DirPicker";
 import { Modal, Pills, SwitchRow, toast, toastErr } from "../../components/ui";
 
 /** 提示“已创建任务”，登录用户可以直接跳到任务页。 */
@@ -62,75 +64,6 @@ export function DeleteDialog({ names, mode = "permanent", days = 0, onClose, onC
       <div className={"note" + (safe ? "" : " warn")}>{safe ? <Trash2 /> : <CircleAlert />}<span>{note}</span></div>
       {mode === "trash" && <label className="check"><input type="checkbox" checked={forever} onChange={(e) => setForever(e.target.checked)} /><span>{t("不放回收站，直接彻底删除")}</span></label>}
     </Modal>
-  );
-}
-
-// ---------- 目录树 ----------
-
-type Node = string[] | "loading" | { error: string };
-
-/** 目录在多选目录树里的状态：on 是选中了，in 是被选中的上级目录包含了。 */
-export type DirMark = "on" | "in" | undefined;
-
-/** 目录树：逐级展开，只列目录。value 是选中的路径；多选时用 marks 标出每个目录的状态，点击照样交给 onChange。 */
-export function DirPicker({ value, onChange, initial = "/", marks }: { value: string; onChange: (p: string) => void; initial?: string; marks?: (p: string) => DirMark }) {
-  const t = useT();
-  const [nodes, setNodes] = useState<Record<string, Node>>({});
-  const [open, setOpen] = useState<Set<string>>(() => {
-    // 默认展开到起始目录。
-    const s = new Set<string>(["/"]);
-    const segs = initial.split("/").filter(Boolean);
-    for (let i = 1; i < segs.length; i++) s.add("/" + segs.slice(0, i).join("/"));
-    return s;
-  });
-  const loaded = useRef(new Set<string>());
-  const load = (p: string) => {
-    if (loaded.current.has(p)) return;
-    loaded.current.add(p);
-    setNodes((n) => ({ ...n, [p]: "loading" }));
-    api.list(p).then(
-      (r) => setNodes((n) => ({ ...n, [p]: r.items.filter((x) => x.is_dir).map((x) => x.name).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })) })),
-      (e) => setNodes((n) => ({ ...n, [p]: { error: (e as Error).message } })),
-    );
-  };
-  useEffect(() => { open.forEach(load); }, [open]);
-  const toggle = (p: string, force?: boolean) => setOpen((s) => {
-    const n = new Set(s);
-    const want = force ?? !n.has(p);
-    if (want) n.add(p); else n.delete(p);
-    return n;
-  });
-
-  const render = (p: string, label: React.ReactNode, depth: number): React.ReactNode => {
-    const isOpen = open.has(p);
-    const node = nodes[p];
-    const mark = marks?.(p);
-    const on = marks ? mark === "on" : value === p;
-    return (
-      <li key={p} role="treeitem" aria-expanded={isOpen} aria-selected={on} aria-level={depth + 1}>
-        <div className={"tree-row" + (on ? " on" : "") + (mark === "in" ? " inside" : "")} style={{ paddingLeft: 6 + depth * 18 }}>
-          <button type="button" className="tree-tog" tabIndex={-1} onClick={() => toggle(p)} aria-label={isOpen ? t("收起") : t("展开")}>
-            {node === "loading" && isOpen ? <LoaderCircle className="spin" /> : isOpen ? <ChevronDown /> : <ChevronRight />}
-          </button>
-          <button type="button" className="tree-name" onClick={() => onChange(p)} onDoubleClick={() => toggle(p)}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowRight") { e.preventDefault(); toggle(p, true); }
-              else if (e.key === "ArrowLeft") { e.preventDefault(); toggle(p, false); }
-            }}>
-            {p === "/" ? <House /> : isOpen ? <FolderOpen /> : <Folder />}<span className="ellipsis grow">{label}</span>
-            {mark === "on" && <Check className="tree-check" aria-hidden="true" />}
-            {mark === "in" && <span className="tree-in">{t("已包含")}</span>}
-          </button>
-        </div>
-        {isOpen && Array.isArray(node) && node.length > 0 && <ul role="group">{node.map((name) => render(join(p, name), name, depth + 1))}</ul>}
-        {isOpen && node && !Array.isArray(node) && node !== "loading" && <div className="tree-err" style={{ paddingLeft: 30 + depth * 18 }}>{node.error}</div>}
-      </li>
-    );
-  };
-  return (
-    <div className="tree glass-inset">
-      <ul role="tree" aria-label={t("选择目标目录")}>{render("/", t("全部文件"), 0)}</ul>
-    </div>
   );
 }
 
@@ -388,8 +321,9 @@ export function BatchRenameDialog({ dir, names, existing, onClose, goTasks }: { 
 
 // ---------- 离线下载 ----------
 
-export function OfflineDialog({ dir, onClose, goTasks }: { dir: string; onClose: () => void; goTasks?: () => void }) {
+export function OfflineDialog({ dir: start, onClose, goTasks }: { dir: string; onClose: () => void; goTasks?: () => void }) {
   const t = useT();
+  const [dir, setDir] = useState(start);
   const [tools, setTools] = useState<Tool[] | null>(null);
   const [tool, setTool] = useState("");
   const [urls, setUrls] = useState("");
@@ -411,7 +345,6 @@ export function OfflineDialog({ dir, onClose, goTasks }: { dir: string; onClose:
   };
   return (
     <Modal wide title={t("离线下载")} onClose={onClose} foot={<>
-      <span className="grow muted ellipsis" style={{ fontSize: 13 }} title={dir}>{t("保存到：{path}", { path: dir })}</span>
       <button className="btn primary" disabled={busy || !tool || (!list.length && !torrent)} onClick={submit}>{t("开始下载")}</button>
     </>}>
       <div className="field">
@@ -420,6 +353,7 @@ export function OfflineDialog({ dir, onClose, goTasks }: { dir: string; onClose:
           placeholder={"https://example.com/file.iso\nmagnet:?xt=urn:btih:…"} />
         <span className="hint">{t("每行一个，支持 http(s) 地址和磁力链")}</span>
       </div>
+      <DirField id="off-dir" label={t("存到")} value={dir} onChange={setDir} />
       <div className="field">
         <label htmlFor="off-t">{t("种子文件")}</label>
         <input id="off-t" type="file" accept=".torrent,application/x-bittorrent" className="input file-input" onChange={(e) => setTorrent(e.target.files?.[0] ?? null)} />

@@ -8,7 +8,7 @@ import { FileIcon } from "../fileicon";
 import { useT } from "../i18n";
 import { baseName, urlFromPath } from "../paths";
 import { forgetShared, sharedFiles } from "../pwa";
-import { DirPicker } from "./files/dialogs";
+import { DirPicker } from "../components/DirPicker";
 import { useUploadsContext } from "./files/uploads";
 
 export function ShareIn({ uid }: { uid: number }) {

@@ -630,24 +630,56 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 .lb-tile .tname.link { border: 0; background: none; padding: 0; cursor: pointer; color: inherit; font: inherit; font-size: 13px; }
 
 /* 目录树 */
-.tree { max-height: 300px; overflow: auto; padding: 6px; }
-.scope-field .tree { max-height: 240px; }
+/* 目录浏览：上面是搜索框和新建文件夹，下面是目录树。高度固定，展开、搜索时对话框不跳动 */
+.dir-pick { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.dir-bar { display: flex; gap: 8px; min-width: 0; }
+.dir-bar > .btn { flex: none; height: 40px; }
+.dir-bar > .input { flex: 1; width: 0; min-width: 0; }
+.dir-find { position: relative; flex: 1; min-width: 0; }
+.dir-find > svg { position: absolute; left: 12px; top: 12px; width: 16px; height: 16px; color: var(--text-3); pointer-events: none; }
+.dir-find .input { padding-left: 36px; padding-right: 40px; }
+.dir-find .icon-btn { position: absolute; right: 5px; top: 5px; }
+.tree { position: relative; height: clamp(180px, 36vh, 300px); overflow: auto; padding: 6px; }
+.dir-modal .tree { height: clamp(200px, 48vh, 400px); }
+.tree li + li, .tree ul[role=group] { margin-top: 2px; }
+.tree-row.found .tree-name { padding: 6px 8px; align-items: center; }
+.tree-row.found b { display: block; font-weight: 560; color: var(--text); }
+.tree-sub { display: block; font-size: 12px; font-weight: 400; color: var(--text-3); }
+.tree-note { display: flex; align-items: center; gap: 8px; padding: 10px 8px; font-size: 13px; color: var(--text-3); }
+.tree-note svg { width: 15px; height: 15px; flex: none; }
+/* 选好的路径：长的换行，不截断 */
+.dir-path { min-width: 0; overflow-wrap: anywhere; }
+.dir-now { flex: 1; min-width: 0; align-self: center; font-size: 13px; line-height: 1.45; color: var(--text-2); }
+.dir-modal .modal-foot { align-items: center; }
+.dir-modal .modal-foot .btn { flex: none; }
+.dir-btn { display: flex; align-items: center; gap: 10px; height: auto; min-height: 40px; padding: 6px 6px 6px 13px; font: inherit; text-align: left; cursor: pointer; }
+.dir-btn > svg { width: 16px; height: 16px; flex: none; color: var(--folder); }
+.dir-btn .dir-path { flex: 1; line-height: 1.4; }
+.dir-go { flex: none; display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 560; }
+.dir-btn:disabled { cursor: default; opacity: 0.6; border-color: var(--border); }
+.dir-add { align-self: flex-start; }
+@media (max-width: 640px) { .dir-new { width: 40px; padding: 0; justify-content: center; } .dir-new .lbl { display: none; } }
 .tree-row.inside .tree-name { color: var(--text-3); }
 .tree-name .tree-check { width: 16px; height: 16px; flex: none; color: var(--accent); }
 .tree-in { flex: none; font-size: 12px; color: var(--text-3); }
 .scope-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
 .scope-list li { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 12px; border-bottom: 1px solid var(--border); font-size: 13.5px; }
 .scope-list li:last-child { border-bottom: 0; }
+.scope-list li > .dir-path { flex: 1; padding: 5px 0; }
+.scope-list li > .icon-btn { flex: none; }
+.scope-list.named .input { width: 38%; height: 34px; flex: none; border-radius: 10px; }
 .scope-list li > svg { width: 16px; height: 16px; flex: none; color: var(--folder); }
 .tree ul { list-style: none; margin: 0; padding: 0; }
 .tree-row { display: flex; align-items: center; gap: 2px; border-radius: 9px; }
-.tree-row:hover { background: var(--hover); }
+@media (hover: hover) { .tree-row:hover { background: var(--hover); } }
 .tree-row.on { background: var(--selected); }
 .tree-row.on .tree-name { color: var(--text); font-weight: 600; }
 .tree-tog { display: grid; place-items: center; width: 24px; height: 30px; border: 0; background: transparent; color: var(--text-3); cursor: pointer; flex: none; }
 .tree-tog svg { width: 14px; height: 14px; }
-.tree-name { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 32px; padding: 0 8px 0 2px; border: 0; background: transparent; color: var(--text-2); font: inherit; text-align: left; cursor: pointer; }
+.tree-name { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; min-height: 32px; padding: 4px 8px 4px 2px; overflow-wrap: anywhere; border: 0; background: transparent; color: var(--text-2); font: inherit; text-align: left; cursor: pointer; }
 .tree-name svg { width: 16px; height: 16px; flex: none; color: var(--folder); }
+.tree-name .grow { min-width: 0; }
+.tree-name:focus-visible { outline-offset: -2px; }
 .tree-err { font-size: 12.5px; color: var(--crit); padding: 2px 0 6px; }
 
 /* 表格 */
@@ -876,9 +908,6 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 .rf-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .rf-head .rf-title { flex: 1; }
 .rf-narrow { max-width: 320px; }
-.rf-where { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 12px; }
-.rf-path { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; font-size: 12.5px; }
-.rf-path code { font: 600 12.5px var(--mono); padding: 2px 8px; border-radius: 6px; background: var(--field); border: 1px solid var(--border); color: var(--text); word-break: break-all; }
 .rf-presets { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--field); border: 1px solid var(--border); }
 .rf-preset { height: 26px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: var(--text-2); font: inherit; font-size: 12.5px; font-weight: 550; cursor: pointer; transition: background 0.15s, color 0.15s; }
 .rf-preset:hover:not(:disabled) { color: var(--text); background: var(--hover); }
@@ -898,7 +927,7 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 .rf-effect.allow.on svg { color: var(--ok); }
 .rf-effect.deny.on { border-color: color-mix(in srgb, var(--crit) 60%, transparent); background: var(--crit-soft); box-shadow: 0 0 0 3px color-mix(in srgb, var(--crit) 14%, transparent); }
 .rf-effect.deny.on svg { color: var(--crit); }
-@media (max-width: 640px) { .rf-where, .rf-effects { grid-template-columns: 1fr; } }
+@media (max-width: 640px) { .rf-effects { grid-template-columns: 1fr; } }
 
 /* ---- 侧栏标识：标识和名字一行，不再带副标题 ---- */
 .lb-brand { gap: 10px; padding: 6px 10px 20px; min-height: 52px; }
@@ -1148,6 +1177,9 @@ img.site-logo { display: block; flex: none; object-fit: contain; }
   .btn.sm { height: 34px; }
   .icon-btn.sm { width: 36px; height: 36px; }
   .icon-btn.sm svg { width: 17px; height: 17px; }
+  .dir-find .icon-btn { right: 2px; top: 2px; }
+  .tree-name { min-height: 42px; }
+  .tree-tog { width: 36px; height: 42px; }
   /* 表格在手机上收紧左右留白，常见的几列不用横向滚动就放得下 */
   .table th, .table td { padding-left: 8px; padding-right: 8px; }
   .table.data th:first-child, .table.data td:first-child { padding-left: 14px; }

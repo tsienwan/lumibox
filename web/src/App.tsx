@@ -16,6 +16,7 @@ import { UploadsProvider } from "./pages/files/uploads";
 import { SideFavorites, useFavoriteHere } from "./components/Favorites";
 import { clearFavorites, loadFavorites, refreshFavorites } from "./favorites";
 import { setRecentOn } from "./recent";
+import { setUserRoot } from "./paths";
 import { setupApp } from "./pwa";
 import { InstallItem, InstallSteps } from "./components/InstallItem";
 
@@ -154,6 +155,7 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
   ];
   const inAdmin = loc.pathname.startsWith("/@admin");
   const broken = useBrokenStorages(admin);
+  setUserRoot(user?.root ?? "/"); // 选目录时换算路径要用，先于下面的页面
   const narrow = useNarrow();
   const [meOpen, setMeOpen] = useState(false);
   useEffect(() => { if (!user) return; loadFavorites(); return clearFavorites; }, [user?.id]);

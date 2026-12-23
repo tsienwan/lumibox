@@ -98,7 +98,7 @@ func All() []Info {
 type Field struct {
 	Name     string   `json:"name"`
 	Label    string   `json:"label"`
-	Type     string   `json:"type"` // string / number / bool / select / text
+	Type     string   `json:"type"` // string / number / bool / select / text / dir / dirs
 	Default  string   `json:"default,omitempty"`
 	Options  []string `json:"options,omitempty"`
 	Required bool     `json:"required,omitempty"`
@@ -113,7 +113,8 @@ type Field struct {
 //
 //	json:"name"        字段名（没有 json 标签的字段跳过）
 //	label:"显示名"      help:"说明"      default:"默认值"
-//	type:"select|text" 缺省时按 Go 类型推断
+//	type:"select|text|dir|dirs" 缺省时按 Go 类型推断；dir 是网盘里的一个目录（全局路径），
+//	                   dirs 是一行一个目录、可以写成 名字:路径。表单上都在目录树里选
 //	options:"a,b,c"    required:"true" secret:"true"（凭据，进凭据库）
 //	generate:"auto|offer" 凭据可以随机生成（见 Field.Generate）
 func Fields(cfg any) []Field {

@@ -17,7 +17,7 @@ import (
 
 // Config 是加密层的配置。
 type Config struct {
-	Remote         string `json:"remote" label:"密文存放位置" help:"另一个已挂载存储里的目录（全局路径），例如 /对象存储/vault" required:"true"`
+	Remote         string `json:"remote" type:"dir" label:"密文存放位置" help:"另一个存储里的目录，加密后的文件放在这里" required:"true"`
 	Password       string `json:"password" label:"口令" secret:"true" required:"true" generate:"offer" help:"内容和文件名的密钥都由口令和盐算出来。建议用随机生成的长口令：短口令拿到密文就能离线猜"`
 	Salt           string `json:"salt" label:"盐" secret:"true" generate:"auto" help:"相当于 rclone 的 password2。新建时留空会自动生成随机盐；和 rclone 互通时两边要一致"`
 	FilenameMode   string `json:"filename_mode" label:"文件名加密" type:"select" options:"standard,obfuscate,off" default:"standard" help:"standard 为真加密；obfuscate 只防肉眼；off 不加密文件名，只加后缀"`

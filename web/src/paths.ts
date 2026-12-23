@@ -15,6 +15,23 @@ export function baseName(p: string): string {
   return s.slice(s.lastIndexOf("/") + 1);
 }
 
+// 登录用户的根目录。界面上的路径都从它算起；管理页里的规则、目录设置这些存的是从整个网盘算起的路径，要换算。
+// 绝大多数管理员的根目录就是 /，两种写法一样。
+let userRoot = "/";
+export function setUserRoot(p: string) { userRoot = "/" + p.split("/").filter(Boolean).join("/"); }
+
+/** 用户看到的路径 → 从整个网盘算起的路径。 */
+export function toGlobal(p: string): string {
+  return userRoot === "/" ? p : p === "/" ? userRoot : userRoot + p;
+}
+
+/** 从整个网盘算起的路径 → 用户看到的路径；不在用户的根目录里时返回 null。 */
+export function fromGlobal(p: string): string | null {
+  if (userRoot === "/") return p;
+  if (p === userRoot) return "/";
+  return p.startsWith(userRoot + "/") ? p.slice(userRoot.length) : null;
+}
+
 /** 地址栏路径 → 用户看到的路径。 */
 export function pathFromURL(pathname: string): string {
   const segs = pathname.split("/").filter(Boolean).map((s) => { try { return decodeURIComponent(s); } catch { return s; } });

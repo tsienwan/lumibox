@@ -13,7 +13,8 @@ import { useT } from "../../i18n";
 import { join, parentOf, urlFromPath } from "../../paths";
 import { noQuery, searchParams, searchURL, sizeChoices, sizeLabel, sortChoices, timeChoices, timeLabel, typeChoices, typeLabel, type Choice, type SearchQuery } from "../../search";
 import { DetailsDialog } from "./DetailsDialog";
-import { CopyMoveDialog, DeleteDialog, DirPicker, NameDialog } from "./dialogs";
+import { DirDialog } from "../../components/DirField";
+import { CopyMoveDialog, DeleteDialog, NameDialog } from "./dialogs";
 import { setClip } from "./clipboard";
 
 type Dialog = { kind: "rename" | "delete" | "copy" | "move" | "share" | "details"; hit: SearchHit } | { kind: "dates" } | { kind: "dir" };
@@ -177,7 +178,7 @@ export function SearchView({ query, path, guest, admin, goTasks, onUndo, onTask,
             </ul>}
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
       {dialog?.kind === "dates" && <DatesDialog value={query.time} onClose={close} onPick={(time) => { close(); set({ time }); }} />}
-      {dialog?.kind === "dir" && <DirDialog value={path} onClose={close} onPick={(p) => { close(); set({}, p); }} />}
+      {dialog?.kind === "dir" && <DirDialog title={t("在哪个目录里搜")} action={t("搜索")} value={path} create={false} onClose={close} onPick={(p) => set({}, p)} />}
       {dialog?.kind === "rename" && <NameDialog title={t("重命名")} initial={dialog.hit.name} action={t("保存")} onClose={close}
         onSubmit={async (name) => { const h = dialog.hit; await api.rename(h.path, name); const p = join(parentOf(h.path), name); patch(h.path, { ...h, name, path: p, sign: undefined }); setCur(p); load(); }} />}
       {dialog?.kind === "delete" && <DeleteDialog names={[dialog.hit.name]} mode={at(dialog.hit)?.delete} days={res?.trash_days} onClose={close}
@@ -214,19 +215,6 @@ function DatesDialog({ value, onClose, onPick }: { value: string; onClose: () =>
         <div className="field"><label htmlFor="sf-to">{t("到哪天")}</label><input id="sf-to" className="input" type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} /></div>
         <span className="hint full">{wrong ? t("结束的日期不能早于开始的日期") : t("两头都算，可以只填一头。")}</span>
       </div>
-    </Modal>
-  );
-}
-
-function DirDialog({ value, onClose, onPick }: { value: string; onClose: () => void; onPick: (p: string) => void }) {
-  const t = useT();
-  const [dir, setDir] = useState(value);
-  return (
-    <Modal title={t("在哪个目录里搜")} onClose={onClose} foot={<>
-      <button className="btn" onClick={onClose}>{t("取消")}</button>
-      <button className="btn primary" onClick={() => onPick(dir)}>{t("搜索")}</button>
-    </>}>
-      <DirPicker value={dir} initial={value} onChange={setDir} />
     </Modal>
   );
 }

@@ -1,4 +1,4 @@
-// 应用密码和 API 令牌的“只能访问的目录”：可以选多个，规则和服务端的 auth.NormalizeScopes 一致——
+// 选多个目录（应用密码和 API 令牌的“只能访问的目录”、索引的范围）：规则和服务端的 auth.NormalizeScopes 一致——
 // 去掉重复的、去掉被别的目录包含的（选了 /a 就不必再列 /a/b），包含关系按路径段判断（/photos 不包含 /photos2）。
 
 /** 最多能限定的目录数，和服务端的 auth.MaxScopes 一致。 */
@@ -28,7 +28,7 @@ export type ScopeCheck =
   | { kind: "full" }                                   // 超过上限
   | { kind: "bad" };                                   // 路径不合法
 
-export function checkScope(list: string[], raw: string): ScopeCheck {
+export function checkScope(list: string[], raw: string, max = maxScopes): ScopeCheck {
   const p = normScope(raw);
   if (p === null) return { kind: "bad" };
   if (p === "/") return { kind: "root" };
@@ -36,7 +36,7 @@ export function checkScope(list: string[], raw: string): ScopeCheck {
   const by = list.find((d) => scopeCovers(d, p));
   if (by) return { kind: "in", path: p, by };
   const replaces = list.filter((d) => scopeCovers(p, d));
-  if (list.length - replaces.length + 1 > maxScopes) return { kind: "full" };
+  if (list.length - replaces.length + 1 > max) return { kind: "full" };
   return replaces.length ? { kind: "merge", path: p, replaces } : { kind: "ok", path: p };
 }
 
@@ -47,19 +47,13 @@ export function addScope(list: string[], c: ScopeCheck): string[] {
   return list;
 }
 
-/** 目录字段的状态：all 表示全部目录；否则是 list 里的目录，draft 是输入框里还没点“添加”的内容。 */
-export interface ScopeState { all: boolean; list: string[]; draft: string }
+/** 目录字段的状态：all 表示全部目录，否则是 list 里的目录。 */
+export interface ScopeState { all: boolean; list: string[] }
 
-export const allScopes: ScopeState = { all: true, list: [], draft: "" };
+export const allScopes: ScopeState = { all: true, list: [] };
 
-/** 提交时用的目录列表。输入框里有能加进去的内容时一并算上；内容不合法或一个目录都没有时返回 null（不能提交）。 */
-export function scopePaths(s: ScopeState): string[] | null {
-  if (s.all) return ["/"];
-  let list = s.list;
-  if (s.draft.trim()) {
-    const c = checkScope(list, s.draft);
-    if (c.kind === "bad" || c.kind === "root" || c.kind === "full") return null;
-    list = addScope(list, c);
-  }
-  return list.length ? list : null;
-}
+/** 存着的目录列表变成字段的状态：空的、含根目录的就是全部目录。 */
+export const scopeState = (paths: string[]): ScopeState => (!paths.length || paths.includes("/") ? allScopes : { all: false, list: paths });
+
+/** 提交时用的目录列表；选了“指定目录”却一个都没有时返回 null（不能提交）。 */
+export const scopePaths = (s: ScopeState): string[] | null => (s.all ? ["/"] : s.list.length ? s.list : null);

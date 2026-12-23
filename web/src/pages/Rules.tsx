@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Ban, Check, CircleAlert, Info, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { api, type AdminUser, type Group, type Rule, type RuleInput, type SubjectKind } from "../api";
 import { t, useT } from "../i18n";
+import { DirField } from "../components/DirField";
 import { Confirm, Empty, Modal, PageHead, Pills, toast, toastErr } from "../components/ui";
 
 /** 动作的中文名；服务器新增的动作没有对应名字时显示原名。 */
@@ -112,35 +113,12 @@ const ACTION_GROUPS: { key: string; label: () => string; actions: string[] }[] =
   { key: "more", label: () => t("其他"), actions: ["share", "offline", "archive", "webdav"] },
 ];
 
-/** 把规则路径拆成“哪个存储”和“存储里的子目录”。 */
-function splitPath(p: string, mounts: string[]): { mount: string; sub: string } {
-  const best = mounts.filter((m) => p === m || p.startsWith(m + "/")).sort((a, b) => b.length - a.length)[0];
-  if (!best) return { mount: "/", sub: p === "/" ? "" : p.replace(/^\/+/, "") };
-  return { mount: best, sub: p.slice(best.length).replace(/^\/+/, "") };
-}
-
-/** 存储的挂载路径加上子目录，得到规则的完整路径。 */
-function joinPath(mount: string, sub: string): string {
-  const s = sub.trim().replace(/\\/g, "/").split("/").filter(Boolean).join("/");
-  if (!s) return mount;
-  return (mount === "/" ? "" : mount) + "/" + s;
-}
-
 function RuleForm({ rule, users, groups, actions, onClose, onSaved }: { rule?: Rule; users: AdminUser[]; groups: Group[]; actions: string[]; onClose: () => void; onSaved: () => void }) {
   const t = useT();
   const [f, setF] = useState<RuleInput>({
     subject_kind: rule?.subject_kind ?? "everyone", subject_id: rule?.subject_id ?? 0, path: rule?.path ?? "/",
     actions: rule?.actions ?? ["list", "read"], effect: rule?.effect ?? "allow",
   });
-  const [mounts, setMounts] = useState<string[] | null>(null);
-  const [scope, setScope] = useState({ mount: "/", sub: "" });
-  useEffect(() => {
-    api.storages().then((l) => {
-      const ms = (l ?? []).map((x) => x.mount_path).sort();
-      setMounts(ms);
-      setScope(splitPath(rule?.path ?? "/", ms));
-    }, (e) => { toastErr(e); setMounts([]); setScope(splitPath(rule?.path ?? "/", [])); });
-  }, [rule]);
   const [busy, setBusy] = useState(false);
   const all = actions.length ? actions : ACTION_GROUPS.flatMap((g) => g.actions);
   const known = new Set(ACTION_GROUPS.flatMap((g) => g.actions));
@@ -156,10 +134,9 @@ function RuleForm({ rule, users, groups, actions, onClose, onSaved }: { rule?: R
     { label: t("全部"), acts: all },
   ];
   const needId = f.subject_kind === "user" || f.subject_kind === "group";
-  const fullPath = joinPath(scope.mount, scope.sub);
   const save = async () => {
     setBusy(true);
-    const input = { ...f, path: fullPath, subject_id: needId ? f.subject_id : 0 };
+    const input = { ...f, subject_id: needId ? f.subject_id : 0 };
     try { if (rule) await api.updateRule(rule.id, input); else await api.createRule(input); toast(t("已保存")); onSaved(); }
     catch (e) { toastErr(e); } finally { setBusy(false); }
   };
@@ -172,7 +149,7 @@ function RuleForm({ rule, users, groups, actions, onClose, onSaved }: { rule?: R
   ];
   return (
     <Modal wide title={rule ? t("编辑规则") : t("新建规则")} onClose={onClose} foot={<>
-      <button className="btn primary" disabled={busy || mounts === null || !f.actions.length || (needId && !f.subject_id)} onClick={save}>{t("保存")}</button>
+      <button className="btn primary" disabled={busy || !f.actions.length || (needId && !f.subject_id)} onClick={save}>{t("保存")}</button>
     </>}>
       <div className="rule-form">
         <section className="rf-sec" aria-labelledby="rf-who">
@@ -192,20 +169,8 @@ function RuleForm({ rule, users, groups, actions, onClose, onSaved }: { rule?: R
 
         <section className="rf-sec" aria-labelledby="rf-where">
           <h3 id="rf-where" className="rf-title"><span className="rf-no">2</span>{t("在哪里")}</h3>
-          <div className="rf-where">
-            <div className="field">
-              <label htmlFor="r-m">{t("存储")}</label>
-              <Select id="r-m" className="select" value={scope.mount} onChange={(e) => setScope({ ...scope, mount: e.target.value })}>
-                <option value="/">{t("全部存储")}</option>
-                {(mounts ?? []).map((m) => <option key={m} value={m}>{m}</option>)}
-              </Select>
-            </div>
-            <div className="field">
-              <label htmlFor="r-sub">{t("子目录（可选）")}</label>
-              <input id="r-sub" className="input mono" value={scope.sub} placeholder={t("留空表示整个存储")} onChange={(e) => setScope({ ...scope, sub: e.target.value })} spellCheck={false} />
-            </div>
-          </div>
-          <p className="rf-path"><span className="muted">{t("生效范围")}</span><code>{fullPath}</code><span className="muted">{fullPath === "/" ? t("所有文件") : t("和它下面的全部内容")}</span></p>
+          <DirField id="r-path" label={t("目录")} title={t("选择目录")} value={f.path} onChange={(path) => setF({ ...f, path })} free global
+            hint={f.path === "/" ? t("对所有文件生效。") : t("对这个目录和它下面的全部内容生效。")} />
         </section>
 
         <section className="rf-sec" aria-labelledby="rf-what">

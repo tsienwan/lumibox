@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { CircleAlert, Pencil, Plus, Trash2, Users as UsersIcon } from "lucide-react";
 import { api, type AdminUser, type Group, type UserInput } from "../api";
 import { useT } from "../i18n";
+import { DirField } from "../components/DirField";
 import { Confirm, Empty, Modal, PageHead, Pills, SwitchRow, fmtUnix, toast, toastErr } from "../components/ui";
 
 export function Users() {
@@ -151,11 +152,7 @@ function UserForm({ user, groups, onClose, onSaved }: { user?: AdminUser; groups
           </Select>
           {f.role === "admin" && <span className="hint">{t("管理员不受授权规则限制，能管理所有设置。")}</span>}
         </div>
-        <div className="field">
-          <label htmlFor="u-root">{t("根目录")}</label>
-          <input id="u-root" className="input mono" value={f.root} onChange={(e) => set("root", e.target.value)} spellCheck={false} />
-          <span className="hint">{t("用户看到的“全部文件”就是这个目录。")}</span>
-        </div>
+        <DirField half id="u-root" label={t("根目录")} value={f.root} onChange={(p) => set("root", p)} hint={t("用户看到的“全部文件”就是这个目录。")} free global />
         <fieldset className="field full fieldset">
           <legend className="label">{t("所属的组")}</legend>
           {groups.length === 0 ? <span className="muted">{t("还没有组，可以在“组”里新建。")}</span> : (

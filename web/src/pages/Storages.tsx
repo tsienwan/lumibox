@@ -5,7 +5,10 @@ import { IconPicker } from "../components/IconPicker";
 import { StorageIcon } from "../components/StorageIcon";
 import { api, type DriverInfo, type Field, type Group, type Quota, type Storage, type StorageInput, type UsageReport } from "../api";
 import { UsageBars } from "../components/UsageBars";
+import { DirField } from "../components/DirField";
+import { NamedDirs } from "../components/NamedDirs";
 import { useT } from "../i18n";
+import { baseName, join, parentOf } from "../paths";
 import { Modal, Pills, SwitchRow, copyText, toast, toastErr } from "../components/ui";
 
 
@@ -190,7 +193,11 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
   const t = useT();
   const [icon, setIcon] = useState(storage?.icon ?? "");
   const [iconOpen, setIconOpen] = useState(false);
-  const [mount, setMount] = useState(storage?.mount_path ?? "/" + t(driver.name).replace(/\s+/g, ""));
+  // 挂载路径分成“放在哪个目录下”和“名字”两部分填。名字里写了 / 的照样当成多级目录；整个网盘就是这一个存储时名字是 /。
+  const [parent, setParent] = useState(storage ? parentOf(storage.mount_path) : "/");
+  const [mountName, setMountName] = useState(storage ? baseName(storage.mount_path) || "/" : t(driver.name).replace(/\s+/g, ""));
+  const mountSegs = mountName.trim().split(/[/\\]/).filter(Boolean);
+  const mount = !mountName.trim() ? "" : mountSegs.length ? join(parent, mountSegs.join("/")) : parent;
   const [remark, setRemark] = useState(storage?.remark ?? "");
   const trashKind = storage?.trash_kind ?? driver.trash;
   const [trash, setTrash] = useState(storage?.trash ? storage.trash === "on" : trashKind === "move");
@@ -249,6 +256,14 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
         <span className="col" style={{ gap: 0 }}><span style={{ fontWeight: 560 }}>{t(f.label)}</span>{f.help && <span className="muted" style={{ fontSize: 12.5 }}>{t(f.help)}</span>}</span>
       </label>
     );
+    if (f.type === "dir") return <DirField key={f.name} id={id} label={t(f.label)} value={String(v ?? "")} onChange={(p) => set(f.name, p)} required={f.required} hint={f.help ? t(f.help) : undefined} free global />;
+    if (f.type === "dirs") return (
+      <div className="field full" key={f.name}>
+        <span className="label">{t(f.label)}{f.required && <span className="req">*</span>}</span>
+        <NamedDirs id={id} label={t(f.label)} value={String(v ?? "")} onChange={(s) => set(f.name, s)} />
+        {f.help && <span className="hint">{t(f.help)}</span>}
+      </div>
+    );
     const isSet = f.secret && storage?.secrets_set.includes(f.name);
     return (
       <div className={"field" + (f.type === "text" || f.help ? " full" : "")} key={f.name}>
@@ -294,10 +309,12 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
       <div className="form-grid">
         <h3 className="form-sec first">{t("基本信息")}</h3>
         <div className="field">
-          <label htmlFor="mp">{t("挂载路径")}<span className="req">*</span></label>
-          <input id="mp" className="input mono" value={mount} onChange={(e) => setMount(e.target.value)} spellCheck={false} />
+          <label htmlFor="mp">{t("名称")}<span className="req">*</span></label>
+          <input id="mp" className="input" value={mountName} onChange={(e) => setMountName(e.target.value)} spellCheck={false} autoComplete="off" />
+          <span className="hint dir-path">{mount ? t("挂载路径：{path}", { path: mount }) : t("在文件列表里显示的名字")}</span>
         </div>
-        <div className="field">
+        <DirField half id="mp-in" label={t("放在哪个目录下")} value={parent} onChange={setParent} free global create={false} />
+        <div className="field full">
           <label htmlFor="rk">{t("备注")}</label>
           <input id="rk" className="input" value={remark} onChange={(e) => setRemark(e.target.value)} />
         </div>

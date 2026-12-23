@@ -11,6 +11,9 @@ import {
 import { t, useT } from "../i18n";
 import { Confirm, CopyField, Empty, PageHead, Pills, SiteLogo, SwitchRow, fmtSize, fmtTime, toast, toastErr } from "../components/ui";
 import { taskToast } from "./files/dialogs";
+import { DirField } from "../components/DirField";
+import { IndexScope, IndexSkip } from "../components/IndexScope";
+import { allScopes, scopePaths } from "../scopes";
 import { AccountPane, type AccountSec } from "./Account";
 import { NotifySection } from "./Notify";
 import { VersionsSection } from "./Versions";
@@ -225,10 +228,7 @@ function GuestSection({ onSaved }: { onSaved: () => void }) {
     <Card title={t("访客")} foot={<SaveBtn busy={busy} onClick={save} disabled={!g.root.startsWith("/")} />}>
       <SwitchRow checked={g.enabled} onChange={(v) => setG({ ...g, enabled: v })} label={t("允许不登录访问")}
         hint={t("开启后，没登录的人也能打开文件页。能看到什么、能做什么，由“权限”里针对“访客”的规则决定。")} />
-      <div className="field">
-        <label htmlFor="g-root">{t("访客的根目录")}</label>
-        <input id="g-root" className="input mono" value={g.root} onChange={(e) => setG({ ...g, root: e.target.value })} spellCheck={false} disabled={!g.enabled} />
-      </div>
+      <DirField id="g-root" label={t("访客的根目录")} value={g.root} onChange={(root) => setG({ ...g, root })} disabled={!g.enabled} free global />
     </Card>
   );
 }
@@ -490,17 +490,18 @@ function IndexSection() {
   const nav = useNavigate();
   const [count, setCount] = useState<number | null>(null);
   const [s, setS, busy, save] = useSection<IndexSettings>(() => api.getSettings<IndexSettings>("index"), (v) => api.putSettings("index", v));
-  const [paths, setPaths] = useState("/");
-  const [ignore, setIgnore] = useState("");
+  const [scope, setScope] = useState(allScopes);
+  const [ignore, setIgnore] = useState<string[]>([]);
+  const paths = scopePaths(scope);
   const [depth, setDepth] = useState(0);
   const [building, setBuilding] = useState(false);
   const [clearing, setClearing] = useState(false);
   const reloadCount = () => api.indexInfo().then((r) => setCount(r.count), toastErr);
   useEffect(() => { reloadCount(); }, []);
-  const lines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
   const build = async () => {
+    if (!paths) return;
     setBuilding(true);
-    try { await api.buildIndex(lines(paths), lines(ignore), depth); taskToast(() => nav("/@tasks")); } catch (e) { toastErr(e); } finally { setBuilding(false); }
+    try { await api.buildIndex(paths, ignore, depth); taskToast(() => nav("/@tasks")); } catch (e) { toastErr(e); } finally { setBuilding(false); }
   };
   return (
     <>
@@ -513,18 +514,10 @@ function IndexSection() {
         </div>
         {s && <SwitchRow checked={s.auto_sync} onChange={(v) => setS({ ...s, auto_sync: v })} label={t("浏览目录时顺带更新索引")} hint={t("有人打开目录时，用列表结果校正这一层的索引。")} />}
       </Card>
-      <Card title={t("建立索引")} foot={<button className="btn primary" onClick={build} disabled={building || !lines(paths).length}><Search />{t("开始建立")}</button>}>
+      <Card title={t("建立索引")} foot={<button className="btn primary" onClick={build} disabled={building || !paths}><Search />{t("开始建立")}</button>}>
         <div className="form-grid">
-          <div className="field">
-            <label htmlFor="ix-p">{t("要索引的目录")}</label>
-            <textarea id="ix-p" className="textarea mono" rows={3} value={paths} onChange={(e) => setPaths(e.target.value)} spellCheck={false} />
-            <span className="hint">{t("每行一个")}</span>
-          </div>
-          <div className="field">
-            <label htmlFor="ix-i">{t("跳过的路径")}</label>
-            <textarea id="ix-i" className="textarea mono" rows={3} value={ignore} onChange={(e) => setIgnore(e.target.value)} spellCheck={false} />
-            <span className="hint">{t("每行一个")}</span>
-          </div>
+          <IndexScope id="ix-p" value={scope} onChange={setScope} />
+          <IndexSkip id="ix-i" list={ignore} onChange={setIgnore} />
           <div className="field">
             <label htmlFor="ix-d">{t("最大深度")}</label>
             <input id="ix-d" className="input" type="number" min={0} value={depth} onChange={(e) => setDepth(Math.max(0, Number(e.target.value) || 0))} />

@@ -11,9 +11,9 @@ import (
 	"github.com/tsienwan/lumibox/internal/driver"
 )
 
-// Config 是别名的配置。
+// Config 是别名的配置。Paths 每行一个全局路径，另起了名字的写成 名字:路径，例如 照片:/对象存储/photos。
 type Config struct {
-	Paths    string `json:"paths" type:"text" label:"引用的目录" help:"每行一个全局路径；想换个名字时写成 名字:路径，例如 照片:/对象存储/photos" required:"true"`
+	Paths    string `json:"paths" type:"dirs" label:"引用的目录" help:"每个目录在别名里显示成一项，名字可以另起" required:"true"`
 	ReadOnly bool   `json:"read_only" label:"只读"`
 }
 

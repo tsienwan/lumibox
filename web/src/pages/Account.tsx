@@ -9,7 +9,7 @@ import { setTheme, useTheme, type ThemeMode } from "../theme";
 import { createCredential, passkeySupported } from "../webauthn";
 import { Avatar, Confirm, CopyField, Empty, Modal, SwitchRow, copyText, fmtUnix, toast, toastErr } from "../components/ui";
 import { ScopeField } from "../components/ScopeField";
-import { allScopes, scopePaths } from "../scopes";
+import { allScopes, maxScopes, scopePaths, type ScopeState } from "../scopes";
 
 /** 设置页里属于个人的分区。 */
 export type AccountSec = "account" | "security" | "access" | "prefs";
@@ -369,6 +369,13 @@ function fmtScopes(paths: string[] | null | undefined): string {
   return paths.length <= 2 ? paths.join(", ") : t("{a} 等 {n} 个目录", { a: paths.slice(0, 2).join(", "), n: paths.length });
 }
 
+/** 应用密码、API 令牌能访问哪些目录。 */
+function AccessScope({ id, value, onChange }: { id: string; value: ScopeState; onChange: (v: ScopeState) => void }) {
+  const t = useT();
+  return <ScopeField id={id} label={t("只能访问的目录")} value={value} onChange={onChange} max={maxScopes} free
+    allHint={t("能访问你自己能访问的全部目录。")} someHint={t("还没有选目录，至少选一个。")} rootWhy={t("要能访问全部目录，请选上面的“全部目录”。")} />;
+}
+
 function NewAppPassword({ onClose, onCreated }: { onClose: () => void; onCreated: (r: { password: string; item: AppPassword }) => void }) {
   const t = useT();
   const [name, setName] = useState("");
@@ -389,7 +396,7 @@ function NewAppPassword({ onClose, onCreated }: { onClose: () => void; onCreated
         <label htmlFor="ap-n">{t("名称")}</label>
         <input id="ap-n" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={t("例如：手机上的文件管理器")} maxLength={60} autoFocus />
       </div>
-      <ScopeField id="ap-p" value={scope} onChange={setScope} />
+      <AccessScope id="ap-p" value={scope} onChange={setScope} />
       <SwitchRow checked={ro} onChange={setRo} label={t("只读")} hint={t("只能浏览和下载，不能上传、修改和删除")} />
     </Modal>
   );
@@ -499,7 +506,7 @@ function NewMcpToken({ admin, onClose, onCreated }: { admin: boolean; onClose: (
         <label htmlFor="mcp-n">{t("名称")}</label>
         <input id="mcp-n" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={t("例如：工作电脑上的 AI 助手、备份脚本")} maxLength={40} autoFocus />
       </div>
-      <ScopeField id="mcp-p" value={scope} onChange={setScope} />
+      <AccessScope id="mcp-p" value={scope} onChange={setScope} />
       <div className="field">
         <label htmlFor="mcp-d">{t("有效期")}</label>
         <Select id="mcp-d" className="select" value={days} onChange={(e) => setDays(e.target.value)}>

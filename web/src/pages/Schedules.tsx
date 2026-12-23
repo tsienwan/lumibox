@@ -4,7 +4,9 @@ import { ArchiveRestore, CalendarClock, CircleAlert, FolderSync, Pencil, Plus, S
 import { api, type Schedule, type ScheduleInput, type ScheduleWhen } from "../api";
 import { currentLang, useT } from "../i18n";
 import { DirField } from "../components/DirField";
+import { IndexScope, IndexSkip } from "../components/IndexScope";
 import { Presets, splitLines as lines, type Preset } from "../components/Presets";
+import { scopePaths, scopeState } from "../scopes";
 import { Select } from "../components/Select";
 import { SyncPreviewDialog } from "./SyncPreview";
 import { Confirm, Empty, Modal, PageHead, Pills, SwitchRow, fmtUnix, toast, toastErr, useVisibleInterval } from "../components/ui";
@@ -127,8 +129,9 @@ function EditDialog({ s, onClose, onSaved }: { s: Schedule | null; onClose: () =
   const [maxDelete, setMaxDelete] = useState(String(p.max_delete || 50));
   const [keep, setKeep] = useState(String(p.keep || 7));
   const [pass, setPass] = useState("");
-  const [paths, setPaths] = useState((p.paths ?? ["/"]).join("\n"));
-  const [ignore, setIgnore] = useState((p.ignore ?? []).join("\n"));
+  const [scope, setScope] = useState(() => scopeState(p.paths ?? []));
+  const [ignore, setIgnore] = useState(p.ignore ?? []);
+  const paths = scopePaths(scope);
   const [saving, setSaving] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [exclude, setExclude] = useState((p.exclude ?? []).join("\n"));
@@ -139,9 +142,9 @@ function EditDialog({ s, onClose, onSaved }: { s: Schedule | null; onClose: () =
   const bad = (when.every !== "hour" && !/^\d\d:\d\d$/.test(when.at ?? "")) || (
     kind === "sync" ? !okDir(src) || !okDir(dst) || (mirror && !int(maxDelete, 100000))
       : kind === "backup" ? !okDir(dst) || !int(keep, 365) || (s ? pass.length > 0 && pass.length < 8 : pass.length < 8)
-        : !lines(paths).length);
+        : !paths);
   const params: ScheduleInput["params"] = kind === "sync" ? { src: src.trim(), dst: dst.trim(), mirror, max_delete: mirror ? Number(maxDelete) : 0, exclude: lines(exclude) }
-    : kind === "backup" ? { dst: dst.trim(), keep: Number(keep) } : { paths: lines(paths), ignore: lines(ignore) };
+    : kind === "backup" ? { dst: dst.trim(), keep: Number(keep) } : { paths: paths ?? [], ignore };
   const save = async () => {
     setSaving(true);
     try {
@@ -195,15 +198,8 @@ function EditDialog({ s, onClose, onSaved }: { s: Schedule | null; onClose: () =
           <span className="hint full">{t("至少 8 个字符。还原时要用这个口令，忘了就打不开备份，请另外记一份。")}</span>
         </>}
         {kind === "index" && <>
-          <div className="field full">
-            <label htmlFor="sc-paths">{t("要索引的目录")}</label>
-            <textarea id="sc-paths" className="textarea mono" rows={2} value={paths} onChange={(e) => setPaths(e.target.value)} spellCheck={false} />
-            <span className="hint">{t("一行一个，/ 表示全部。")}</span>
-          </div>
-          <div className="field full">
-            <label htmlFor="sc-ignore">{t("跳过的目录")}</label>
-            <textarea id="sc-ignore" className="textarea mono" rows={2} value={ignore} onChange={(e) => setIgnore(e.target.value)} spellCheck={false} />
-          </div>
+          <IndexScope id="sc-paths" value={scope} onChange={setScope} />
+          <IndexSkip id="sc-ignore" list={ignore} onChange={setIgnore} />
         </>}
         <div className="field">
           <label htmlFor="sc-every">{t("多久一次")}</label>

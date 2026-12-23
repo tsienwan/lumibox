@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { CircleAlert, FolderCog, Info, Pencil, Plus, Trash2 } from "lucide-react";
 import { api, type MetaField, type MetaRecord } from "../api";
 import { useT } from "../i18n";
+import { DirField } from "../components/DirField";
 import { Presets, splitLines, type Preset } from "../components/Presets";
 import { Confirm, Empty, Modal, PageHead, toast, toastErr } from "../components/ui";
 
@@ -93,7 +94,7 @@ const fs = <T,>(f: MetaField<T> | undefined, d: T): FieldState<T> => ({ on: !!f,
 
 function MetaForm({ meta, onClose, onSaved }: { meta?: MetaRecord; onClose: () => void; onSaved: () => void }) {
   const t = useT();
-  const [path, setPath] = useState(meta?.path ?? "/");
+  const [path, setPath] = useState(meta?.path ?? "");
   const hadPassword = !!meta?.password;
   // 已有密码时不回显，输入框留空表示保留原密码。
   const [password, setPassword] = useState(fs(meta?.password ? { ...meta.password, value: "" } : undefined, ""));
@@ -123,10 +124,7 @@ function MetaForm({ meta, onClose, onSaved }: { meta?: MetaRecord; onClose: () =
     <Modal wide title={meta ? t("编辑目录设置") : t("新建目录设置")} onClose={onClose} foot={<>
       <button className="btn primary" disabled={busy || !path.startsWith("/") || pwdMissing} onClick={save}>{t("保存")}</button>
     </>}>
-      <div className="field">
-        <label htmlFor="m-path">{t("目录")}</label>
-        <input id="m-path" className="input mono" value={path} onChange={(e) => setPath(e.target.value)} disabled={!!meta} spellCheck={false} />
-      </div>
+      <DirField id="m-path" label={t("目录")} title={t("选择目录")} value={path} onChange={setPath} disabled={!!meta} free global />
       <MetaSection id="m-pwd" title={t("访问密码")} state={password} set={setPassword}>
         <input id="m-pwd" className="input" type="password" autoComplete="new-password" value={password.value} onChange={(e) => setPassword({ ...password, value: e.target.value })}
           placeholder={hadPassword ? t("已设置，留空表示不修改") : ""} />
