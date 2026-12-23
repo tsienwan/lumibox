@@ -578,7 +578,8 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 .switch-row { display: flex; align-items: center; gap: 12px; cursor: pointer; }
 .switch-row .switch-label { font-weight: 560; }
 .switch:disabled { opacity: 0.5; cursor: not-allowed; }
-.pills { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 3px; border-radius: 999px; background: var(--field); border: 1px solid var(--border); align-self: flex-start; }
+/* 圆角是一行高度的一半：一行时是胶囊，放不下折成两行时是圆角框，不会变成歪的大胶囊 */
+.pills { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 3px; border-radius: 22px; background: var(--field); border: 1px solid var(--border); align-self: flex-start; }
 .pills button { height: 30px; padding: 0 14px; border: 0; border-radius: 999px; background: transparent; color: var(--text-2); font-weight: 550; font-size: 13px; cursor: pointer; transition: background 0.15s, color 0.15s; }
 .pills button:hover { color: var(--text); }
 .pills button.on { background: var(--glass-strong); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15), inset 0 0 0 1px var(--border-strong); }
@@ -743,6 +744,18 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 /* 目录设置 */
 .meta-sec { border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; margin: 0; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .meta-sec.on { border-color: var(--border-strong); background: var(--field); }
+.meta-head { display: flex; align-items: center; gap: 12px; font-size: 14px; }
+.meta-head .check { flex: none; font-size: 13px; }
+.meta-name { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; cursor: pointer; }
+.meta-name .switch { flex: none; }
+.meta-name > span { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; min-width: 0; }
+.meta-name .muted { font-size: 12.5px; }
+/* 手机上标题一行，状态或“只作用于本目录”在下面一行，和标题对齐 */
+@media (max-width: 640px) {
+  .meta-head { flex-direction: column; align-items: stretch; gap: 8px; }
+  .meta-head .check { padding-left: 50px; }
+  .meta-name > span { flex-direction: column; }
+}
 
 /* 设置：左侧分区列表 + 右侧卡片；窄屏变成横向胶囊 */
 .settings-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 20px; align-items: start; max-width: 1180px; }
@@ -927,7 +940,14 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 .rf-effect.allow.on svg { color: var(--ok); }
 .rf-effect.deny.on { border-color: color-mix(in srgb, var(--crit) 60%, transparent); background: var(--crit-soft); box-shadow: 0 0 0 3px color-mix(in srgb, var(--crit) 14%, transparent); }
 .rf-effect.deny.on svg { color: var(--crit); }
-@media (max-width: 640px) { .rf-effects { grid-template-columns: 1fr; } }
+@media (max-width: 640px) {
+  .rf-effects { grid-template-columns: 1fr; }
+  .rf-sec .pills { align-self: stretch; gap: 2px; }
+  .rf-sec .pills button { flex: 1 1 auto; padding: 0 7px; white-space: nowrap; }
+  .rf-head .rf-title { flex: 1 0 100%; }
+  .rf-presets { width: 100%; }
+  .rf-preset { flex: 1 1 auto; height: 32px; }
+}
 
 /* ---- 侧栏标识：标识和名字一行，不再带副标题 ---- */
 .lb-brand { gap: 10px; padding: 6px 10px 20px; min-height: 52px; }

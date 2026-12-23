@@ -164,13 +164,12 @@ function MetaSection<T>({ id, title, hint, state, set, children }: { id: string;
   return (
     <fieldset className={"meta-sec" + (state.on ? " on" : "")}>
       <legend className="sr-only">{title}</legend>
-      <div className="row" style={{ gap: 12, flexWrap: "wrap" }}>
-        <label className="row grow" style={{ gap: 10, cursor: "pointer" }}>
+      <div className="meta-head">
+        <label className="meta-name">
           <input type="checkbox" className="switch" checked={state.on} onChange={(e) => set({ ...state, on: e.target.checked })} aria-controls={id} />
-          <b>{title}</b>
-          {!state.on && <span className="muted" style={{ fontSize: 12.5 }}>{t("未设置（继承上级）")}</span>}
+          <span><b>{title}</b>{!state.on && <span className="muted">{t("未设置（继承上级）")}</span>}</span>
         </label>
-        {state.on && <label className="check" style={{ fontSize: 13 }}><input type="checkbox" checked={state.self} onChange={(e) => set({ ...state, self: e.target.checked })} />{t("只作用于本目录")}</label>}
+        {state.on && <label className="check"><input type="checkbox" checked={state.self} onChange={(e) => set({ ...state, self: e.target.checked })} />{t("只作用于本目录")}</label>}
       </div>
       {state.on && <div className="col" style={{ gap: 6 }}>{children}{hint && <span className="hint">{hint}</span>}</div>}
     </fieldset>
