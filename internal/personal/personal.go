@@ -10,6 +10,7 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/tsienwan/lumibox/internal/vfs"
@@ -25,7 +26,8 @@ var ErrTooMany = errors.New("最多收藏 200 项，先去掉一些不用的")
 type Store struct {
 	db       *sql.DB
 	mu       sync.Mutex
-	checking bool // 正在核对收藏还在不在（见 Check）
+	checking bool         // 正在核对收藏还在不在（见 Check）
+	lastAt   atomic.Int64 // 最近一条记录的时间（见 tick）
 }
 
 // New 创建个人记录。

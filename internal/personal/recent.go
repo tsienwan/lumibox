@@ -42,12 +42,25 @@ func (s *Store) SetRecent(uid int64, on bool) error {
 	return err
 }
 
+// tick 返回现在的毫秒数，每次都比上一次大：同一毫秒里连着记下好几条时，也分得出先后。
+func (s *Store) tick() int64 {
+	for {
+		last, now := s.lastAt.Load(), time.Now().UnixMilli()
+		if now <= last {
+			now = last + 1
+		}
+		if s.lastAt.CompareAndSwap(last, now) {
+			return now
+		}
+	}
+}
+
 // Record 记一条；同一个文件只留最近的一次。关掉了“最近”的不记。
 func (s *Store) Record(uid int64, kind, p string, isDir bool) error {
 	res, err := s.db.Exec(`INSERT INTO recent(user_id, kind, path, parent, is_dir, at)
 		SELECT id, ?, ?, ?, ?, ? FROM users WHERE id = ? AND recent_off = 0
 		ON CONFLICT(user_id, kind, path) DO UPDATE SET at = excluded.at, is_dir = excluded.is_dir, missing = 0`,
-		kind, p, path.Dir(p), isDir, time.Now().UnixMilli(), uid)
+		kind, p, path.Dir(p), isDir, s.tick(), uid)
 	if err != nil {
 		return err
 	}

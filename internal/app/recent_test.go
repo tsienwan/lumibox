@@ -200,7 +200,14 @@ func TestRecentRespectAccess(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got, _ := db.Recents(bobUser.ID, personal.Opened); len(got) != 100 {
-		t.Errorf("应该只留最近的 100 条：%d", len(got))
+	got, _ := db.Recents(bobUser.ID, personal.Opened)
+	if len(got) != 100 {
+		t.Fatalf("应该只留最近的 100 条：%d", len(got))
+	}
+	// 同一毫秒里连着记下的，也要后记的在前。
+	for i, r := range got {
+		if want := path.Join("/甲/家", fmt.Sprint(129-i)); r.Path != want {
+			t.Fatalf("第 %d 条应该是 %s，得到 %s", i, want, r.Path)
+		}
 	}
 }
