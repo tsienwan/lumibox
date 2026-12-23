@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -170,5 +171,38 @@ func TestSearchScopeNotCrowdedOut(t *testing.T) {
 		if len(hits) != 1 {
 			t.Fatalf("在 /乙 里搜“%s”应该找到 1 条，实际 %d", q, len(hits))
 		}
+	}
+}
+
+// 搜索还没结束时，别的请求照样能用数据库：索引大的时候一次要查上百毫秒，不能让登录校验、列目录都等着它。
+func TestSearchDoesNotBlockOthers(t *testing.T) {
+	e := newEnv(t)
+	for i := range 20 {
+		e.idx.Upsert(fmt.Sprintf("/甲/照片%02d.jpg", i), false, int64(i), time.Now())
+	}
+	asked := 0
+	hits, _, err := e.idx.Find(e.ctx, search.Query{Text: "照片", Scope: "/", Limit: 100}, func(p string) bool {
+		if asked++; asked > 1 {
+			return true
+		}
+		ctx, cancel := context.WithTimeout(e.ctx, time.Second)
+		defer cancel()
+		var n int
+		if err := e.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&n); err != nil {
+			t.Errorf("搜索途中读不了数据库：%v", err)
+		}
+		// 写也一样；搜索看到的仍是它开始时的样子。
+		if _, err := e.db.ExecContext(ctx, `DELETE FROM search_nodes WHERE name = '照片07.jpg'`); err != nil {
+			t.Errorf("搜索途中写不了数据库：%v", err)
+		}
+		return true
+	})
+	if err != nil || len(hits) != 20 {
+		t.Fatalf("应该搜到开始时的 20 条，实际 %d：%v", len(hits), err)
+	}
+	// 刚写进去的、刚删掉的，下一次搜索马上看得到。
+	e.idx.Upsert("/甲/照片新的.jpg", false, 1, time.Now())
+	if e.found("照片新的") != 1 || e.found("照片07") != 0 || e.found("照片") != 20 {
+		t.Fatalf("刚改过的索引应该马上搜得到：新的 %d，删掉的 %d，一共 %d", e.found("照片新的"), e.found("照片07"), e.found("照片"))
 	}
 }

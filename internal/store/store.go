@@ -481,10 +481,29 @@ func Open(path string) (*sql.DB, error) {
 	return db, nil
 }
 
+// OpenRead 给已经用 Open 打开的数据库另开只读的连接，给查得久的读取用（现在只有搜索）：
+// Open 的那一个连接被占着时，登录校验、列目录都要排队。数据库是 WAL 模式，读的时候不挡写。
+// 要在 Open 返回的连接之前关掉；还原、换新版本会替换数据库文件，那之前也要关。
+func OpenRead(path string) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", dsn(path)+"&_pragma=query_only(1)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(2)
+	if err := db.Ping(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+func dsn(path string) string {
+	return "file:" + path + "?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)"
+}
+
 // open 打开数据库，返回它的结构版本（新建的是 0）。
 func open(path string) (*sql.DB, int, error) {
-	dsn := "file:" + path + "?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)"
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sql.Open("sqlite", dsn(path))
 	if err != nil {
 		return nil, 0, err
 	}

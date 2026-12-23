@@ -38,11 +38,12 @@ type IndexParams struct {
 // Index 是搜索索引。
 type Index struct {
 	db *sql.DB
+	ro *sql.DB
 	fs *vfs.Manager
 }
 
-// New 创建索引。
-func New(db *sql.DB, fs *vfs.Manager) *Index { return &Index{db: db, fs: fs} }
+// New 创建索引。ro 是另开的只读连接（store.OpenRead），只给 Find 用：索引大时一次要查上百毫秒，不能占着唯一能写的那个连接。
+func New(db, ro *sql.DB, fs *vfs.Manager) *Index { return &Index{db: db, ro: ro, fs: fs} }
 
 // Register 注册建索引任务。
 func (x *Index) Register(m *task.Manager) { m.Register(KindIndex, 1, x.run) }

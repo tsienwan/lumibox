@@ -82,3 +82,43 @@ func TestMigrateProgress(t *testing.T) {
 		t.Errorf("看完了的应该去掉：还有 %d 条", n)
 	}
 }
+
+// 只读的连接：写不进去；另一边有没提交的写入时照样能读，提交之后马上看得到。
+func TestOpenRead(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "t.db")
+	db, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ro, err := OpenRead(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	if _, err := ro.Exec(`INSERT INTO groups(name, created_at) VALUES ('甲', 1)`); err == nil {
+		t.Fatal("只读的连接不应该能写")
+	}
+	count := func() (n int) {
+		if err := ro.QueryRow(`SELECT COUNT(*) FROM groups`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`INSERT INTO groups(name, created_at) VALUES ('乙', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(); n != 0 {
+		t.Fatalf("没提交的不该看到：%d", n)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(); n != 1 {
+		t.Fatalf("提交之后应该马上看到：%d", n)
+	}
+}

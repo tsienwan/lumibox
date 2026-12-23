@@ -20,6 +20,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/driver"
 	"github.com/tsienwan/lumibox/internal/search"
 	"github.com/tsienwan/lumibox/internal/secrets"
+	"github.com/tsienwan/lumibox/internal/store"
 	"github.com/tsienwan/lumibox/internal/task"
 	"github.com/tsienwan/lumibox/internal/transfer"
 	"github.com/tsienwan/lumibox/internal/vfs"
@@ -49,6 +50,11 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
+	ro, err := store.OpenRead(dbPath(filepath.Join(dir, "data")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ro.Close() })
 	key, path, auto, err := secrets.LoadOrCreateKey("", filepath.Join(dir, "data"))
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +83,7 @@ func newEnv(t *testing.T) *env {
 	e.xfer = &transfer.Service{FS: e.fs, Access: e.acc, Users: e.auth}
 	e.xfer.Register(e.tasks, 2)
 	e.xfer.RegisterDecompress(e.tasks, 1)
-	e.idx = search.New(db, e.fs)
+	e.idx = search.New(db, ro, e.fs)
 	e.idx.Register(e.tasks)
 	return e
 }

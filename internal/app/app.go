@@ -119,6 +119,12 @@ func Run(cfg Config, static fs.FS) error {
 		return err
 	}
 	defer db.Close()
+	// 搜索用的只读连接。还原和升级结构在这之前都做完了。
+	ro, err := store.OpenRead(dbPath(cfg.DataDir))
+	if err != nil {
+		return err
+	}
+	defer ro.Close() // 比上面的 db 先关
 
 	key, keyPath, auto, err := secrets.LoadOrCreateKey(cfg.MasterKeyFile, cfg.DataDir)
 	if err != nil {
@@ -161,7 +167,7 @@ func Run(cfg Config, static fs.FS) error {
 	fsys.Reload(ctx)
 
 	tasks := task.New(ctx, db, log)
-	idx := search.New(db, fsys)
+	idx := search.New(db, ro, fsys)
 	xfer := &transfer.Service{FS: fsys, Access: acc, Users: au}
 	// 检查更新和升级：新版本就位后优雅停下服务，再原地切换到数据目录里的新版本。
 	restartTo := make(chan string, 1)
@@ -235,6 +241,7 @@ func Run(cfg Config, static fs.FS) error {
 	case path := <-restartTo:
 		log.Info("新版本就位，切换过去")
 		srv.Traffic.Flush()
+		ro.Close()
 		db.Close()
 		if err := update.MarkPending(cfg.DataDir); err != nil {
 			return err

@@ -131,7 +131,7 @@ func (x *Index) Find(ctx context.Context, q Query, visible func(p string) bool) 
 	if err != nil {
 		return nil, false, err
 	}
-	rs, err := x.db.QueryContext(ctx, query, args...)
+	rs, err := x.ro.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, false, err
 	}
