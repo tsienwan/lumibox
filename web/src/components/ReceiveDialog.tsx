@@ -4,6 +4,7 @@ import { api, receiveLink, type ReceiveInput, type ReceiveLink } from "../api";
 import { useT } from "../i18n";
 import { baseName } from "../paths";
 import { DirField } from "./DirField";
+import { Presets, type Preset } from "./Presets";
 import { LinkDone, useExpiryField, usePasswordField } from "./LinkFields";
 import { Modal, SwitchRow, toast, toastErr } from "./ui";
 
@@ -11,6 +12,16 @@ const GB = 1024 ** 3;
 /** 输入框里的数：空表示不限，写错了返回 NaN。 */
 const num = (v: string): number => (v.trim() === "" ? 0 : Number(v) > 0 ? Number(v) : NaN);
 const gb = (n: number | undefined, fallback: string) => (n === undefined ? fallback : n ? String(+(n / GB).toFixed(3)) : "");
+
+const splitExts = (s: string): string[] => s.split(/[\s,，、;；]+/).filter(Boolean);
+/** 常见类型的扩展名。 */
+const extPresets = (t: ReturnType<typeof useT>): Preset[] => [
+  { label: t("图片"), items: ["jpg", "jpeg", "png", "gif", "webp", "heic"] },
+  { label: t("视频"), items: ["mp4", "mov", "mkv", "avi", "webm"] },
+  { label: t("音频"), items: ["mp3", "m4a", "wav", "flac", "aac", "ogg"] },
+  { label: t("文档"), items: ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md"] },
+  { label: t("压缩包"), items: ["zip", "rar", "7z", "tar", "gz"] },
+];
 
 export function ReceiveDialog({ path = "", link, onClose, onSaved }: { path?: string; link?: ReceiveLink; onClose: () => void; onSaved?: () => void }) {
   const t = useT();
@@ -32,7 +43,7 @@ export function ReceiveDialog({ path = "", link, onClose, onSaved }: { path?: st
     const input: ReceiveInput = {
       path: dir.trim(), title: title.trim(), password: pwd.value, expires_at: expiry.value(), disabled: !enabled,
       max_size: Math.round(num(maxSize) * GB), max_total: Math.round(num(maxTotal) * GB), max_files: num(maxFiles),
-      exts: exts.split(/[\s,，、;；]+/).filter(Boolean),
+      exts: splitExts(exts),
     };
     try {
       const l = await api.saveReceive(link?.id ?? "", input);
@@ -65,8 +76,9 @@ export function ReceiveDialog({ path = "", link, onClose, onSaved }: { path?: st
         {unit("rv-size", t("单个文件最大"), maxSize, setMaxSize, "GB")}
         {unit("rv-total", t("一共最多收"), maxTotal, setMaxTotal, "GB")}
         {unit("rv-files", t("最多收几个文件"), maxFiles, setMaxFiles, t("个"))}
-        <div className="field">
+        <div className="field full">
           <label htmlFor="rv-exts">{t("只收这些类型")}</label>
+          <Presets options={extPresets(t)} list={splitExts(exts)} onChange={(l) => setExts(l.join(", "))} />
           <input id="rv-exts" className="input" value={exts} onChange={(e) => setExts(e.target.value)} spellCheck={false} placeholder={t("不限，或者写 jpg, png, pdf")} />
         </div>
         {link && <div className="full"><SwitchRow checked={enabled} onChange={setEnabled} label={t("启用")} /></div>}

@@ -5,6 +5,26 @@ import (
 	"testing"
 )
 
+// 定时同步表单上“常用的”几项（Schedules.tsx 的 skipPresets）要真的跳得过。
+func TestExcludePresets(t *testing.T) {
+	x, err := ParseExcludes([]string{".*", "*.tmp", "*.temp", "*.part", "*.crdownload", "~$*",
+		"Thumbs.db", "desktop.ini", ".DS_Store", "__MACOSX/", "@eaDir/", "[#]recycle/", "$RECYCLE.BIN/", "System Volume Information/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{".git/", "深/.env", "片.mkv.part", "深/包.zip.crdownload", "~$报告.docx", "深/Thumbs.db", "Desktop.ini",
+		"__MACOSX/", "照片/@eaDir/", "#recycle/", "深/#recycle/", "$RECYCLE.BIN/", "System Volume Information/"} {
+		if rel, dir := strings.CutSuffix(p, "/"); !x.Match(rel, dir) {
+			t.Errorf("%q 应该跳过", p)
+		}
+	}
+	for _, p := range []string{"报告.docx", "a.b/", "part/", "tmp", "recycle/", "photo.jpg"} {
+		if rel, dir := strings.CutSuffix(p, "/"); x.Match(rel, dir) {
+			t.Errorf("%q 不该跳过", p)
+		}
+	}
+}
+
 func TestExcludes(t *testing.T) {
 	for _, c := range []struct {
 		rule string

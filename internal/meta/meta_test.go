@@ -54,3 +54,29 @@ func TestFieldInheritance(t *testing.T) {
 		}
 	}
 }
+
+// 目录设置表单上“常用的”几项（Metas.tsx 的 hidePresets）要能保存，也要真的藏得住。
+func TestHidePresets(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s, _ := New(db)
+	m := Meta{Path: "/a", Hide: &Field[[]string]{Value: []string{`^\.`, `\.(tmp|temp|part|crdownload)$`, `^~\$`,
+		`^([Tt]humbs\.db|[Dd]esktop\.ini|\.DS_Store|__MACOSX|@eaDir|#recycle|\$RECYCLE\.BIN|System Volume Information)$`}}}
+	if err := s.Save(m, nil); err != nil {
+		t.Fatal(err)
+	}
+	e := s.Resolve("/a/b")
+	for _, n := range []string{".git", "a.tmp", "片.mkv.part", "~$报告.docx", "Thumbs.db", "desktop.ini", "@eaDir", "#recycle", "$RECYCLE.BIN", "System Volume Information"} {
+		if !e.Hidden(n) {
+			t.Errorf("%q 应该隐藏", n)
+		}
+	}
+	for _, n := range []string{"报告.docx", "tmp", "a.b", "recycle", "my Thumbs.db.txt"} {
+		if e.Hidden(n) {
+			t.Errorf("%q 不该隐藏", n)
+		}
+	}
+}

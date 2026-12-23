@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { CircleAlert, FolderCog, Info, Pencil, Plus, Trash2 } from "lucide-react";
 import { api, type MetaField, type MetaRecord } from "../api";
 import { useT } from "../i18n";
+import { Presets, splitLines, type Preset } from "../components/Presets";
 import { Confirm, Empty, Modal, PageHead, toast, toastErr } from "../components/ui";
 
 type Key = "password" | "hide" | "readme" | "header" | "sort" | "view";
@@ -80,6 +81,13 @@ export function Metas() {
   );
 }
 
+/** 常用的隐藏规则。写法要让浏览器和服务器的正则都认。 */
+const hidePresets = (t: ReturnType<typeof useT>): Preset[] => [
+  { label: t("点开头的文件"), items: ["^\\."] },
+  { label: t("临时文件和没下载完的"), items: ["\\.(tmp|temp|part|crdownload)$", "^~\\$"] },
+  { label: t("系统自动生成的"), items: ["^([Tt]humbs\\.db|[Dd]esktop\\.ini|\\.DS_Store|__MACOSX|@eaDir|#recycle|\\$RECYCLE\\.BIN|System Volume Information)$"] },
+];
+
 interface FieldState<T> { on: boolean; value: T; self: boolean }
 const fs = <T,>(f: MetaField<T> | undefined, d: T): FieldState<T> => ({ on: !!f, value: f?.value ?? d, self: f?.self ?? false });
 
@@ -96,12 +104,12 @@ function MetaForm({ meta, onClose, onSaved }: { meta?: MetaRecord; onClose: () =
   const [view, setView] = useState(fs(meta?.view, "list"));
   const [busy, setBusy] = useState(false);
 
-  const badRegex = hide.on ? hide.value.split("\n").map((s) => s.trim()).filter(Boolean).find((s) => { try { new RegExp(s); return false; } catch { return true; } }) : undefined;
+  const badRegex = hide.on ? splitLines(hide.value).find((s) => { try { new RegExp(s); return false; } catch { return true; } }) : undefined;
   const save = async () => {
     setBusy(true);
     const m: MetaRecord = { path: path.trim() };
     if (password.on) m.password = { value: password.value, self: password.self };
-    if (hide.on) m.hide = { value: hide.value.split("\n").map((s) => s.trim()).filter(Boolean), self: hide.self };
+    if (hide.on) m.hide = { value: splitLines(hide.value), self: hide.self };
     if (readme.on) m.readme = { value: readme.value, self: readme.self };
     if (header.on) m.header = { value: header.value, self: header.self };
     if (sort.on) m.sort = { value: sort.value, self: sort.self };
@@ -124,6 +132,7 @@ function MetaForm({ meta, onClose, onSaved }: { meta?: MetaRecord; onClose: () =
           placeholder={hadPassword ? t("已设置，留空表示不修改") : ""} />
       </MetaSection>
       <MetaSection id="m-hide" title={t("隐藏规则")} state={hide} set={setHide} hint={t("每行一个正则表达式，按名字匹配。只影响列表显示。")}>
+        <Presets options={hidePresets(t)} list={splitLines(hide.value)} onChange={(l) => setHide({ ...hide, value: l.join("\n") })} />
         <textarea id="m-hide" className="textarea mono" rows={3} value={hide.value} onChange={(e) => setHide({ ...hide, value: e.target.value })} spellCheck={false} placeholder={"^\\.\n\\.tmp$"} />
         {badRegex && <span className="hint" style={{ color: "var(--crit)" }}>{t("这一行不是有效的正则：{re}", { re: badRegex })}</span>}
       </MetaSection>

@@ -4,6 +4,7 @@ import { ArchiveRestore, CalendarClock, CircleAlert, FolderSync, Pencil, Plus, S
 import { api, type Schedule, type ScheduleInput, type ScheduleWhen } from "../api";
 import { currentLang, useT } from "../i18n";
 import { DirField } from "../components/DirField";
+import { Presets, splitLines as lines, type Preset } from "../components/Presets";
 import { Select } from "../components/Select";
 import { SyncPreviewDialog } from "./SyncPreview";
 import { Confirm, Empty, Modal, PageHead, Pills, SwitchRow, fmtUnix, toast, toastErr, useVisibleInterval } from "../components/ui";
@@ -107,7 +108,12 @@ export function Schedules() {
   );
 }
 
-const lines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
+/** 同步常要跳过的，写法见 internal/transfer/exclude.go。 */
+const skipPresets = (t: ReturnType<typeof useT>): Preset[] => [
+  { label: t("点开头的文件"), items: [".*"] },
+  { label: t("临时文件和没下载完的"), items: ["*.tmp", "*.temp", "*.part", "*.crdownload", "~$*"] },
+  { label: t("系统自动生成的"), items: ["Thumbs.db", "desktop.ini", ".DS_Store", "__MACOSX/", "@eaDir/", "[#]recycle/", "$RECYCLE.BIN/", "System Volume Information/"] },
+];
 
 function EditDialog({ s, onClose, onSaved }: { s: Schedule | null; onClose: () => void; onSaved: (l: Schedule[]) => void }) {
   const t = useT();
@@ -165,6 +171,7 @@ function EditDialog({ s, onClose, onSaved }: { s: Schedule | null; onClose: () =
           <DirField id="sc-dst" label={t("目标目录")} value={dst} onChange={setDst} required hint={t("只从源到目标：新增的和改过的复制过去，目标里原有的不动。")} />
           <div className="field full">
             <label htmlFor="sc-exclude">{t("跳过哪些")}</label>
+            <Presets options={skipPresets(t)} list={lines(exclude)} onChange={(l) => setExclude(l.join("\n"))} />
             <textarea id="sc-exclude" className="textarea mono" rows={2} value={exclude} onChange={(e) => setExclude(e.target.value)} spellCheck={false} placeholder={"*.tmp\n" + t("缓存/")} />
             <span className="hint">{t("一行一条：*.tmp 是任何一层里的，缓存/ 是所有叫这个名字的目录，/照片/草稿 从源目录算起。跳过的两边都不动，不复制也不删。")}</span>
           </div>

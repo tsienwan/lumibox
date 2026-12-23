@@ -1,6 +1,11 @@
 // 英文词典：键是中文原文。带 {名字} 的是模板，服务端发来的已经填好值的句子也会按模板翻译。
 // 用 go run ./tools/i18n 检查有没有漏。
 export default {
+  // 规则的常用项
+  "常用的": "Common choices",
+  "点开头的文件": "Names starting with a dot",
+  "临时文件和没下载完的": "Temporary and partial files",
+  "系统自动生成的": "Created by the system",
   // 从手机系统分享存进来、装到主屏幕
   "存进来": "Save here",
   "{n} 个文件，共 {size}": "{n} files, {size}",
