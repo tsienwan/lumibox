@@ -12,7 +12,8 @@ import { ContextMenu, Empty, Md, Sheet, SheetItems, copyText, fmtSize, fmtTime, 
 import { GridView, ListView, parseSort, sortItems, type DragHandlers, type SortState } from "../components/FileList";
 import { ReceiveDialog } from "../components/ReceiveDialog";
 import { ShareDialog } from "../components/ShareDialog";
-import { BatchRenameDialog, CompressDialog, CopyMoveDialog, DecompressDialog, DeleteDialog, NameDialog, OfflineDialog, TransferConfirm, UnlockForm, VaultUnlockForm } from "./files/dialogs";
+import { BatchRenameDialog, CompressDialog, CopyMoveDialog, DecompressDialog, DeleteDialog, NameDialog, OfflineDialog, TransferConfirm } from "./files/dialogs";
+import { UnlockForm, VaultUnlockForm } from "../components/Unlock";
 import { useVaultIdle } from "./files/vault";
 import { UsageDialog } from "./files/UsageDialog";
 import { DupsDialog } from "./files/DupsDialog";

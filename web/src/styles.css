@@ -665,6 +665,7 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline
 /* 选好的路径：长的换行，不截断 */
 .dir-path { min-width: 0; overflow-wrap: anywhere; }
 .dir-now { flex: 1; min-width: 0; align-self: center; font-size: 13px; line-height: 1.45; color: var(--text-2); }
+.dir-pick > .dir-now { flex: none; align-self: stretch; margin: 0; overflow-wrap: anywhere; }
 .dir-modal .modal-foot { align-items: center; }
 .dir-modal .modal-foot .btn { flex: none; }
 .dir-btn { display: flex; align-items: center; gap: 10px; height: auto; min-height: 40px; padding: 6px 6px 6px 13px; font: inherit; text-align: left; cursor: pointer; }
@@ -696,6 +697,9 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline
 .tree-name .grow { min-width: 0; }
 .tree-name:focus-visible { outline-offset: -2px; }
 .tree-err { font-size: 12.5px; color: var(--crit); padding: 2px 0 6px; }
+.tree-lock { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 4px 8px 6px 0; font-size: 13px; line-height: 1.45; color: var(--text-2); }
+.tree-lock > span { flex: 0 1 auto; min-width: 0; }
+.dir-unlock .lb-empty { padding: 18px 0 22px; }
 
 /* 表格 */
 .table-wrap { overflow: auto; }

@@ -22,7 +22,6 @@ export function DirDialog({ title, value, action, onClose, onPick, ...opts }: Pi
   const [dir, setDir] = useState(value);
   return (
     <Modal wide title={title} onClose={onClose} className="dir-modal" foot={<>
-      <span className="dir-now" aria-live="polite">{dir ? <PathText path={dir} /> : t("还没有选")}</span>
       <button type="button" className="btn primary" disabled={!dir} onClick={() => { onPick(dir); onClose(); }}>{action ?? t("选这个目录")}</button>
     </>}>
       <DirPicker value={dir} initial={value || "/"} onChange={setDir} focus {...opts} />

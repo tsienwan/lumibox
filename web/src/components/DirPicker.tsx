@@ -2,14 +2,18 @@
 // 全站选目录都用它：复制、移动、解压的对话框里直接摆着，表单里由 DirField、DirList 打开成对话框。
 // 能看到哪些目录由服务器的列目录和搜索接口决定，这里不另外判断。
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronRight, CircleAlert, CornerDownRight, Folder, FolderOpen, FolderPlus, House, LoaderCircle, Search, X } from "lucide-react";
-import { api } from "../api";
+import { Check, ChevronDown, ChevronRight, CircleAlert, CornerDownRight, Folder, FolderLock, FolderOpen, FolderPlus, House, LoaderCircle, Search, X } from "lucide-react";
+import { api, type ApiError } from "../api";
 import { useT } from "../i18n";
 import { baseName, fromGlobal, join, parentOf, toGlobal } from "../paths";
 import { normScope } from "../scopes";
-import { toastErr } from "./ui";
+import { UnlockForm, VaultUnlockForm } from "./Unlock";
+import { Modal, toastErr } from "./ui";
 
-type Node = "loading" | { dirs: string[]; write: boolean } | { error: string };
+type Node = "loading" | { dirs: string[]; write: boolean } | { error: string; code?: string };
+
+/** 锁着的目录：空闲锁定的加密库、设了密码的目录。它自己可以选，里面的要解锁以后才看得到。 */
+const locked = (n?: Node): n is { error: string; code?: string } => !!n && typeof n === "object" && "error" in n && (n.code === "vault_locked" || n.code === "password_required");
 
 /** 目录在多选目录树里的状态：on 是选中了，in 是被选中的上级目录包含了。 */
 export type DirMark = "on" | "in" | undefined;
@@ -41,7 +45,7 @@ export function DirPicker({ value, onChange, initial = "/", marks, free, create 
     if (!again) setNodes((n) => ({ ...n, [p]: "loading" }));
     return api.list(p, again).then(
       (r) => setNodes((n) => ({ ...n, [p]: { dirs: r.items.filter((x) => x.is_dir).map((x) => x.name).sort(byName), write: r.write } })),
-      (e) => setNodes((n) => ({ ...n, [p]: { error: (e as Error).message } })),
+      (e) => setNodes((n) => ({ ...n, [p]: { error: (e as Error).message, code: (e as ApiError).code } })),
     );
   };
   useEffect(() => { open.forEach((p) => load(p)); }, [open]);
@@ -52,6 +56,16 @@ export function DirPicker({ value, onChange, initial = "/", marks, free, create 
     if (force ?? !n.has(p)) n.add(p); else n.delete(p);
     return n;
   });
+
+  // ---- 解锁 ----
+  const [unlocking, setUnlocking] = useState<string | null>(null);
+  const unlocked = () => {
+    const p = unlocking!;
+    setUnlocking(null);
+    toggle(p, true);
+    // 同一个加密库里读过、也被挡住的一起重读
+    for (const [d, n] of Object.entries(nodes)) if (locked(n)) load(d, true);
+  };
 
   // 从搜索结果里选中、刚打开时，把选中的那一行滚到看得见的地方。只滚目录树自己，不带动外面的对话框。
   const tree = useRef<HTMLDivElement>(null);
@@ -176,13 +190,18 @@ export function DirPicker({ value, onChange, initial = "/", marks, free, create 
               if (e.key === "ArrowRight") { e.preventDefault(); toggle(p, true); }
               else if (e.key === "ArrowLeft") { e.preventDefault(); toggle(p, false); }
             }}>
-            {p === "/" ? <House /> : isOpen && !leaf ? <FolderOpen /> : <Folder />}<span className="grow">{label}</span>
+            {p === "/" ? <House /> : locked(node) ? <FolderLock /> : isOpen && !leaf ? <FolderOpen /> : <Folder />}<span className="grow">{label}</span>
             {m === "on" && <Check className="tree-check" aria-hidden="true" />}
             {m === "in" && <span className="tree-in">{t("已包含")}</span>}
           </button>
         </div>
         {isOpen && dirs && dirs.length > 0 && <ul role="group">{dirs.map((name) => render(join(p, name), name, depth + 1))}</ul>}
-        {isOpen && node && typeof node === "object" && "error" in node && <div className="tree-err" style={{ paddingLeft: 30 + depth * 18 }}>{node.error}</div>}
+        {isOpen && locked(node) ? (
+          <div className="tree-lock" style={{ paddingLeft: 30 + depth * 18 }}>
+            <span>{node.code === "vault_locked" ? t("加密库锁着，解锁后才能看里面、往里放东西") : t("这个目录设了密码，解锁后才能看里面、往里放东西")}</span>
+            <button type="button" className="btn sm" onClick={() => setUnlocking(p)}>{t("解锁")}</button>
+          </div>
+        ) : isOpen && node && typeof node === "object" && "error" in node && <div className="tree-err" style={{ paddingLeft: 30 + depth * 18 }}>{node.error}</div>}
       </li>
     );
   };
@@ -198,6 +217,10 @@ export function DirPicker({ value, onChange, initial = "/", marks, free, create 
       </div>
     </li>
   );
+
+  // 选中的在目录树上看不到（还不存在，或者上级锁着）时，把路径写出来；看得到的树上已经标着了。
+  const up = sel && sel !== "/" ? nodes[parentOf(sel)] : undefined;
+  const unseen = !!value && !marks && !text && (sel ? !!up && up !== "loading" && !("dirs" in up && up.dirs.includes(baseName(sel))) : true);
 
   return (
     <div className="dir-pick">
@@ -243,6 +266,16 @@ export function DirPicker({ value, onChange, initial = "/", marks, free, create 
             : !hits.length && !extra && <div className="tree-note" role="status">{t("没有找到这样的目录")}</div>}
         </>}
       </div>
+      {unseen && <p className="dir-now">{t("已选：{path}", { path: value })}</p>}
+      {/* 选目录常常在表单里：解锁的提交不能冒泡出去，把外面的表单也提交了 */}
+      {unlocking !== null && (
+        <Modal title={t("解锁“{name}”", { name: baseName(unlocking) || t("全部文件") })} onClose={() => setUnlocking(null)} className="dir-unlock">
+          <div onSubmit={(e) => e.stopPropagation()}>
+            {locked(nodes[unlocking]) && (nodes[unlocking] as { code?: string }).code === "password_required"
+              ? <UnlockForm path={unlocking} onUnlocked={unlocked} /> : <VaultUnlockForm path={unlocking} onUnlocked={unlocked} />}
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }
