@@ -1,8 +1,8 @@
 import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, Check, CircleAlert, CircleCheck, Copy, Languages, LoaderCircle, Monitor, Moon, Sun, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronsUpDown, CircleAlert, CircleCheck, Copy, Languages, LoaderCircle, Monitor, Moon, Sun, X } from "lucide-react";
 import { setTheme, useTheme, type ThemeMode } from "../theme";
-import { languages, langMode, setLang, t, useT, type LangMode } from "../i18n";
+import { currentLang, languages, langMode, setLang, t, useT, type LangMode } from "../i18n";
 import { avatarURL, logoURL } from "../api";
 
 /** Lumibox 的标识：一只玻璃质感的立方盒，盖缝透出一圈光（名字来自 lumi 和 box：发光的盒子）。只出现在登录后的界面。 */
@@ -54,7 +54,7 @@ export function Backdrop() {
   return <div className="lb-backdrop" aria-hidden="true"><div className="lb-orb o1" /><div className="lb-orb o2" /><div className="lb-orb o3" /></div>;
 }
 
-/** 弹出菜单：点外面或按 Esc 关闭。 */
+/** 弹出菜单：点外面或按 Esc 关闭。align 里写了 down，下面放不下时换到上面。 */
 export function Menu({ button, children, className = "", align = "right down" }: {
   button: (open: boolean, toggle: () => void) => ReactNode; children: (close: () => void) => ReactNode; className?: string; align?: string;
 }) {
@@ -66,6 +66,8 @@ export function Menu({ button, children, className = "", align = "right down" }:
     const el = menu.current;
     if (!open || !el) return;
     el.style.translate = "";
+    const at = ref.current!.getBoundingClientRect(), tall = el.offsetHeight + 14;
+    if (/\bdown\b/.test(align) && at.bottom + tall > innerHeight && at.top > tall) el.classList.replace("down", "up");
     const r = el.getBoundingClientRect();
     const vw = document.documentElement.clientWidth;
     const dx = r.left < 8 ? 8 - r.left : r.right > vw - 8 ? Math.max(8 - r.left, vw - 8 - r.right) : 0;
@@ -137,13 +139,13 @@ export function Modal({ title, onClose, children, foot, wide, onBack, backLabel,
     if (inner.current) inner.current.focus(); // 开发模式下副作用会跑两遍，第二遍回到第一遍的位置
     else if (el && !el.contains(document.activeElement)) el.querySelector<HTMLElement>("[autofocus], input, textarea, select, button:not(.modal-x):not(.modal-back)")?.focus();
     inner.current = document.activeElement as HTMLElement | null;
-    return () => { if (prev && document.contains(prev)) prev.focus(); };
+    return () => { if (prev && document.contains(prev)) prev.focus({ preventScroll: true }); };
   }, []);
   useFocusTrap(ref);
   return createPortal(
     <div className="modal-wrap" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div ref={ref} className={"modal" + (wide ? " wide" : "") + (className ? " " + className : "")} role="dialog" aria-modal="true" aria-label={title}>
-        <div className="modal-head">{onBack && <button className="icon-btn sm bare modal-back" onClick={onBack} aria-label={backLabel ?? t("返回")} title={backLabel ?? t("返回")}><ArrowLeft /></button>}<h2>{title}</h2><button className="icon-btn sm bare modal-x" onClick={onClose} aria-label={t("关闭")}><X /></button></div>
+        <div className="modal-head">{onBack && <button className="icon-btn modal-back" onClick={onBack} aria-label={backLabel ?? t("返回")} title={backLabel ?? t("返回")}><ArrowLeft /></button>}<h2>{title}</h2><button className="icon-btn modal-x" onClick={onClose} aria-label={t("关闭")}><X /></button></div>
         <div className="modal-body">{children}</div>
         {foot && <div className="modal-foot">{foot}</div>}
       </div>
@@ -191,7 +193,7 @@ export function ThemeButton({ align = "right down" }: { align?: string }) {
   ];
   const cur = opts.find((o) => o.v === mode)!;
   return (
-    <Menu align={align} button={(_, toggle) => <button className="icon-btn" onClick={toggle} aria-label={t("主题")} title={t("主题")}>{cur.icon}</button>}>
+    <Menu align={align} button={(open, toggle) => <button className="icon-btn" onClick={toggle} aria-haspopup="menu" aria-expanded={open} aria-label={t("主题")} title={t("主题")}>{cur.icon}</button>}>
       {(close) => opts.map((o) => (
         <button key={o.v} className="menu-item" role="menuitemradio" aria-checked={o.v === mode} onClick={() => { setTheme(o.v); close(); }}>
           {o.icon}{o.label}{o.v === mode && <span className="tick">✓</span>}
@@ -201,13 +203,15 @@ export function ThemeButton({ align = "right down" }: { align?: string }) {
   );
 }
 
-/** 语言切换。 */
-export function LangButton({ align = "right down" }: { align?: string }) {
+/** 语言切换。named：按钮上写着现在是哪种语言（登录页表单下面那一颗），不给就只是图标。 */
+export function LangButton({ align = "right down", named }: { align?: string; named?: boolean }) {
   const t = useT();
-  const cur = langMode();
+  const cur = langMode(), now = languages.find((l) => l.code === currentLang())?.label;
   const opts: { v: LangMode; label: string }[] = [{ v: "system", label: t("跟随浏览器") }, ...languages.map((l) => ({ v: l.code as LangMode, label: l.label }))];
   return (
-    <Menu align={align} button={(_, toggle) => <button className="icon-btn" onClick={toggle} aria-label={t("语言")} title={t("语言")}><Languages /></button>}>
+    <Menu align={align} button={(open, toggle) => named ? (
+      <button className="btn" onClick={toggle} aria-haspopup="menu" aria-expanded={open} aria-label={t("语言") + " " + now} title={t("语言")}><Languages /><span>{now}</span><ChevronsUpDown className="chev" /></button>
+    ) : <button className="icon-btn" onClick={toggle} aria-haspopup="menu" aria-expanded={open} aria-label={t("语言")} title={t("语言")}><Languages /></button>}>
       {(close) => opts.map((o) => (
         <button key={o.v} className="menu-item" role="menuitemradio" aria-checked={o.v === cur} onClick={() => { setLang(o.v); close(); }}>
           {o.label}{o.v === cur && <span className="tick">✓</span>}
@@ -432,11 +436,11 @@ function PopMenu({ x, y, items, onClose, label }: { x: number; y: number; items:
 /** 一段只读的可复制文字（链接、密码）。 */
 export function CopyField({ value, label, mono = true, children }: { value: string; label: string; mono?: boolean; children?: ReactNode }) {
   const t = useT();
+  const copy = <button type="button" className="icon-btn" onClick={() => copyText(value)} aria-label={t("复制")} title={t("复制")}><Copy /></button>;
   return (
     <div className="copy-field">
       <input className={"input" + (mono ? " mono" : "")} readOnly value={value} aria-label={label} onFocus={(e) => e.target.select()} />
-      <button type="button" className="icon-btn" onClick={() => copyText(value)} aria-label={t("复制")} title={t("复制")}><Copy /></button>
-      {children}
+      {children ? <div className="tool-set">{copy}{children}</div> : copy}
     </div>
   );
 }

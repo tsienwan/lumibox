@@ -258,7 +258,7 @@ export default function Epub({ item, path, url, downloadURL, progress }: Preview
 
       {panel === "toc" && (
         <aside className="pv-photo pv-rpanel pv-toc" aria-label={t("章节")}>
-          <header><b className="grow ellipsis">{book.title || t("章节")}</b><button className="icon-btn sm bare" onClick={() => setPanel(null)} aria-label={t("收起")} title={t("收起")}><X /></button></header>
+          <header><b className="grow ellipsis">{book.title || t("章节")}</b><button className="icon-btn sm round" onClick={() => setPanel(null)} aria-label={t("收起")} title={t("收起")}><X /></button></header>
           <nav>{book.toc.map((x, k) => (
             <button key={k} className={"pv-toc-item" + (k === here ? " on" : "")} aria-current={k === here || undefined} disabled={!x.path} style={{ paddingLeft: 10 + x.depth * 16 }}
               ref={k === here ? (el) => el?.scrollIntoView({ block: "center" }) : undefined}
@@ -268,9 +268,9 @@ export default function Epub({ item, path, url, downloadURL, progress }: Preview
       )}
       {panel === "set" && (
         <aside className="pv-photo pv-rpanel pv-rset" aria-label={t("阅读设置")}>
-          <header><b className="grow">{t("阅读设置")}</b><button className="icon-btn sm bare" onClick={() => setPanel(null)} aria-label={t("收起")} title={t("收起")}><X /></button></header>
+          <header><b className="grow">{t("阅读设置")}</b><button className="icon-btn sm round" onClick={() => setPanel(null)} aria-label={t("收起")} title={t("收起")}><X /></button></header>
           <div className="pv-rrow"><span>{t("字号")}</span>
-            <span className="pv-rsize"><button className="icon-btn sm" disabled={set.size <= 70} onClick={() => setSet({ size: set.size - 10 })} aria-label={t("小一点")} title={t("小一点")}><Minus /></button>
+            <span className="pv-rsize"><button className="icon-btn sm round" disabled={set.size <= 70} onClick={() => setSet({ size: set.size - 10 })} aria-label={t("小一点")} title={t("小一点")}><Minus /></button>
               <b className="num">{set.size}%</b>
               <button className="icon-btn sm" disabled={set.size >= 220} onClick={() => setSet({ size: set.size + 10 })} aria-label={t("大一点")} title={t("大一点")}><Plus /></button></span></div>
           <div className="pv-rrow col"><span>{t("底色")}</span>

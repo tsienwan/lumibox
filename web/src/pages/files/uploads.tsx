@@ -303,10 +303,10 @@ export function UploadPanel({ ups, pause, resume, cancel, resolve, onClose }: {
             {state === "run" ? `${fmtSize(loaded)} / ${fmtSize(total)} · ${fmtSpeed(speed)}` : t("{n} 个文件 · {size}", { n: done, size: fmtSize(total) })}
           </span>
         </span>
-        <button className="icon-btn sm bare" onClick={() => { touched.current = true; setMin(!min); }} aria-expanded={!min} aria-label={min ? t("展开") : t("收起")} title={min ? t("展开") : t("收起")}>
+        <button className="icon-btn sm round" onClick={() => { touched.current = true; setMin(!min); }} aria-expanded={!min} aria-label={min ? t("展开") : t("收起")} title={min ? t("展开") : t("收起")}>
           {min ? <ChevronUp /> : <ChevronDown />}
         </button>
-        {!active.length && <button className="icon-btn sm bare" onClick={onClose} aria-label={t("关闭")} title={t("关闭")}><X /></button>}
+        {!active.length && <button className="icon-btn sm round" onClick={onClose} aria-label={t("关闭")} title={t("关闭")}><X /></button>}
         {state === "run" && <span className="uploads-total" role="progressbar" aria-label={t("总进度")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(pct)}><i style={{ width: pct + "%" }} /></span>}
       </div>
       {!min && conflicts > 1 && (

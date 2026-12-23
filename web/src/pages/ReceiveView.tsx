@@ -20,7 +20,7 @@ export function ReceiveView() {
   useEffect(() => { document.title = info?.title || t("上传文件"); }, [info, t]);
   return (
     <div className="share-page">
-      <div className="share-corner"><LangButton /><ThemeButton /></div>
+      <div className="share-corner"><div className="tool-set"><LangButton /><ThemeButton /></div></div>
       <main className="share-wrap">
         {gone ? <section className="glass share-card"><Empty icon={<Link2Off />} title={t("打不开这个链接")}>{gone}</Empty></section>
           : !info ? <section className="glass share-card"><Empty /></section>

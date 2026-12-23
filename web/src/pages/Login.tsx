@@ -26,8 +26,9 @@ function Split({ boot, setup, children }: { boot: Boot; setup?: boolean; childre
         </div>
       </aside>
       <main className="auth-pane">
-        <div className="auth-corner"><LangButton /><ThemeButton /></div>
+        <div className="auth-corner"><ThemeButton /></div>
         <div className="auth-card">{children}</div>
+        <div className="auth-foot"><LangButton align="center down" named /></div>
       </main>
     </div>
   );

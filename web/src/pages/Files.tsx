@@ -605,7 +605,7 @@ export function Files({ guest = false, admin = false, onFind }: { guest?: boolea
       {narrow ? (selecting && !search ? (
         // 手机多选：顶栏换成“取消、已选几项、全选”，操作在底部
         <header className="m-bar">
-          <button className="icon-btn bare m-btn" onClick={endPick} aria-label={t("取消选择")} title={t("取消选择")}><X /></button>
+          <button className="icon-btn m-btn" onClick={endPick} aria-label={t("取消选择")} title={t("取消选择")}><X /></button>
           <b className="m-title grow" aria-live="polite">{sel.size ? t("已选 {n} 项", { n: sel.size }) : t("选择项目")}</b>
           <button className="btn sm bare m-txt" onClick={() => setSel(allSelected ? new Set() : new Set(sorted.map((x) => x.name)))}>{allSelected ? t("取消全选") : t("全选")}</button>
         </header>
@@ -621,7 +621,7 @@ export function Files({ guest = false, admin = false, onFind }: { guest?: boolea
       ) : (
         // 手机顶栏：返回上一级、当前目录名（点开是上级目录列表）、搜索、更多
         <header className="m-bar">
-          {segs.length > 0 && <button className="icon-btn bare m-btn" onClick={() => nav(urlFromPath(parentOf(path)))} aria-label={t("返回上一级")} title={t("返回上一级")}><ChevronLeft /></button>}
+          {segs.length > 0 && <button className="icon-btn m-btn" onClick={() => nav(urlFromPath(parentOf(path)))} aria-label={t("返回上一级")} title={t("返回上一级")}><ChevronLeft /></button>}
           {segs.length > 0 ? (
             <Menu className="m-title-wrap grow" align="down" button={(open, tg) => (
               <button className="m-title m-title-btn" onClick={tg} aria-haspopup="menu" aria-expanded={open} aria-label={t("当前位置：{path}", { path })}>
@@ -638,10 +638,12 @@ export function Files({ guest = false, admin = false, onFind }: { guest?: boolea
             </Menu>
           ) : <b className="m-title grow">{t("全部文件")}</b>}
           {loading && <LoaderCircle className="spin m-spin" aria-label={t("加载中")} />}
-          <button className="icon-btn bare m-btn" onClick={() => (guest ? setMSearch(true) : onFind())} aria-label={t("搜索")} title={t("搜索")}><Search /></button>
-          <button className="icon-btn bare m-btn" onClick={() => setSheet("more")} aria-haspopup="dialog" aria-label={t("更多")} title={t("更多")}>
-            <Ellipsis />{canPaste && clip && <span className="m-dot" aria-hidden="true" />}
-          </button>
+          <div className="tool-set">
+            <button className="icon-btn m-btn" onClick={() => (guest ? setMSearch(true) : onFind())} aria-label={t("搜索")} title={t("搜索")}><Search /></button>
+            <button className="icon-btn m-btn" onClick={() => setSheet("more")} aria-haspopup="dialog" aria-label={t("更多")} title={t("更多")}>
+              <Ellipsis />{canPaste && clip && <span className="m-dot" aria-hidden="true" />}
+            </button>
+          </div>
         </header>
       )) : <header className="lb-topbar">
         <nav className="lb-crumbs" aria-label={t("当前位置")}>
@@ -666,15 +668,17 @@ export function Files({ guest = false, admin = false, onFind }: { guest?: boolea
             <button className={shownView === "grid" ? "on" : ""} role="radio" aria-checked={shownView === "grid"} onClick={() => setView("grid")} aria-label={t("网格")} title={t("网格")}><LayoutGrid /></button>
             {canPhotos && <button className={photos ? "on" : ""} role="radio" aria-checked={photos} onClick={() => setPhotos(true)} aria-label={t("照片")} title={t("照片：连同子目录，按月份看")}><Images /></button>}
           </div>
-          {data?.vault && <button className="icon-btn" onClick={lockVault} aria-label={t("锁定加密库")} title={t("锁定加密库")}><Lock /></button>}
-          <button className="icon-btn" onClick={refreshAll} aria-label={t("刷新")} title={t("刷新")}>{loading ? <LoaderCircle className="spin" /> : <RefreshCw />}</button>
           {canPaste && clip && (
-            <button className="btn sm paste-btn" onClick={paste} title={t("粘贴 {n} 项到这里（Ctrl+V）", { n: clip.names.length })}>
+            <button className="btn paste-btn" onClick={paste} title={t("粘贴 {n} 项到这里（Ctrl+V）", { n: clip.names.length })}>
               <ClipboardPaste /><span className="lbl">{t("粘贴")}</span><span className="badge plain">{clip.names.length}</span>
             </button>
           )}
-          {can("offline") && <button className="icon-btn" onClick={() => setDialog({ kind: "offline" })} aria-label={t("离线下载")} title={t("离线下载")}><CloudDownload /></button>}
-          {writable && <button className="icon-btn" onClick={() => setDialog({ kind: "mkdir" })} aria-label={t("新建文件夹")} title={t("新建文件夹")}><FolderPlus /></button>}
+          <div className="tool-set">
+            {data?.vault && <button className="icon-btn" onClick={lockVault} aria-label={t("锁定加密库")} title={t("锁定加密库")}><Lock /></button>}
+            <button className="icon-btn" onClick={refreshAll} aria-label={t("刷新")} title={t("刷新")}>{loading ? <LoaderCircle className="spin" /> : <RefreshCw />}</button>
+            {can("offline") && <button className="icon-btn" onClick={() => setDialog({ kind: "offline" })} aria-label={t("离线下载")} title={t("离线下载")}><CloudDownload /></button>}
+            {writable && <button className="icon-btn" onClick={() => setDialog({ kind: "mkdir" })} aria-label={t("新建文件夹")} title={t("新建文件夹")}><FolderPlus /></button>}
+          </div>
           {writable && (
             <Menu align="right down" button={(_, tg) => <button className="icon-btn primary" onClick={tg} aria-haspopup="menu" aria-label={t("上传")} title={t("上传")}><Upload /></button>}>
               {(close) => <>

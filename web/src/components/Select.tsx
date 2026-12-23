@@ -57,7 +57,7 @@ export function Select({ value, onChange, children, className = "", id, disabled
     setActive(Math.max(0, opts.findIndex((o) => o.value === cur)));
     setOpen(true);
   };
-  const close = (focus = true) => { setOpen(false); if (focus) btn.current?.focus(); };
+  const close = (focus = true) => { setOpen(false); if (focus) btn.current?.focus({ preventScroll: true }); };
   const pick = (i: number) => {
     const o = opts[i];
     if (!o || o.disabled) return;

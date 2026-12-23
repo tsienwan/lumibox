@@ -196,10 +196,11 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
       {!narrow && <aside className="lb-sidebar">
         {/* 没登录的访客看不到程序名和标识，只看到站点名 */}
         <div className="lb-brand">
-          {user ? <><SiteLogo v={boot.site.logo} /><b className="ellipsis grow">{boot.site.title || "Lumibox"}</b>
-            <button className="icon-btn sm bare pal-open" onClick={() => setJump(true)} aria-label={t("快速跳转")} title={t("快速跳转（{key}）", { key: jumpKey })}><Search /></button></>
+          {user ? <><SiteLogo v={boot.site.logo} /><b className="ellipsis grow">{boot.site.title || "Lumibox"}</b></>
             : <>{!!boot.site.logo && <SiteLogo v={boot.site.logo} />}<b className="ellipsis">{boot.site.title || t("文件")}</b></>}
         </div>
+        {/* 写明是快速跳转，免得和文件页的“搜索当前目录”分不清 */}
+        {user && <button type="button" className="nav-jump" onClick={() => setJump(true)} aria-haspopup="dialog"><Search /><span className="ellipsis grow">{t("快速跳转")}</span><kbd>{jumpKey}</kbd></button>}
         <nav className="nav-main" aria-label={t("主导航")}>
           <NavLink to="/" className={() => "nav-item" + (inFiles && !favHere ? " active" : "")} aria-current={inFiles && !favHere ? "page" : undefined}><FolderOpen /><span>{t("文件")}</span></NavLink>
           {user && <>
@@ -270,13 +271,13 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
       {narrow && <>
         {/* 手机：底部只放四个标签；设置、管理、语言、主题和账号都收进“我的”，搜索只在文件页顶上 */}
         <nav className="lb-tabbar" aria-label={t("主导航")}>
-          <NavLink to="/" className={() => "tab" + (inFiles ? " active" : "")} aria-current={inFiles ? "page" : undefined}><FolderOpen /><span>{t("文件")}</span></NavLink>
+          <NavLink to="/" className={() => "tab" + (inFiles ? " active" : "")} aria-current={inFiles ? "page" : undefined} title={t("文件")}><FolderOpen /><span className="sr-only">{t("文件")}</span></NavLink>
           {user && <>
-            <NavLink to="/@tasks" className={({ isActive }) => "tab" + (isActive ? " active" : "")}><ListChecks /><span>{t("任务")}</span></NavLink>
-            <NavLink to="/@shares" className={({ isActive }) => "tab" + (isActive ? " active" : "")}><Share2 /><span>{t("分享")}</span></NavLink>
+            <NavLink to="/@tasks" className={({ isActive }) => "tab" + (isActive ? " active" : "")} title={t("任务")}><ListChecks /><span className="sr-only">{t("任务")}</span></NavLink>
+            <NavLink to="/@shares" className={({ isActive }) => "tab" + (isActive ? " active" : "")} title={t("分享")}><Share2 /><span className="sr-only">{t("分享")}</span></NavLink>
           </>}
-          <button className={"tab" + (!inFiles && !loc.pathname.startsWith("/@tasks") && !loc.pathname.startsWith("/@shares") ? " active" : "")} onClick={() => setMeOpen(true)} aria-haspopup="dialog" aria-expanded={meOpen}>
-            {user ? <Avatar id={user.id} name={user.name} v={boot.avatar} size={24} /> : <Ellipsis />}<span>{user ? t("我的") : t("更多")}</span>{brokenBadge}
+          <button className={"tab" + (!inFiles && !loc.pathname.startsWith("/@tasks") && !loc.pathname.startsWith("/@shares") ? " active" : "")} onClick={() => setMeOpen(true)} aria-haspopup="dialog" aria-expanded={meOpen} title={user ? t("我的") : t("更多")}>
+            {user ? <Avatar id={user.id} name={user.name} v={boot.avatar} size={26} /> : <Ellipsis />}<span className="sr-only">{user ? t("我的") : t("更多")}</span>{brokenBadge}
           </button>
         </nav>
         {meOpen && <Sheet label={user ? t("我的") : t("更多")} onClose={() => setMeOpen(false)}>

@@ -2,7 +2,6 @@
 .pv-reader { position: relative; min-height: 0; overflow: hidden; transition: background 0.2s; }
 .pv-reader .pv-image-tools { transition: opacity 0.18s, transform 0.18s; }
 .pv-reader.bare .pv-image-tools { opacity: 0; transform: translateY(12px); }
-.pv-reader .pv-pill { border: 1px solid var(--border); }
 .pv-reader.bare .pv-pill { pointer-events: none; }
 .pv-late { animation: pv-late 0.2s 0.35s backwards; }
 @keyframes pv-late { from { opacity: 0; } }

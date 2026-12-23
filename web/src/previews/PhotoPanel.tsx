@@ -43,7 +43,7 @@ export function PhotoPanel({ item, load, dim, onClose }: { item: Item; load: () 
   const g = info?.gps;
   return (
     <aside className="pv-photo" aria-label={t("照片信息")} onKeyDown={(e) => e.stopPropagation()}>
-      <header><b className="grow">{t("照片信息")}</b><button className="icon-btn sm bare" onClick={onClose} aria-label={t("收起")} title={t("收起")}><X /></button></header>
+      <header><b className="grow">{t("照片信息")}</b><button className="icon-btn sm round" onClick={onClose} aria-label={t("收起")} title={t("收起")}><X /></button></header>
       {err ? <p className="muted">{err}</p> : !info ? <Loading /> : (
         <dl>
           <div><dt><Calendar aria-hidden="true" />{info.taken ? t("拍摄时间") : t("修改时间")}</dt><dd>{info.taken ? takenText(info) : fmtTime(item.mtime)}</dd></div>

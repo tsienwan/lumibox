@@ -151,8 +151,11 @@ function menuKey(e: React.KeyboardEvent, it: Item, onMenu?: FileListProps["onMen
   }
 }
 
+/** 手机上列表的末尾被浮着的底栏、小播放器、收起的上传面板挡住多少。读样式里的 scroll-padding-bottom，虚拟滚动和 scrollIntoView 才会停在同一处。 */
+const covered = (box: HTMLElement | null) => (box && parseFloat(getComputedStyle(box).scrollPaddingBottom)) || 0;
+
 /** 滚到 focusName 那一项并把焦点放上去（跳转过来、键盘移动、改名之后）。每个名字只做一次：之后列表刷新时不再抢焦点。near 表示那一行已经画出来了。 */
-function useFocusName(box: React.RefObject<HTMLDivElement | null>, items: Item[], focusName: string | undefined, scroll: (index: number, near: boolean) => void) {
+function useFocusName(box: React.RefObject<HTMLDivElement | null>, items: Item[], focusName: string | undefined, compact: boolean | undefined, scroll: (index: number, near: boolean) => void) {
   const done = useRef("");
   useEffect(() => {
     if (!focusName) { done.current = ""; return; }
@@ -161,7 +164,13 @@ function useFocusName(box: React.RefObject<HTMLDivElement | null>, items: Item[]
     if (i < 0) return;
     const find = () => box.current?.querySelector<HTMLElement>(`[data-name="${CSS.escape(focusName)}"] button.link`);
     scroll(i, !!find());
-    const id = setTimeout(() => { done.current = focusName; find()?.focus({ preventScroll: true }); }, 60);
+    const id = setTimeout(() => {
+      done.current = focusName;
+      const el = find();
+      // 手机上目录带说明时，列表外面那一层也能滚：一起滚到不被底栏挡住的地方
+      if (compact) el?.closest("[data-name]")?.scrollIntoView({ block: "nearest" });
+      el?.focus({ preventScroll: true });
+    }, 60);
     return () => clearTimeout(id);
   }, [focusName, items]);
 }
@@ -172,10 +181,10 @@ export function ListView({ items, sel, click, toggle, allSelected, selectAll, op
   const lp = useLongPress(press);
   const scroller = useRef<HTMLDivElement>(null);
   const rowH = compact ? 64 : 52;
-  const v = useVirtualizer({ count: items.length, getScrollElement: () => scroller.current, estimateSize: () => rowH, overscan: 12 });
+  const v = useVirtualizer({ count: items.length, getScrollElement: () => scroller.current, estimateSize: () => rowH, overscan: 12, scrollPaddingEnd: compact ? covered(scroller.current) : 0 });
   useEffect(() => { v.measure(); }, [rowH]);
   const selectable = !!sel;
-  useFocusName(scroller, items, focusName, (i, near) => v.scrollToIndex(i, { align: near ? "auto" : "center" }));
+  useFocusName(scroller, items, focusName, compact, (i, near) => v.scrollToIndex(i, { align: near ? "auto" : "center" }));
   const head = (key: SortKey, text: string) => setSort ? (
     <button onClick={() => setSort({ key, desc: sort.key === key ? !sort.desc : false })}>
       {text}{sort.key === key && (sort.desc ? <ArrowDown aria-label={t("降序")} /> : <ArrowUp aria-label={t("升序")} />)}
@@ -302,13 +311,14 @@ export function GridView({ items, sel, click, toggle, allSelected, selectAll, op
   const grid = useRef<HTMLDivElement>(null);
   // 网格也只渲染看得见的几行：先按容器宽度算出一行放几格（和原来 minmax(140px, 1fr) 的排法一样），再按行虚拟滚动。
   const [cols, setCols] = useState(1);
+  const fitted = useRef(1); // 刚量出来的列数：跳转定位和第一次量在同一轮里，等不到上面的状态更新
   const [margin, setMargin] = useState(0);
   useEffect(() => {
     const el = grid.current;
     if (!el) return;
     const fit = () => {
       const w = el.clientWidth - GRID_PAD * 2;
-      setCols(Math.max(1, Math.floor((w + GRID_GAP) / (GRID_MIN + GRID_GAP))));
+      setCols(fitted.current = Math.max(1, Math.floor((w + GRID_GAP) / (GRID_MIN + GRID_GAP))));
       setMargin(el.offsetTop);
     };
     fit();
@@ -319,9 +329,9 @@ export function GridView({ items, sel, click, toggle, allSelected, selectAll, op
   const rows = Math.ceil(items.length / cols);
   const v = useVirtualizer({
     count: rows, getScrollElement: () => box.current, estimateSize: () => 206, overscan: 3,
-    gap: GRID_GAP, paddingStart: GRID_PAD, paddingEnd: GRID_PAD, scrollMargin: margin,
+    gap: GRID_GAP, paddingStart: GRID_PAD, paddingEnd: GRID_PAD, scrollMargin: margin, scrollPaddingEnd: compact ? covered(box.current) : 0,
   });
-  useFocusName(box, items, focusName, (i) => v.scrollToIndex(Math.floor(i / cols), { align: "auto" }));
+  useFocusName(box, items, focusName, compact, (i) => v.scrollToIndex(Math.floor(i / fitted.current), { align: "auto" }));
   return (
     <div className="lb-filelist" ref={box}>
       {sel && selectAll && !compact && (

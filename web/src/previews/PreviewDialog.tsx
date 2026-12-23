@@ -75,13 +75,13 @@ export function PreviewDialog({ onClose, ...props }: PreviewProps & { onClose: (
     return () => { window.removeEventListener("beforeunload", onBefore); window.removeEventListener("leavepage", onLeave); };
   }, [canLeave]);
 
-  // 打开时把焦点移进预览（关闭按钮上），关闭后还给原来的元素；Tab 不会走到后面被挡住的列表上。
+  // 打开时把焦点移进预览（关闭按钮上），关闭后还给原来的元素，后面的列表不跟着滚；Tab 不会走到后面被挡住的列表上。
   const wrap = useRef<HTMLDivElement>(null);
   const closeBtn = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
     closeBtn.current?.focus();
-    return () => { if (prev && document.contains(prev)) prev.focus(); };
+    return () => { if (prev && document.contains(prev)) prev.focus({ preventScroll: true }); };
   }, []);
   useFocusTrap(wrap);
 
@@ -95,10 +95,10 @@ export function PreviewDialog({ onClose, ...props }: PreviewProps & { onClose: (
           <b className="ellipsis" title={path}>{title}</b>
           <span className="muted num">{fmtSize(item.size)}{!ordered && peers.length > 1 && idx >= 0 ? ` · ${idx + 1} / ${peers.length}` : ""}</span>
         </div>
-        {peers.length > 1 && idx >= 0 && <>
-          <button className="icon-btn sm" onClick={() => go(-1)} aria-label={t("上一个")} title={t("上一个")}><ChevronLeft /></button>
-          <button className="icon-btn sm" onClick={() => go(1)} aria-label={t("下一个")} title={t("下一个")}><ChevronRight /></button>
-        </>}
+        {peers.length > 1 && idx >= 0 && <div className="tool-set">
+          <button className="icon-btn" onClick={() => go(-1)} aria-label={t("上一个")} title={t("上一个")}><ChevronLeft /></button>
+          <button className="icon-btn" onClick={() => go(1)} aria-label={t("下一个")} title={t("下一个")}><ChevronRight /></button>
+        </div>}
         {/* “下载”只是兜底的预览器，旁边已经有下载按钮，不再放进打开方式里。 */}
         {choices.length > 1 && (
           <Select className="select pv-picker" value={current.key} onChange={(e) => switchTo(e.target.value)} aria-label={t("打开方式")} title={t("打开方式")}>

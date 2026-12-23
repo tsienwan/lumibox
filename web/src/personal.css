@@ -18,9 +18,9 @@
 .fav-strip { flex: none; display: flex; align-items: center; gap: 6px; padding-bottom: 12px; }
 .fav-scroll { flex: 1; min-width: 0; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: -3px; padding: 3px; }
 .fav-scroll::-webkit-scrollbar { display: none; }
-.fav-chip { flex: none; display: flex; align-items: center; max-width: 230px; height: 42px; padding-right: 4px; border-radius: 12px; border: 1px solid var(--border); background: var(--field); }
-@media (hover: hover) { .fav-chip:hover { border-color: var(--border-strong); } }
-.fav-link { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; height: 100%; padding: 0 10px 0 12px; border-radius: 12px; }
+.fav-chip { flex: none; display: flex; align-items: center; max-width: 230px; height: 42px; padding-right: 4px; border-radius: 21px; background: var(--btn-glass); box-shadow: var(--rim); }
+@media (hover: hover) { .fav-chip:hover { background: var(--btn-glass-on); } }
+.fav-link { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; height: 100%; padding: 0 12px 0 14px; border-radius: 21px; }
 .fav-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; font-weight: 540; }
 .fav-why { font-size: 12px; font-weight: 400; color: var(--text-3); }
 .fav-chip .fav-why { font-size: 11px; }
@@ -41,7 +41,7 @@
 
 @media (max-width: 860px) {
   .fav-strip { padding: 2px 6px 8px 16px; }
-  .fav-chip { height: 44px; max-width: 200px; }
+  .fav-chip { height: 44px; max-width: 200px; border-radius: 22px; }
   .fav-grip { width: 40px; }
   .fav-list li { height: 58px; }
 }
@@ -74,19 +74,23 @@
   .lb-topbar:has(> .toolbar > .pop-anchor:only-child) { flex-wrap: nowrap; }
   .lb-topbar:has(> .toolbar > .pop-anchor:only-child) > .toolbar { flex: none; }
 }
-.lb-brand .pal-open svg { width: 17px; height: 17px; }
-.lb-brand .pal-open { flex: none; margin-right: -6px; color: var(--text-3); }
+.lb-brand:has(+ .nav-jump) { padding-bottom: 10px; }
+.nav-jump { display: flex; align-items: center; gap: 10px; flex: none; height: 36px; margin: 0 0 8px; padding: 0 12px; border: 0; border-radius: 999px;
+  background: var(--btn-glass); box-shadow: var(--rim); color: var(--text-3); font-size: 13.5px; text-align: left; cursor: pointer; transition: background 0.18s, color 0.18s; }
+.nav-jump svg { width: 16px; height: 16px; flex: none; }
+.nav-jump kbd { flex: none; font: 500 11px/1 var(--mono); color: var(--text-3); }
+@media (hover: hover) { .nav-jump:hover { background: var(--btn-glass-on); color: var(--text); } }
 
 /* 搜索条件：一排可以点掉的标签 */
 .search-filters { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); flex: none; }
-.filter { display: inline-flex; align-items: center; height: 32px; max-width: 280px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--field); color: var(--text-2); font-size: 13px; }
-.filter.on { border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: var(--accent-soft); color: var(--text); }
+.filter { display: inline-flex; align-items: center; height: 32px; max-width: 280px; border-radius: 999px; background: var(--btn-glass); box-shadow: var(--rim); color: var(--text-2); font-size: 13px; }
+.filter.on { background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--btn-glass); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent); color: var(--text); }
 .filter-btn { display: inline-flex; align-items: center; gap: 5px; height: 100%; min-width: 0; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: inherit; font: inherit; font-weight: 550; cursor: pointer; white-space: nowrap; }
 .filter-btn svg { width: 14px; height: 14px; color: var(--text-3); flex: none; }
 .filter.on .filter-btn { padding-right: 4px; }
 .filter-x { display: grid; place-items: center; flex: none; width: 28px; height: 100%; border: 0; border-radius: 999px; background: transparent; color: var(--text-2); cursor: pointer; }
 .filter-x svg { width: 14px; height: 14px; }
-@media (hover: hover) { .filter-btn:hover, .filter-x:hover { color: var(--text); } .filter:hover { border-color: color-mix(in srgb, var(--text) 30%, transparent); } }
+@media (hover: hover) { .filter-btn:hover, .filter-x:hover { color: var(--text); } .filter:not(.on):hover { background: var(--btn-glass-on); } }
 .filter-sort { margin-left: auto; }
 .menu-gap { width: 16px; height: 16px; flex: none; }
 .hit-more { padding: 14px; text-align: center; font-size: 13px; }
@@ -159,7 +163,12 @@
 .si-no { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); }
 .si-no svg { width: 16px; height: 16px; flex: none; }
 @media (max-width: 860px) {
-  .si-go { padding: 10px 16px 12px; background: var(--glass-strong); backdrop-filter: blur(24px); border-top: 1px solid var(--border); }
-  .si-go .btn { width: 100%; height: 48px; font-size: 16px; }
+  /* 浮在底栏和小播放器上面；内容末尾多留一截，能滚到按钮上面 */
+  .si-go { position: fixed; z-index: 15; left: max(16px, env(safe-area-inset-left)); right: max(16px, env(safe-area-inset-right)); bottom: calc(var(--dock, 0px) + var(--mp, 0px) + 10px); padding: 0; }
+  .si-go .btn { width: 100%; height: 50px; font-size: 16px; }
+  /* 后面是滚动的目录列表：原因放在一小块玻璃上，按不了的按钮也不透明，字才不会叠在一起 */
+  .si-no { align-self: center; max-width: 100%; padding: 8px 14px; border-radius: 18px; background: var(--bar-glass); box-shadow: var(--rim), var(--lift); -webkit-backdrop-filter: blur(16px) saturate(1.6); backdrop-filter: blur(16px) saturate(1.6); }
+  .si-go .btn:disabled { opacity: 1; background: color-mix(in srgb, var(--primary) 45%, var(--bg)); }
+  .lb-page:has(.si-go) .lb-content { --tail: calc(var(--dock, 0px) + var(--mp, 0px) + 120px); }
 }
 .install-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }

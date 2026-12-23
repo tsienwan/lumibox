@@ -16,8 +16,9 @@
 .pv-title { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.3; }
 .pv-title b { font-weight: 650; font-size: 14.5px; }
 .pv-title span { font-size: 12px; }
-.pv-picker { width: auto; height: 32px; min-width: 128px; max-width: 200px; font-size: 13px; border-radius: 999px; }
-.pv-top .btn { flex: none; }
+.pv-picker { width: auto; height: 36px; min-width: 128px; max-width: 200px; border: 0; border-radius: 999px; background: var(--btn-glass); box-shadow: var(--rim); font-size: 13px; }
+.pv-picker:is(:focus, .open) { box-shadow: 0 0 0 1.5px var(--accent), var(--rim); }
+.pv-top .btn { flex: none; height: 36px; }
 .pv-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .pv-body > * { flex: 1; min-height: 0; }
 
@@ -49,6 +50,10 @@
 /* 浮在内容下方中间的胶囊工具条（图片、PDF） */
 .pv-image-tools { position: absolute; left: 0; right: 0; bottom: 16px; display: flex; justify-content: center; pointer-events: none; z-index: 3; }
 .pv-pill { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 999px; pointer-events: auto; background: var(--glass-strong); box-shadow: var(--shadow); font-size: 13px; }
+/* 浮在图片、书页上的一条，和底栏是同一种玻璃 */
+.pv-pill.glass { border: 0; box-shadow: var(--rim), var(--lift); }
+:root[data-theme="dark"] .pv-pill.glass { background: var(--bar-glass); -webkit-backdrop-filter: blur(16px) saturate(1.6); backdrop-filter: blur(16px) saturate(1.6); }
+@media (forced-colors: active) { .pv-pill.glass { border: 1px solid; } }
 .pv-pill-sep { width: 1px; height: 18px; background: var(--border-strong); margin: 0 4px; }
 .pv-zoom { display: inline-grid; place-items: center; min-width: 52px; height: 28px; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); cursor: pointer; text-align: center; font: inherit; font-size: 12.5px; }
 button.pv-zoom:hover { background: var(--hover); color: var(--text); }
@@ -273,7 +278,10 @@ button.pv-zoom:hover { background: var(--hover); color: var(--text); }
   .pv-picker { order: 10; min-width: 0; flex: 1 1 100%; max-width: none; }
   .pv-top .pv-dl { width: 36px; height: 36px; padding: 0; justify-content: center; border-radius: 999px; }
   .pv-dl .pv-dl-label { display: none; }
+  .pv-top .tool-set .icon-btn { width: 40px; height: 36px; }
+  .pv-pill .pv-dim { display: none; } /* 手机上一行放不下，尺寸在照片信息里也有 */
   .pv-text, .pv-sheet { margin: 8px; }
+  .pv-text > .pv-bar { gap: 4px; padding: 8px 10px; } /* 编码、行数、几个按钮排得进一行 */
   .pv-md { margin: 8px; padding: 20px 18px; font-size: 14.5px; }
   .pv-audio { padding: 12px; }
   .pv-audio-main { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); gap: 12px; }
@@ -337,7 +345,7 @@ button.pv-zoom:hover { background: var(--hover); color: var(--text); }
 /* ---------- 照片信息 ---------- */
 .pv-photo { position: absolute; top: 12px; right: 12px; z-index: 4; width: 292px; max-height: calc(100% - 24px); overflow: auto; padding: 10px 14px 14px; border-radius: 18px;
   background: var(--glass-strong); border: 1px solid var(--glass-edge); box-shadow: var(--shadow); -webkit-backdrop-filter: blur(var(--blur)); backdrop-filter: blur(var(--blur)); font-size: 13.5px; }
-.pv-photo header { display: flex; align-items: center; margin-right: -6px; }
+.pv-photo header { display: flex; align-items: center; margin-right: -4px; }
 .pv-photo dl { display: flex; flex-direction: column; gap: 14px; margin: 8px 0 0; }
 .pv-photo dl > p { margin: 0; font-size: 12.5px; }
 .pv-photo dt { display: flex; align-items: center; gap: 7px; margin-bottom: 3px; color: var(--text-3); font-size: 12.5px; }

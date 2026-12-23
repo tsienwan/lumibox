@@ -32,8 +32,9 @@
   .pal-wrap { display: block; padding: 0; background: var(--bg); }
   .pal { width: 100%; height: 100%; max-height: none; border: 0; border-radius: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; animation: none;
     padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
-  .pal-input { gap: 0; height: 56px; padding: 0 4px 0 16px; border-bottom: 0; }
-  .pal-field { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; height: 42px; padding: 0 6px 0 13px; border-radius: 13px; background: var(--hover); }
+  .pal-input { gap: 4px; height: 60px; padding: 0 4px 0 16px; border-bottom: 0; }
+  .pal-field { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; height: 44px; padding: 0 6px 0 15px; border-radius: 999px; background: var(--btn-glass); box-shadow: var(--rim); }
+  .pal-field:focus-within { box-shadow: 0 0 0 1.5px var(--accent), var(--rim); }
   .pal-field > svg { width: 18px; height: 18px; }
   .pal-clear { flex: none; display: grid; place-items: center; width: 34px; height: 42px; border: 0; padding: 0; background: transparent; cursor: pointer; -webkit-tap-highlight-color: transparent; }
   .pal-clear svg { box-sizing: border-box; width: 18px; height: 18px; padding: 3px; border-radius: 50%; background: var(--text-3); color: var(--bg); stroke-width: 3; }

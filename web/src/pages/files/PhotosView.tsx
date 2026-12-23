@@ -110,11 +110,11 @@ export function PhotosView({ path, tick, days, progress, onReveal, onRemoved, go
 
   // ---- 排版 ----
   const box = useRef<HTMLDivElement>(null);
-  const [dim, setDim] = useState({ w: 0, h: 0 });
+  const [dim, setDim] = useState({ w: 0, h: 0 }); // 不算四周的留白：手机上末尾那一截在底栏后面，时间轴的把手不能走到那里
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
-    const fit = () => { const s = getComputedStyle(el); setDim({ w: el.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight), h: el.clientHeight }); };
+    const fit = () => { const s = getComputedStyle(el); setDim({ w: el.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight), h: el.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom) }); };
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(el);
@@ -225,7 +225,7 @@ export function PhotosView({ path, tick, days, progress, onReveal, onRemoved, go
             })}
           </div>
         </div>
-        {height > dim.h * 1.5 && dim.h > 200 && <Timeline months={months} top={top} max={height - dim.h} h={dim.h} scroll={(y) => { if (box.current) box.current.scrollTop = y; }} />}
+        {height > dim.h * 1.5 && dim.h > 120 && <Timeline months={months} top={top} max={height - dim.h} h={dim.h} scroll={(y) => { if (box.current) box.current.scrollTop = y; }} />}
       </div>
 
       {createPortal(<>

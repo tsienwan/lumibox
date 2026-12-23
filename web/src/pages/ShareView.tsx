@@ -50,7 +50,7 @@ export function ShareView() {
 
   return (
     <div className="share-page">
-      <div className="share-corner"><LangButton /><ThemeButton /></div>
+      <div className="share-corner"><div className="tool-set"><LangButton /><ThemeButton /></div></div>
       <main className="share-wrap">
         {gone ? (
           <section className="glass share-card"><Empty icon={<Link2Off />} title={t("打不开这个分享")}>{gone}</Empty></section>

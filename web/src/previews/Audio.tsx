@@ -143,9 +143,9 @@ export default function Audio({ item, path, dir, url, siblings, urlOf, open, inF
         </div>
         <div className="pv-audio-ctl">
           <ModeButton />
-          <button className="icon-btn" onClick={() => step(-1)} disabled={queue.length < 2} aria-label={t("上一首")} title={t("上一首")}><SkipBack /></button>
+          <button className="icon-btn bare" onClick={() => step(-1)} disabled={queue.length < 2} aria-label={t("上一首")} title={t("上一首")}><SkipBack /></button>
           <button className="icon-btn primary pv-play" onClick={toggle} aria-label={playing ? t("暂停") : t("播放")} title={playing ? t("暂停") : t("播放")}>{playing ? <Pause /> : <Play />}</button>
-          <button className="icon-btn" onClick={() => step(1)} disabled={queue.length < 2} aria-label={t("下一首")} title={t("下一首")}><SkipForward /></button>
+          <button className="icon-btn bare" onClick={() => step(1)} disabled={queue.length < 2} aria-label={t("下一首")} title={t("下一首")}><SkipForward /></button>
           <button className={"icon-btn sm" + (showList ? " on" : "")} onClick={() => setShowList((s) => !s)} aria-pressed={showList} aria-label={t("播放列表")} title={t("播放列表")}><ListMusic /></button>
         </div>
         <div className="pv-vol">
