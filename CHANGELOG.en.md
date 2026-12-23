@@ -4,6 +4,13 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.3.2
+
+### Fixed
+
+- **Renames that only change upper or lower case could lose a file**: on a case-sensitive disk (most Linux servers), renaming `a.txt` to an existing `A.txt` overwrote the latter, without putting it in the trash. You now get "already exists". This affected local folders and case-sensitive SMB shares; the same check now covers other OpenList / AList servers and Google Drive too.
+- When a WebDAV client changed only the case of a file name on case-insensitive storage (SMB, OneDrive, Dropbox, Windows and macOS disks), the file was deleted, going to the trash where there is one. It's now simply renamed.
+
 ## v0.3.1
 
 ### Security
