@@ -213,3 +213,37 @@ func TestOIDCCookie(t *testing.T) {
 		t.Error("cookie 的内容不能出现在跳转地址里")
 	}
 }
+
+// 从对外地址以外的地址绑定：回调落在对外地址上，那里没有登录，也没有核对用的 cookie，一定绑不成。
+// 不去身份提供方，直接说明要从哪里打开；反向代理改写了 Host 的，页面带上 here 放行，照样绑得成。
+func TestOIDCLinkElsewhere(t *testing.T) {
+	const public = "http://localhost:1"
+	g, p, admin := oidcEnv(t, func(c *gateway.Config) { c.PublicURL = public })
+	at := func(c *client) any {
+		t.Helper()
+		_, out := c.do("GET", "/api/v1/me", nil)
+		return out["oidc_at"]
+	}
+	if got := at(admin); got != public {
+		t.Errorf("应该告诉页面要从哪里打开：%v", got)
+	}
+	to, cookies := admin.open(g.ts.URL + oidcLink)
+	if to != "/@settings?s=security&login_error=other_address" || len(cookies) != 0 {
+		t.Errorf("应该直接说明：%q %v", to, cookies)
+	}
+
+	back := p.begin(admin, oidcLink+"?here=1", "sub-admin")
+	if !strings.HasPrefix(back, public+"/") {
+		t.Fatalf("应该回到对外地址：%q", back)
+	}
+	u, _ := url.Parse(back) // 浏览器里看到的是对外地址，反向代理转过来时把 Host 换掉了
+	if to, _ := admin.open(g.ts.URL + u.RequestURI()); to != "/@settings?s=security" || !slices.Equal(g.auth.OIDCLinks(g.admin.ID), []string{"test"}) {
+		t.Errorf("经改写 Host 的反向代理应该绑得成：%q %v", to, g.auth.OIDCLinks(g.admin.ID))
+	}
+
+	// 就是从对外地址打开的，什么都不用说明。
+	_, _, admin = oidcEnv(t)
+	if got := at(admin); got != nil {
+		t.Errorf("不该提醒：%v", got)
+	}
+}

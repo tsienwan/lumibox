@@ -55,7 +55,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/me` | `{user, totp:bool, recovery_left, passkeys:[{id,name,created_at,last_used}], app_passwords:[{id,name,prefix,read_only,path,created_at,last_used}], oidc_links:[id], providers:[{id,name}]}` |
+| GET | `/me` | `{user, totp:bool, recovery_left, passkeys:[{id,name,created_at,last_used}], app_passwords:[{id,name,prefix,read_only,path,created_at,last_used}], oidc_links:[id], providers:[{id,name}], oidc_at?}`。`oidc_at` 是绑定单点登录要从哪个地址打开本站，这个请求就是从那里来的时候没有这一项 |
 | POST | `/me/password` | `{old,new}`。旧密码连着错 5 次后暂停 5 分钟，返回 429 |
 | POST | `/me/totp/begin` | **再验证**。→ `{secret, uri}`（`uri` 是 otpauth:// 地址，前端画二维码） |
 | POST | `/me/totp/finish` | `{code}` → `{recovery_codes:[…]}` |
@@ -71,7 +71,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | DELETE | `/me/mcp-tokens/{id}` | 吊销（立即失效，MCP 和 HTTP 接口都不能再用） |
 
 应用密码和 API 令牌的 `paths` 是能访问的目录（按用户看到的路径，以 `/` 开头），最多 20 个；不填表示用户能访问的全部目录。保存时去掉重复的和被别的目录包含的（填了 `/a` 就不必再填 `/a/b`，`/photos` 不包含 `/photos2`），按字典序排好后返回；包含 `/` 时只剩 `/`。
-| GET | `/me/oidc/{id}/link` | 302 去绑定单点登录账号；最近没验证过身份时 302 回设置页。回来时要在同一个浏览器里、仍然登录着这个账号；这个身份已经绑定了别的账号时不改，原因代码是 `taken` |
+| GET | `/me/oidc/{id}/link` | 302 去绑定单点登录账号；最近没验证过身份时 302 回设置页。不是从回调所在的地址打开的绑不成，302 回设置页，原因代码是 `other_address`；反向代理改写了 `Host`、浏览器其实就在那个地址上时，带上 `?here=1`。回来时要在同一个浏览器里、仍然登录着这个账号；这个身份已经绑定了别的账号时不改，原因代码是 `taken` |
 | DELETE | `/me/oidc/{id}` | 解除绑定 |
 | GET | `/me/sessions` | 登录设备 → `[{id, created_at, seen_at, ip, ua, persistent, current}]`，最近用过的在前；`id` 是会话的固定编号（不是令牌） |
 | DELETE | `/me/sessions/{id}` | 让这个设备退出 |

@@ -76,6 +76,8 @@ export interface AppPassword { id: number; name: string; prefix: string; read_on
 export interface Me {
   user: User; totp: boolean; recovery_left: number; passkeys: Passkey[] | null; app_passwords: AppPassword[] | null;
   oidc_links: string[] | null; providers: Provider[] | null;
+  /** 单点登录绑定要从这个地址打开本站才行；服务器看着就是从那里来的，没有这一项。反向代理改写了 Host 时也会有，见 bindElsewhere。 */
+  oidc_at?: string;
 }
 
 /** 一条操作记录。targets 最多 50 个，n 是实际的个数；detail 按动作解释（新名字、目标目录、失败原因等）。 */
@@ -431,7 +433,8 @@ export const api = {
   createMCPToken: (b: { name: string; paths: string[]; read_only: boolean; allow_settings: boolean; expires_at: number }) =>
     call<{ token: string; item: MCPToken; endpoint: string }>("POST", V + "/me/mcp-tokens", b),
   deleteMCPToken: (id: number) => call<unknown>("DELETE", V + "/me/mcp-tokens/" + id),
-  oidcLinkURL: (id: string) => V + "/me/oidc/" + encodeURIComponent(id) + "/link",
+  /** here：页面确认自己就在对外地址上，服务器看着不一样是因为反向代理改写了 Host。 */
+  oidcLinkURL: (id: string, here: boolean) => V + "/me/oidc/" + encodeURIComponent(id) + "/link" + (here ? "?here=1" : ""),
   oidcUnlink: (id: string) => call<unknown>("DELETE", V + "/me/oidc/" + encodeURIComponent(id)),
   getProgress: (path: string) => call<{ seconds: number | null }>("GET", V + "/me/progress?" + q({ path })),
   setProgress: (path: string, seconds: number, total = 0) => call<unknown>("PUT", V + "/me/progress", { path, seconds, total }),

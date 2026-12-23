@@ -52,6 +52,7 @@ export function loginErrorText(code: string, t: (s: string, v?: Record<string, s
     expired: t("单点登录已过期，请重新开始"),
     not_bound: t("这个账号还没有绑定。请先用密码登录，在个人设置里绑定，或者请管理员打开自动注册。"),
     taken: t("这个身份已经绑定了别的账号。要绑到这个账号，先用原来的账号登录并解绑。"),
+    other_address: t("在现在这个地址上绑不成单点登录，请从对外地址打开本站再绑定。"),
     disabled: t("这个账号已被停用"),
     denied: t("身份提供方拒绝了这次登录"),
   };

@@ -26,8 +26,9 @@ export function AccountPane({ sec, user, avatar, recent, onChanged }: { sec: Acc
   if (err) return <div className="note crit" role="alert"><CircleAlert /><span>{err}</span></div>;
   if (!me) return <section className="glass"><Empty /></section>;
   const linkErr = new URLSearchParams(location.search).get("login_error"); // 绑定单点登录没成功，服务器跳回来时带着原因
+  const at = bindElsewhere(me);
   if (sec === "security") return <>
-    {linkErr && <div className="note crit" role="alert"><CircleAlert /><span>{loginErrorText(linkErr, t)}</span></div>}
+    {linkErr && <div className="note crit" role="alert"><CircleAlert /><span>{loginErrorText(linkErr, t)}{linkErr === "other_address" && at && <> <a style={{ textDecoration: "underline", overflowWrap: "anywhere" }} href={at + "/@settings?s=security"}>{at}</a></>}</span></div>}
     <TotpCard me={me} reload={reload} />
     <PasskeyCard me={me} reload={reload} />
     {(me.providers ?? []).length > 0 && <OidcCard me={me} reload={reload} />}
@@ -529,9 +530,16 @@ function NewMcpToken({ admin, onClose, onCreated }: { admin: boolean; onClose: (
   );
 }
 
+/** 绑定单点登录要换到哪个地址打开；现在就在那里时返回空。地址栏里的才是真的：反向代理改写了 Host 时，服务器会以为是从别处来的。 */
+function bindElsewhere(me: Me): string {
+  return me.oidc_at && new URL(me.oidc_at).host !== location.host ? me.oidc_at : "";
+}
+
 function OidcCard({ me, reload }: { me: Me; reload: () => void }) {
   const t = useT();
   const linked = new Set(me.oidc_links ?? []);
+  const at = bindElsewhere(me);
+  const [moving, setMoving] = useState(false);
   const [unlinking, setUnlinking] = useState<{ id: string; name: string } | null>(null);
   return (
     <section className="glass" aria-labelledby="h-oidc">
@@ -548,14 +556,23 @@ function OidcCard({ me, reload }: { me: Me; reload: () => void }) {
               </> : <>
                 <span className="badge off">{t("未绑定")}</span>
                 <button className="btn sm" onClick={async () => {
+                  if (at) { setMoving(true); return; }
                   // 绑定后就能用那个账号登录，跳过去之前先确认最近验证过身份。
-                  try { await api.ensureSudo(); location.href = api.oidcLinkURL(p.id); } catch (e) { if ((e as { code?: string }).code !== "aborted") toastErr(e); }
+                  try { await api.ensureSudo(); location.href = api.oidcLinkURL(p.id, !!me.oidc_at); } catch (e) { if ((e as { code?: string }).code !== "aborted") toastErr(e); }
                 }}><Link2 />{t("绑定")}</button>
               </>}
             </li>
           ))}
         </ul>
       </div>
+      {moving && (
+        <Modal title={t("换个地址再绑定")} onClose={() => setMoving(false)} foot={<>
+          <button className="btn" onClick={() => setMoving(false)}>{t("取消")}</button>
+          <a className="btn primary" href={at + "/@settings?s=security"}><ExternalLink />{t("去那里绑定")}</a>
+        </>}>
+          <p style={{ overflowWrap: "anywhere" }}>{t("验证完会回到 {at}，现在的地址不是它，在这里绑不成。请从那里打开本站，登录后在“设置 → 登录安全”里绑定。", { at })}</p>
+        </Modal>
+      )}
       {unlinking && (
         <Confirm title={t("解除绑定")} action={t("解绑")} danger onClose={() => setUnlinking(null)}
           onConfirm={async () => { await api.oidcUnlink(unlinking.id); toast(t("已解绑")); reload(); }}>

@@ -33,6 +33,16 @@ func (s *Server) oidcCallback(r *http.Request) string {
 	return origin + oidcCallbackPath
 }
 
+// oidcElsewhere 返回回调会落在哪个地址（协议加主机名）；这次就是从那里打开的，返回空。
+// 反向代理改写了 Host 的，看着总是在别处，所以调用方要留一条能过去的路（here）。
+func (s *Server) oidcElsewhere(r *http.Request) string {
+	o, err := url.Parse(s.oidcCallback(r))
+	if err != nil || strings.EqualFold(o.Host, r.Host) {
+		return ""
+	}
+	return o.Scheme + "://" + o.Host
+}
+
 func safeRedirect(p string) string {
 	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.HasPrefix(p, "/\\") {
 		return "/"
@@ -57,9 +67,9 @@ func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request, _ *auth
 	// 回调一定落在对外地址上。从别的地址（例如局域网地址）打开的，先转到那里再开始，不然 cookie 写在这边，回来时带不上。
 	// 反向代理可能改写了 Host，看着总是不一样，所以只转一次。
 	q := r.URL.Query()
-	if o, err := url.Parse(s.oidcCallback(r)); err == nil && !strings.EqualFold(o.Host, r.Host) && !q.Has("here") {
+	if at := s.oidcElsewhere(r); at != "" && !q.Has("here") {
 		q.Set("here", "1")
-		http.Redirect(w, r, o.Scheme+"://"+o.Host+r.URL.EscapedPath()+"?"+q.Encode(), http.StatusFound)
+		http.Redirect(w, r, at+r.URL.EscapedPath()+"?"+q.Encode(), http.StatusFound)
 		return nil
 	}
 	to, err := s.Auth.OIDCStart(r.Context(), p, s.oidcCallback(r), 0, safeRedirect(q.Get("redirect")), q.Get("remember") == "1")
@@ -75,6 +85,12 @@ func (s *Server) handleOIDCLink(w http.ResponseWriter, r *http.Request, u *auth.
 	p, ok := s.oidcProvider(r.PathValue("id"))
 	if !ok {
 		return &apiError{http.StatusNotFound, "not_found", "没有这个单点登录提供方"}
+	}
+	// 从别的地址（例如局域网地址）打开的一定绑不成：回调落在对外地址上，那里带不上核对用的 cookie，也没有登录着的会话。
+	// 不能像登录那样替他转过去再开始，那边没登录；说明要从哪里打开。页面确认自己就在对外地址上时（反向代理改写了 Host）带着 here。
+	if s.oidcElsewhere(r) != "" && !r.URL.Query().Has("here") {
+		http.Redirect(w, r, "/@settings?s=security&login_error=other_address", http.StatusFound)
+		return nil
 	}
 	// 绑定之后就能用那个账号登录，算敏感操作。页面跳转前会先确认验证过身份，这里再兜一次底。
 	if !sessionOf(r).SudoOK() {
@@ -152,10 +168,14 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, u *auth.User) 
 	for _, p := range s.Settings.OIDC().Providers {
 		providers = append(providers, map[string]string{"id": p.ID, "name": p.Name})
 	}
-	return writeJSON(w, map[string]any{
+	out := map[string]any{
 		"user": u, "totp": s.Auth.HasTOTP(u.ID), "recovery_left": s.Auth.RecoveryLeft(u.ID),
 		"passkeys": pks, "app_passwords": apps, "oidc_links": s.Auth.OIDCLinks(u.ID), "providers": providers,
-	})
+	}
+	if at := s.oidcElsewhere(r); at != "" {
+		out["oidc_at"] = at
+	}
+	return writeJSON(w, out)
 }
 
 func sessionToken(r *http.Request) string {
