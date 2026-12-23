@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/tsienwan/lumibox/internal/access"
 	"github.com/tsienwan/lumibox/internal/auth"
+	"github.com/tsienwan/lumibox/internal/share"
 	"github.com/tsienwan/lumibox/internal/task"
 )
 
@@ -252,5 +254,89 @@ func TestMoveNeedsRead(t *testing.T) {
 	}
 	if fs := move("/甲/相册", "/甲/公共"); len(fs) != 1 || fs[0].Path != "/甲/相册/禁" || !g.exists("/甲/公共/相册/能看.txt") || g.exists("/甲/公共/相册/禁/x.txt") || !g.exists("/甲/相册/禁/x.txt") {
 		t.Errorf("应该只留下不能读的那部分：%v", fs)
+	}
+}
+
+// token 给 u 建一个限定在 paths 里的 API 令牌，返回两种用法：调 HTTP 接口，调 MCP 工具（出错时 isErr 为真）。
+func (g *gwEnv) token(u *auth.User, readOnly bool, paths ...string) (api func(method, p string) (int, string), tool func(name string, args any) (isErr bool, text string)) {
+	g.t.Helper()
+	tok, _, err := g.auth.CreateMCPToken(u, auth.MCPTokenInput{Name: strings.Join(paths, "、"), Paths: paths, ReadOnly: readOnly})
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	send := func(method, p, body string) (int, string) {
+		g.t.Helper()
+		req, _ := http.NewRequest(method, g.ts.URL+p, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			g.t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}
+	api = func(method, p string) (int, string) { return send(method, "/api/v1"+p, "") }
+	tool = func(name string, args any) (bool, string) {
+		g.t.Helper()
+		body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}})
+		_, raw := send("POST", "/mcp", string(body))
+		var out struct {
+			Error  *struct{ Message string }
+			Result struct {
+				IsError bool
+				Content []struct{ Text string }
+			}
+		}
+		if err := json.Unmarshal([]byte(raw), &out); err != nil {
+			g.t.Fatalf("%s：%v %s", name, err, raw)
+		}
+		if out.Error != nil {
+			return true, out.Error.Message
+		}
+		return out.Result.IsError, out.Result.Content[0].Text
+	}
+	return api, tool
+}
+
+// 限定了目录的令牌，经 MCP 也看不到、删不掉范围外的分享。
+func TestMCPSharesInScope(t *testing.T) {
+	g := newGW(t)
+	g.put("/甲", "说明.txt", "in")
+	g.put("/乙", "账本.txt", "out")
+	create := func(paths ...string) string {
+		t.Helper()
+		sh, err := g.shares.Create(g.admin.ID, share.Input{Paths: paths, AllowDownload: true}, auth.HashPassword)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sh.ID
+	}
+	in, out, both := create("/甲/说明.txt"), create("/乙/账本.txt"), create("/甲/说明.txt", "/乙/账本.txt")
+	_, ro := g.token(g.admin, true, "/甲")
+	_, rw := g.token(g.admin, false, "/甲")
+	_, all := g.token(g.admin, false, "/")
+
+	if isErr, text := ro("list_shares", map[string]any{}); isErr || !strings.Contains(text, in) || strings.Contains(text, out) || strings.Contains(text, both) || strings.Contains(text, "账本") {
+		t.Errorf("只该列出范围里的分享：%s", text)
+	}
+	for _, id := range []string{out, both} {
+		if isErr, text := rw("delete_share", map[string]any{"id": id}); !isErr || !strings.Contains(text, "不存在") {
+			t.Errorf("范围外的分享不该删得掉：%s", text)
+		}
+		if _, err := g.shares.Get(id); err != nil {
+			t.Error("范围外的分享被删了")
+		}
+	}
+	if isErr, text := rw("delete_share", map[string]any{"id": in}); isErr {
+		t.Errorf("范围里的分享应该删得掉：%s", text)
+	}
+	if isErr, text := all("list_shares", map[string]any{}); isErr || !strings.Contains(text, out) || !strings.Contains(text, both) {
+		t.Errorf("不限目录的令牌应该都看得到：%s", text)
+	}
+	if isErr, text := all("delete_share", map[string]any{"id": out}); isErr {
+		t.Errorf("不限目录的令牌应该删得掉：%s", text)
 	}
 }

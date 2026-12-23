@@ -739,8 +739,12 @@ var mcpTools = map[string]mcpTool{
 			if err != nil {
 				return nil, err
 			}
+			u := c.Limited() // 令牌限定了目录时，范围外的分享当作没有，和 HTTP 接口一样
 			out := []map[string]any{}
 			for _, sh := range list {
+				if !sharesAllowed(u, sh) {
+					continue
+				}
 				paths := []string{}
 				for _, p := range sh.Paths {
 					paths = append(paths, access.Strip(c.User, p))
@@ -799,7 +803,7 @@ var mcpTools = map[string]mcpTool{
 			if err != nil {
 				return nil, err
 			}
-			sh, err := s.ownShare(c.User, a.ID)
+			sh, err := s.ownShare(c.Limited(), a.ID)
 			if err != nil {
 				return nil, err
 			}
