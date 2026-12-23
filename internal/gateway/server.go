@@ -746,7 +746,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, auth.ErrBadLogin), errors.Is(err, auth.ErrBadSetup), errors.Is(err, auth.ErrBadCode), errors.Is(err, auth.ErrTicket),
 		errors.Is(err, auth.ErrVerification), errors.Is(err, auth.ErrCeremony):
 		writeErr(w, http.StatusUnauthorized, "bad_login", err.Error())
-	case errors.Is(err, auth.ErrSetupDone), errors.Is(err, auth.ErrNameTaken), errors.Is(err, meta.ErrPasswords):
+	case errors.Is(err, auth.ErrSetupDone), errors.Is(err, auth.ErrNameTaken), errors.Is(err, meta.ErrPasswords), errors.Is(err, access.ErrTooMany):
 		writeErr(w, http.StatusConflict, "conflict", err.Error())
 	case errors.Is(err, auth.ErrBadName), errors.Is(err, auth.ErrWeakPassword), errors.Is(err, auth.ErrNoPasskey), errors.Is(err, auth.ErrTOTPPending):
 		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())

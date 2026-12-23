@@ -1572,6 +1572,7 @@ export default {
   "没能把目录密码带到新位置，所以没有动它：{err}": "Couldn't carry the folder password over to the new location, so nothing was changed: {err}",
   "没能把授权规则带到新位置，所以没有动它：{err}": "Couldn't carry the permission rules over to the new location, so nothing was changed: {err}",
   "目标里已经有同名的目录，两边要的密码不一样，合到一起就分不清该用哪个了。请先给其中一个改个名字": "There's already a folder with this name there, and the two need different passwords, so they can't be merged. Rename one of them first.",
+  "授权规则太多了，请管理员先删掉不用的": "There are too many permission rules. Ask an administrator to delete the ones that are no longer needed.",
   "目录设置刚刚被改过，请再试一次": "The folder settings were just changed. Please try again.",
   "文件都已移走，但删除源目录失败：{err}": "All files were moved, but deleting the source folder failed: {err}",
   "播放地址无效或已过期，请重新打开视频": "The playback address is invalid or expired. Reopen the video",

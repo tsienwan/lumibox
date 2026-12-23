@@ -171,9 +171,10 @@ func (s *Store) Save(in Meta, hashPwd func(string) (string, error)) error {
 	if in.View != nil && in.View.Value != "list" && in.View.Value != "grid" {
 		return errors.New("视图只能是列表或网格")
 	}
+	old, ok := s.Get(in.Path)
+	var copies []Meta
 	if in.Password != nil {
 		if in.Password.Value == "" {
-			old, ok := s.Get(in.Path)
 			if !ok || old.Password == nil {
 				return errors.New("请填写目录密码")
 			}
@@ -184,18 +185,49 @@ func (s *Store) Save(in Meta, hashPwd func(string) (string, error)) error {
 				return err
 			}
 			in.Password.Value = h
+			if ok && old.Password != nil {
+				copies = s.copies(old)
+			}
 		}
 	}
 	if in.Readme != nil && len(in.Readme.Value) > 64<<10 || in.Header != nil && len(in.Header.Value) > 64<<10 {
 		return errors.New("说明最长 64 KB")
 	}
-	raw, _ := json.Marshal(in)
-	if _, err := s.db.Exec(`INSERT INTO metas(path, version, data, updated_at) VALUES (?, ?, ?, ?)
-		ON CONFLICT(path) DO UPDATE SET version = excluded.version, data = excluded.data, updated_at = excluded.updated_at`,
-		in.Path, version, string(raw), time.Now().Unix()); err != nil {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for i, m := range append(copies, in) {
+		if i < len(copies) {
+			m.Password = &Field[string]{Value: in.Password.Value, Self: m.Password.Self}
+		}
+		raw, _ := json.Marshal(m)
+		if _, err := tx.Exec(`INSERT INTO metas(path, version, data, updated_at) VALUES (?, ?, ?, ?)
+			ON CONFLICT(path) DO UPDATE SET version = excluded.version, data = excluded.data, updated_at = excluded.updated_at`,
+			m.Path, version, string(raw), time.Now().Unix()); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
 		return err
 	}
 	return s.reload()
+}
+
+// copies 找出改名时从 m 复制出来的（或者 m 就是从它复制来的）：路径只差大小写这类写法，密码也是同一个。
+// 换密码时要一起换，不然在不分大小写的存储上，换个写法用旧密码还进得去。哈希带着随机的盐，一样就说明是复制的。
+// 去掉密码时不管它们：分大小写的存储上那可能是另一个目录，跟着去掉就没有限制了。
+func (s *Store) copies(m Meta) []Meta {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []Meta
+	for _, x := range s.locks[fold.Path(m.Path)] {
+		if x.Path != m.Path && x.Password.Value == m.Password.Value {
+			out = append(out, *x)
+		}
+	}
+	return out
 }
 
 // Delete 删除某个路径上的元信息。

@@ -6,9 +6,15 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tsienwan/lumibox/internal/fold"
 	"github.com/tsienwan/lumibox/internal/follow"
 )
+
+// maxCopied 是改名时复制拒绝规则的上限：规则总数超过它就不再复制，也不让改名。
+// 规则写的和目录实际的只差大小写时，每次改名都会多一条，不设上限的话，能改名的人可以让规则表一直变长，列目录跟着变慢。
+const maxCopied = 1000
+
+// ErrTooMany 表示规则太多，不能再复制。
+var ErrTooMany = errors.New("授权规则太多了，请管理员先删掉不用的")
 
 // Carry 让授权规则跟着改名、移动走：先把拒绝规则复制到新位置，两边都有；文件动完之后调用返回的函数。
 // 允许规则只在改名时跟着走（见 follow.Move.Renamed），而且要等做完了才改。没有规则要带走时返回的函数为空。
@@ -40,6 +46,8 @@ func (e *Engine) Carry(mv follow.Move) (func(follow.Result) error, error) {
 		move = append(move, rule{id: r.ID, old: old, new: np, twin: slices.ContainsFunc(still, func(x Rule) bool { return same(x, r) })})
 	}
 	// 新位置上已经有一样的，或者这一次已经带过去一条一样的，就不再复制：不然来回改名一次就多一条。
+	// 只看路径写得一模一样的：只差大小写的那一条可能是旁边另一个目录的，它改名时会带着规则走，这里就没有限制了。
+	copies := 0
 	for _, r := range still {
 		np, ok := mv.NewFolded(r.Path)
 		if !ok || r.Effect == "allow" {
@@ -49,6 +57,9 @@ func (e *Engine) Carry(mv follow.Move) (func(follow.Result) error, error) {
 		r.Path = np
 		if slices.ContainsFunc(slices.Concat(still, there), func(x Rule) bool { return same(x, r) }) {
 			continue
+		}
+		if copies++; len(all)+copies > maxCopied {
+			return nil, ErrTooMany
 		}
 		there = append(there, r)
 		move = append(move, rule{id: r.ID, old: old, new: np, stay: true})
@@ -110,10 +121,9 @@ func (e *Engine) Carry(mv follow.Move) (func(follow.Result) error, error) {
 	}, nil
 }
 
-// same 报告两条规则管的地方和内容是不是一样。拒绝规则只差大小写这类写法时管的是同一处（见 fold），允许规则要原样一样。
+// same 报告两条规则是不是写在同一个路径上，内容也一样。
 func same(a, b Rule) bool {
-	at := a.Path == b.Path || a.Effect != "allow" && fold.Path(a.Path) == fold.Path(b.Path)
-	return at && a.Effect == b.Effect && a.SubjectKind == b.SubjectKind && a.SubjectID == b.SubjectID && sameActions(a, b)
+	return a.Path == b.Path && a.Effect == b.Effect && a.SubjectKind == b.SubjectKind && a.SubjectID == b.SubjectID && sameActions(a, b)
 }
 
 func sameActions(a, b Rule) bool {

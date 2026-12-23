@@ -612,7 +612,7 @@ func TestRoundTripKeepsLimits(t *testing.T) {
 		slices.Sort(out)
 		return strings.Join(out, "，")
 	}
-	before, admin := state(), g.login("admin")
+	admin, before := g.login("admin"), ""
 	for i := range 5 {
 		g.rename(admin, "/云/照片/private", "Open")
 		g.wantLocked("bob", "/云/照片/Open", "old-pass-1")
@@ -622,7 +622,9 @@ func TestRoundTripKeepsLimits(t *testing.T) {
 		g.rename(admin, "/云/照片/Open", "private")
 		g.rename(admin, "/甲/secret", "临时")
 		g.rename(admin, "/甲/临时", "secret")
-		if got := state(); got != before {
+		if i == 0 {
+			before = state() // 目录自己多了一份，之后不再增加
+		} else if got := state(); got != before {
 			t.Fatalf("第 %d 个来回之后变成了：%s\n原来是：%s", i+1, got, before)
 		}
 	}
@@ -635,6 +637,39 @@ func TestRoundTripKeepsLimits(t *testing.T) {
 	}{{"old-pass-1", 403}, {"new-pass-2", 200}} {
 		if code, out := c.do("POST", "/api/v1/fs/unlock", map[string]string{"path": "/云/照片/private", "password": x.pwd}); code != x.code {
 			t.Errorf("输 %s 应该是 %d：%d %v", x.pwd, x.code, code, out)
+		}
+	}
+}
+
+// 借一个只差写法的目录来回改名，不能把旁边目录自己的规则、密码弄丢。
+func TestSwapNamesKeepsLimits(t *testing.T) {
+	for _, c := range []struct{ name, own, near string }{{"大小写", "secret", "Secret"}, {"结尾的点", "私密", "私密."}} {
+		for _, lock := range []bool{false, true} {
+			t.Run(c.name+map[bool]string{false: "，规则", true: "，密码"}[lock], func(t *testing.T) {
+				g := newGW(t)
+				g.dirs("/甲/" + c.own)
+				g.put("/甲/"+c.own, "a.txt", "X")
+				bob, who := g.user("bob", "/"), "bob"
+				g.rule("/甲", "allow", access.List, access.Read, access.Write, access.Rename)
+				if lock {
+					g.lock("/甲/"+c.own, "pass-word-1")
+					who = "admin" // 不知道密码的人改不了它的名字
+				} else {
+					g.rule("/甲/"+c.own, "deny", access.Read, access.List)
+				}
+				h := g.login(who)
+				if code, out := h.do("POST", "/api/v1/fs/mkdir", map[string]string{"path": "/甲", "name": c.near}); code != 200 {
+					t.Fatalf("新建目录：%d %v", code, out)
+				}
+				for _, x := range [][2]string{{c.near, "t"}, {c.own, "u"}, {"t", c.near}, {"u", c.own}, {c.near, "x"}} {
+					g.rename(h, "/甲/"+x[0], x[1])
+				}
+				if lock {
+					g.wantLocked("bob", "/甲/"+c.own, "pass-word-1")
+				} else if g.acc.Decide(bob, "/甲/"+c.own+"/a.txt", access.Read) == nil {
+					t.Error("自己的禁止规则丢了")
+				}
+			})
 		}
 	}
 }

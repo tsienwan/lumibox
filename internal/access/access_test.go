@@ -1,6 +1,9 @@
 package access
 
 import (
+	"database/sql"
+	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -312,7 +315,7 @@ func TestCarryFoldsCase(t *testing.T) {
 			t.Errorf("结果 %v：%s\n应为 %s", c.res, got, c.want)
 		}
 	}
-	// 改回去：新位置那里已经有只差大小写、内容一样的，不再添一条；写法不同、内容也不同的要带上。
+	// 改回去：目录自己带着的跟着走，不能因为旁边有只差大小写的一样的规则就省掉。
 	settle, err := e.Carry(follow.Move{From: "/a/x", To: "/a/big"})
 	if err != nil || settle == nil {
 		t.Fatal(err)
@@ -320,8 +323,19 @@ func TestCarryFoldsCase(t *testing.T) {
 	if err := settle(follow.Done); err != nil {
 		t.Fatal(err)
 	}
-	if got := paths(); got != "allow /a/Big，deny /a/Big，deny /a/Big/Sub，deny /a/big/own" {
-		t.Errorf("改回去之后应该和原来一样：%s", got)
+	if got := paths(); got != stay+"deny /a/big，deny /a/big/Sub，deny /a/big/own" {
+		t.Errorf("改回去之后目录自己要有一份：%s", got)
+	}
+	// 之后再来回改，不再增加。
+	for range 3 {
+		for _, mv := range []follow.Move{{From: "/a/big", To: "/a/x"}, {From: "/a/x", To: "/a/big"}} {
+			if settle, err = e.Carry(mv); err != nil || settle == nil || settle(follow.Done) != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if got := paths(); got != stay+"deny /a/big，deny /a/big/Sub，deny /a/big/own" {
+		t.Errorf("来回改名越改越多：%s", got)
 	}
 	if _, err := e.SaveRule(Rule{SubjectKind: SubjectEveryone, Path: "/a/y", Effect: "deny", Actions: []Action{Read, List}}); err != nil {
 		t.Fatal(err)
@@ -329,7 +343,7 @@ func TestCarryFoldsCase(t *testing.T) {
 	if settle, err = e.Carry(follow.Move{From: "/a/y", To: "/a/big"}); err != nil || settle == nil || settle(follow.Done) != nil {
 		t.Fatal(err)
 	}
-	if got := paths(); got != "allow /a/Big，deny /a/Big，deny /a/Big/Sub，deny /a/big，deny /a/big/own" {
+	if got := paths(); got != stay+"deny /a/big，deny /a/big，deny /a/big/Sub，deny /a/big/own" {
 		t.Errorf("限制的内容不一样，两条都要在：%s", got)
 	}
 	// 只是换个大小写写法：不用再复制一份。
@@ -345,6 +359,33 @@ func TestCarryFoldsCase(t *testing.T) {
 	}
 	if got := strings.Count(paths()+"，", "deny /a/z，"); got != 2 { // 内容有两种
 		t.Errorf("应该只带两条：%s", paths())
+	}
+}
+
+// 规则太多时不再复制；没有要复制的照常能改名。
+func TestCarryTooMany(t *testing.T) {
+	e, _ := newEngine(t)
+	if err := e.write(func(tx *sql.Tx) error {
+		for i := range maxCopied - 1 {
+			if _, err := tx.Exec(`INSERT INTO rules(subject_kind, subject_id, path, actions, effect, created_at) VALUES ('everyone', 0, ?, 'read', 'deny', 0)`, fmt.Sprintf("/a/Big%d", i)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []error{nil, ErrTooMany} { // 第一次正好到上限
+		settle, err := e.Carry(follow.Move{From: "/a/big1", To: fmt.Sprintf("/a/x%d", i)})
+		if !errors.Is(err, want) || want == nil && (settle == nil || settle(follow.Done) != nil) {
+			t.Fatalf("第 %d 次：%v", i+1, err)
+		}
+	}
+	if settle, err := e.Carry(follow.Move{From: "/a/Big2", To: "/a/y"}); err != nil || settle == nil || settle(follow.Done) != nil {
+		t.Fatalf("自己的规则跟着走，不受上限影响：%v", err)
+	}
+	if n := len(e.Rules()); n != maxCopied {
+		t.Errorf("应该有 %d 条：%d", maxCopied, n)
 	}
 }
 
