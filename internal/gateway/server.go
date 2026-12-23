@@ -446,7 +446,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "same-origin")
 	h.Set("Cross-Origin-Opener-Policy", "same-origin")
-	if !isFilePath(r.URL.Path) {
+	if isFilePath(r.URL.Path) {
+		// 先按最严的来，处理函数再按自己发的内容放宽：以后加的文件地址忘了设，也不会让用户的网页在本站身份下运行。
+		h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	} else {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Content-Security-Policy", pageCSP)
 	}

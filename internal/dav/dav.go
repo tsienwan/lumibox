@@ -55,6 +55,12 @@ const credKey ctxKey = 1
 // ServeHTTP 认证后交给 x/net/webdav。
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.once.Do(func() { s.locks = webdav.NewMemLS() })
+	// 浏览器也能直接打开这里的地址（账号和应用密码可以写在链接里），而且和网页是同一个域名：用户传上来的网页文件在这里打开，
+	// 脚本就能用正在看的人的登录身份。所以一律放进沙箱、只下载不打开。WebDAV 客户端不看这几个头。
+	h := w.Header()
+	h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "SAMEORIGIN")
 	// 应用密码走 Basic 认证，每个请求都带着；明文连接上会被人截获，文件内容也会被看到和改掉。
 	// 所以只在加密连接上提供 WebDAV，并且在要密码之前就拒绝，免得客户端弹框让人把密码填进明文连接。
 	if !httpsec.Encrypted(r) {
@@ -79,6 +85,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := &fsys{s: s, cred: cred, ip: s.ClientIP(r), inside: r.Method == "COPY"}
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		// 确实是文件时才加：报错的文字还是直接显示。
+		f.opened = func() { h.Set("Content-Disposition", "attachment") }
+	}
 	if r.Method == "MOVE" || r.Method == "COPY" {
 		if to, same, err := f.onlyCase(r); err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
@@ -90,8 +100,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.recase = to
 		}
 	}
-	h := &webdav.Handler{Prefix: Prefix, FileSystem: f, LockSystem: s.locks}
-	h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), credKey, cred)))
+	srv := &webdav.Handler{Prefix: Prefix, FileSystem: f, LockSystem: s.locks}
+	srv.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), credKey, cred)))
 }
 
 type fsys struct {
@@ -103,6 +113,8 @@ type fsys struct {
 	// recase 是这次移动的目标，它和源是同一个东西，只换大小写写法。x/net/webdav 覆盖时会先删掉目标，那就把自己删了，
 	// 所以让它以为目标不存在。
 	recase string
+	// opened 在打开一个文件来读时调用，可以为空。
+	opened func()
 }
 
 // onlyCase 报告移动、复制的目标是不是就是源自己的另一种大小写写法，返回目标的全局路径。
@@ -305,6 +317,9 @@ func (f *fsys) OpenFile(ctx context.Context, name string, flag int, _ os.FileMod
 	}
 	if _, err := f.global(name, access.Read); err != nil {
 		return nil, err
+	}
+	if f.opened != nil {
+		f.opened()
 	}
 	return &file{ctx: ctx, f: f, g: g, it: it}, nil
 }
