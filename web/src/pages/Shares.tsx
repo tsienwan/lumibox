@@ -112,7 +112,7 @@ function SentShares({ all }: { all: boolean }) {
       </section>
       {opened && <ShareDetails share={opened} status={status(opened)} onClose={() => setOpened(null)} onEdit={() => { setEditing(opened); setOpened(null); }} />}
       {qr && <QRDialog link={shareLink(qr.id)} name={baseName(qr.paths[0]) || qr.id} locked={qr.has_password} onClose={() => setQR(null)} />}
-      {editing && <ShareDialog paths={editing.paths} share={editing} onClose={() => setEditing(null)} onSaved={() => { toast(t("已保存")); reload(); }} />}
+      {editing && <ShareDialog paths={editing.paths} share={editing} all={all} onClose={() => setEditing(null)} onSaved={() => { toast(t("已保存")); reload(); }} />}
       {deleting && (
         <Confirm title={t("删除分享")} action={t("删除")} danger onClose={() => setDeleting(null)}
           onConfirm={async () => { await api.deleteShare(deleting.id); toast(t("已删除分享")); reload(); }}>

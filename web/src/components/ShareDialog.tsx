@@ -6,7 +6,8 @@ import { baseName } from "../paths";
 import { LinkDone, useExpiryField, usePasswordField } from "./LinkFields";
 import { Modal, SwitchRow, toastErr } from "./ui";
 
-export function ShareDialog({ paths, share, onClose, onSaved }: { paths: string[]; share?: Share; onClose: () => void; onSaved?: (s: Share) => void }) {
+/** all：在“全部”里打开的，路径从整个网盘算起。 */
+export function ShareDialog({ paths, share, all = false, onClose, onSaved }: { paths: string[]; share?: Share; all?: boolean; onClose: () => void; onSaved?: (s: Share) => void }) {
   const t = useT();
   const editing = !!share;
   const pwd = usePasswordField(editing, !!share?.has_password);
@@ -30,7 +31,7 @@ export function ShareDialog({ paths, share, onClose, onSaved }: { paths: string[
       ...(!editing && customId.trim() ? { id: customId.trim() } : {}),
     };
     try {
-      const s = editing ? await api.updateShare(share!.id, input) : await api.createShare(input);
+      const s = editing ? await api.updateShare(share!.id, input, all) : await api.createShare(input);
       onSaved?.(s);
       if (editing) onClose();
       else setDone({ share: s, password: pwd.value ?? "" });

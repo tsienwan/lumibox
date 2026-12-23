@@ -499,10 +499,10 @@ export const api = {
   // ---- 分享 ----
   shares: (all = false) => call<Share[] | null>("GET", V + "/shares" + (all ? "?all=1" : "")),
   createShare: (s: ShareInput) => call<Share>("POST", V + "/shares", s),
-  updateShare: (id: string, s: ShareInput) => call<Share>("PUT", V + "/shares/" + encodeURIComponent(id), s),
+  updateShare: (id: string, s: ShareInput, all = false) => call<Share>("PUT", V + "/shares/" + encodeURIComponent(id) + (all ? "?all=1" : ""), s),
   shareVisits: (id: string) => call<ShareVisits>("GET", V + "/shares/" + encodeURIComponent(id) + "/visits"),
   receiveLinks: (all = false) => call<{ items: ReceiveLink[] }>("GET", V + "/receive-links" + (all ? "?all=1" : "")),
-  saveReceive: (id: string, v: ReceiveInput) => call<ReceiveLink>(id ? "PUT" : "POST", V + "/receive-links" + (id ? "/" + encodeURIComponent(id) : ""), v),
+  saveReceive: (id: string, v: ReceiveInput, all = false) => call<ReceiveLink>(id ? "PUT" : "POST", V + "/receive-links" + (id ? "/" + encodeURIComponent(id) : "") + (all ? "?all=1" : ""), v),
   deleteReceive: (id: string) => call<unknown>("DELETE", V + "/receive-links/" + encodeURIComponent(id)),
   publicReceive: (id: string) => call<PublicReceive>("GET", V + "/r/" + encodeURIComponent(id)),
   unlockReceive: (id: string, password: string) => call<unknown>("POST", V + "/r/" + encodeURIComponent(id) + "/unlock", { password }),

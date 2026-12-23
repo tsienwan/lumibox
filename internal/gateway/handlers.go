@@ -186,6 +186,39 @@ func (s *Server) userPath(u *auth.User, p string, act access.Action) (string, er
 	return g, s.Access.Decide(u, g, act)
 }
 
+// globalPath 判定一个从整个网盘算起的路径。在不在用户的根目录里也由 access.Decide 判定。
+func (s *Server) globalPath(u *auth.User, p string, act access.Action) (string, error) {
+	g, err := access.Join(&auth.User{Root: "/"}, p)
+	if err != nil {
+		return "", err
+	}
+	g = vfs.Clean(g)
+	return g, s.Access.Decide(u, g, act)
+}
+
+// ---- 分享和收文件链接的路径 ----
+
+// viewAll 报告管理员是不是在看所有人的（all=1）。这时路径从整个网盘算起，列出来和存回去都一样：
+// 别人的目录不一定在他的根目录里，换不成他平时看到的路径。
+func viewAll(r *http.Request, u *auth.User) bool {
+	return u.IsAdmin() && r.URL.Query().Get("all") == "1"
+}
+
+// linkPath 把请求里的路径换成全局路径并判定权限，和 shownPath 相反：给出去的能原样交回来。
+func (s *Server) linkPath(r *http.Request, u *auth.User, p string, act access.Action) (string, error) {
+	if viewAll(r, u) {
+		return s.globalPath(u, p, act)
+	}
+	return s.userPath(u, p, act)
+}
+
+func shownPath(r *http.Request, u *auth.User, g string) string {
+	if viewAll(r, u) {
+		return g
+	}
+	return access.Strip(u, g)
+}
+
 // pwCookieName 按密码的哈希起名（每次设密码都不一样），不按路径：目录改了名，解锁过的不用再输一次。
 func pwCookieName(hash string) string {
 	h := sha256.Sum256([]byte(hash))

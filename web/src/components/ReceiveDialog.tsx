@@ -23,7 +23,8 @@ const extPresets = (t: ReturnType<typeof useT>): Preset[] => [
   { label: t("压缩包"), items: ["zip", "rar", "7z", "tar", "gz"] },
 ];
 
-export function ReceiveDialog({ path = "", link, onClose, onSaved }: { path?: string; link?: ReceiveLink; onClose: () => void; onSaved?: () => void }) {
+/** all：在“全部”里打开的，路径从整个网盘算起。 */
+export function ReceiveDialog({ path = "", link, all = false, onClose, onSaved }: { path?: string; link?: ReceiveLink; all?: boolean; onClose: () => void; onSaved?: () => void }) {
   const t = useT();
   const [dir, setDir] = useState(link?.path ?? path);
   const [title, setTitle] = useState(link?.title ?? "");
@@ -46,7 +47,7 @@ export function ReceiveDialog({ path = "", link, onClose, onSaved }: { path?: st
       exts: splitExts(exts),
     };
     try {
-      const l = await api.saveReceive(link?.id ?? "", input);
+      const l = await api.saveReceive(link?.id ?? "", input, all);
       onSaved?.();
       if (link) { toast(t("已保存")); onClose(); } else setDone({ link: receiveLink(l.id), password: pwd.value ?? "", name: l.title || baseName(l.path) || l.id });
     } catch (e) { toastErr(e); } finally { setBusy(false); }
@@ -66,7 +67,7 @@ export function ReceiveDialog({ path = "", link, onClose, onSaved }: { path?: st
       <button className="btn primary" disabled={busy || bad} onClick={submit}>{link ? t("保存") : t("创建链接")}</button>
     }>
       <form className="form-grid" onSubmit={(e) => { e.preventDefault(); if (!busy && !bad) submit(); }}>
-        <DirField id="rv-dir" label={t("存到")} value={dir} onChange={setDir} required hint={t("别人只能往里传，看不到里面有什么。同名的会自动改名，不会覆盖。")} />
+        <DirField id="rv-dir" label={t("存到")} value={dir} onChange={setDir} required global={all} hint={t("别人只能往里传，看不到里面有什么。同名的会自动改名，不会覆盖。")} />
         <div className="field full">
           <label htmlFor="rv-title">{t("标题")}</label>
           <input id="rv-title" className="input" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={100} placeholder={t("上传的人会看到，例如：聚会照片")} />

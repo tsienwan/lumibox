@@ -63,7 +63,7 @@ export function ReceiveLinks({ all, creating, onCreated }: { all: boolean; creat
         )}
       </section>
       {qr && <QRDialog link={receiveLink(qr.id)} name={qr.title || baseName(qr.path) || qr.id} locked={qr.has_password} onClose={() => setQR(null)} />}
-      {(creating || editing) && <ReceiveDialog key={editing?.id} link={editing ?? undefined} onSaved={reload} onClose={() => { setEditing(null); onCreated(); }} />}
+      {(creating || editing) && <ReceiveDialog key={editing?.id} link={editing ?? undefined} all={all} onSaved={reload} onClose={() => { setEditing(null); onCreated(); }} />}
       {deleting && (
         <Confirm title={t("删除收文件链接")} action={t("删除")} danger onClose={() => setDeleting(null)}
           onConfirm={async () => { await api.deleteReceive(deleting.id); toast(t("已删除")); reload(); }}>

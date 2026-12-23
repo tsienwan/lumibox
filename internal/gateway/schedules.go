@@ -335,11 +335,8 @@ func (s *Server) scheduleParams(r *http.Request, u *auth.User, kind string, raw 
 		if !strings.HasPrefix(p, "/") {
 			return "", badRequest("请选择目录")
 		}
-		g, err := access.Join(&auth.User{Root: "/"}, p)
+		g, err := s.globalPath(u, p, act)
 		if err != nil {
-			return "", err
-		}
-		if err := s.Access.Decide(u, g, act); err != nil {
 			return "", err
 		}
 		if err := s.checkPassword(r, u, g); err != nil {

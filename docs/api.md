@@ -169,18 +169,18 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/shares?all=1` | **令牌**。自己的分享（管理员加 `all=1`）：`[{id,creator,paths,has_password,expires_at,max_access,accessed,allow_download,allow_preview,proxy,remark,disabled,created_at,valid}]` |
+| GET | `/shares?all=1` | **令牌**。自己的分享（管理员加 `all=1` 看全部，这时 `paths` 从整个网盘算起，不加时从自己的根目录算起）：`[{id,creator,paths,has_password,expires_at,max_access,accessed,allow_download,allow_preview,proxy,remark,disabled,created_at,valid}]` |
 | POST | `/shares` | **令牌**。`{id?, paths, password?, expires_at, max_access, allow_download, allow_preview, proxy, remark}` → 分享；`password` 不传或为 null 表示不设 |
 | GET | `/shares/{id}/visits` | **令牌**。访问记录，只有创建的人和管理员能看 → `{items:[{at,ip,from,action,path}], days:[{day,visits,downloads}], today, keep}`；`from` 是 self（本机）、lan（局域网）、wan（外网），`action` 是 open、view、download，`path` 是分享内的路径；`days` 只有有人来过的日子，`keep` 是保留天数（0 表示不清理） |
-| PUT | `/shares/{id}` | **令牌**。同上；`password` 为 null 表示不修改，空字符串表示去掉 |
+| PUT | `/shares/{id}?all=1` | **令牌**。同上；`password` 为 null 表示不修改，空字符串表示去掉。`all=1` 和列表里的一样：把“全部”里看到的存回去时要加上 |
 | DELETE | `/shares/{id}` | **令牌**。|
 | GET | `/s/{id}` | 公开：`{id, has_password, unlocked, expires_at, allow_download, allow_preview, creator, title}`，失效时 404 |
 | POST | `/s/{id}/unlock` | 公开：`{password}` |
 | GET | `/s/{id}/list?path=` | 公开：`{path, items, readme}`，`items` 同文件列表，没有 `sign` |
 | GET | `/s/{id}/photo?path=` | 公开：分享里一张照片的拍摄信息，同 `/fs/photo`，没有坐标 |
-| GET | `/receive-links?all=1` | 自己的收文件链接（管理员加 `all=1` 看全部）：`{items:[{id, creator, path, title, has_password, expires_at, max_size, max_files, max_total, exts, files, bytes, last_at, disabled, created_at, valid, full}]}`。大小是字节数，0 表示不限；`files` 和 `bytes` 是一共收了多少 |
+| GET | `/receive-links?all=1` | 自己的收文件链接（管理员加 `all=1` 看全部，这时 `path` 从整个网盘算起）：`{items:[{id, creator, path, title, has_password, expires_at, max_size, max_files, max_total, exts, files, bytes, last_at, disabled, created_at, valid, full}]}`。大小是字节数，0 表示不限；`files` 和 `bytes` 是一共收了多少 |
 | POST | `/receive-links` | `{path, title, password?, expires_at, max_size, max_files, max_total, exts, disabled}`；需要这个目录的分享和写入权限 |
-| PUT / DELETE | `/receive-links/{id}` | 修改（`password` 为 null 表示不改，空字符串表示去掉）或删除 |
+| PUT / DELETE | `/receive-links/{id}?all=1` | 修改（`password` 为 null 表示不改，空字符串表示去掉）或删除。`all=1` 和列表里的一样：把“全部”里看到的存回去时要加上 |
 | GET | `/r/{id}` | 公开：`{title, has_password, unlocked, creator, expires_at, max_size, exts, full, left_files?, left_bytes?}`，没输密码时只有前三项；失效时 404 |
 | POST | `/r/{id}/unlock` | 公开：`{password}` |
 | POST | `/r/{id}/uploads` | 公开：`{name, size, mtime, visitor}` → `{id, chunk_size, received}`。`visitor` 是浏览器自己生成的随机串（16～64 个字符），相同的才能接着传；`bad_type`、`too_large`、`full`、`rate_limited` 表示不收的原因 |

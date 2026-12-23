@@ -38,8 +38,10 @@ type receiveView struct {
 	Full  bool `json:"full"`
 }
 
-func (s *Server) viewReceive(l *receive.Link) receiveView {
-	return receiveView{l, l.Open() && s.receiveCreator(l) != nil, l.Full()}
+func (s *Server) viewReceive(r *http.Request, u *auth.User, l *receive.Link) receiveView {
+	v := receiveView{l, l.Open() && s.receiveCreator(l) != nil, l.Full()}
+	l.Path = shownPath(r, u, l.Path) // 上面要按全局路径看权限，最后才换
+	return v
 }
 
 // receiveCreator 返回链接的创建者；不在了、被停用，或者对这个目录没了分享或写入权限时返回 nil。
@@ -53,7 +55,7 @@ func (s *Server) receiveCreator(l *receive.Link) *auth.User {
 
 func (s *Server) handleReceiveLinks(w http.ResponseWriter, r *http.Request, u *auth.User) error {
 	creator := u.ID
-	if u.IsAdmin() && r.URL.Query().Get("all") == "1" {
+	if viewAll(r, u) {
 		creator = 0
 	}
 	list, err := s.Receive.List(creator)
@@ -62,11 +64,7 @@ func (s *Server) handleReceiveLinks(w http.ResponseWriter, r *http.Request, u *a
 	}
 	out := []receiveView{}
 	for _, l := range list {
-		v := s.viewReceive(l)
-		if creator != 0 {
-			l.Path = access.Strip(u, l.Path)
-		}
-		out = append(out, v)
+		out = append(out, s.viewReceive(r, u, l))
 	}
 	return writeJSON(w, map[string]any{"items": out})
 }
@@ -79,7 +77,7 @@ func (s *Server) receiveInput(r *http.Request, u *auth.User) (receive.Input, err
 	if strings.TrimSpace(in.Path) == "" {
 		return in, badRequest("请选择目录")
 	}
-	g, err := s.userPath(u, in.Path, access.Write)
+	g, err := s.linkPath(r, u, in.Path, access.Write)
 	if err != nil {
 		return in, err
 	}
@@ -109,7 +107,7 @@ func (s *Server) handleReceiveCreate(w http.ResponseWriter, r *http.Request, u *
 		return err
 	}
 	note(r).Targets = []string{l.Path} // 编号就是链接，不记
-	return writeJSON(w, s.viewReceive(l))
+	return writeJSON(w, s.viewReceive(r, u, l))
 }
 
 func (s *Server) ownReceive(r *http.Request, u *auth.User) (*receive.Link, error) {
@@ -136,7 +134,7 @@ func (s *Server) handleReceiveUpdate(w http.ResponseWriter, r *http.Request, u *
 		return err
 	}
 	note(r).Targets = []string{l.Path}
-	return writeJSON(w, s.viewReceive(l))
+	return writeJSON(w, s.viewReceive(r, u, l))
 }
 
 func (s *Server) handleReceiveDelete(w http.ResponseWriter, r *http.Request, u *auth.User) error {

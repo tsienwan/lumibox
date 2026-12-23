@@ -19,6 +19,16 @@ type shareView struct {
 	Valid bool `json:"valid"`
 }
 
+func (s *Server) viewShare(r *http.Request, u *auth.User, sh *share.Share) shareView {
+	v := shareView{sh, s.shareUsable(sh)} // 先按全局路径看权限，再换成给他看的
+	shown := make([]string, len(sh.Paths))
+	for i, p := range sh.Paths {
+		shown[i] = shownPath(r, u, p)
+	}
+	sh.Paths = shown
+	return v
+}
+
 // shareUsable 校验分享现在能不能用：分享本身有效、创建者还在且有分享权限、每个路径创建者仍然能读。
 func (s *Server) shareUsable(sh *share.Share) bool {
 	return sh.Valid() && s.shareCreator(sh) != nil
@@ -54,7 +64,7 @@ func (s *Server) shareResolve(sh *share.Share, rel string) (string, error) {
 
 func (s *Server) handleShares(w http.ResponseWriter, r *http.Request, u *auth.User) error {
 	creator := u.ID
-	if u.IsAdmin() && r.URL.Query().Get("all") == "1" {
+	if viewAll(r, u) {
 		creator = 0
 	}
 	list, err := s.Shares.List(creator)
@@ -66,12 +76,7 @@ func (s *Server) handleShares(w http.ResponseWriter, r *http.Request, u *auth.Us
 		if !sharesAllowed(u, sh) {
 			continue
 		}
-		for i, p := range sh.Paths {
-			if creator != 0 {
-				sh.Paths[i] = access.Strip(u, p)
-			}
-		}
-		out = append(out, shareView{sh, s.shareUsable(sh)})
+		out = append(out, s.viewShare(r, u, sh))
 	}
 	return writeJSON(w, out)
 }
@@ -86,7 +91,7 @@ func (s *Server) shareInput(r *http.Request, u *auth.User) (share.Input, error) 
 		return in, badRequest("只有管理员可以自定义分享编号")
 	}
 	for i, p := range in.Paths {
-		g, err := s.userPath(u, p, access.Share)
+		g, err := s.linkPath(r, u, p, access.Share)
 		if err != nil {
 			return in, err
 		}
@@ -115,7 +120,7 @@ func (s *Server) handleShareCreate(w http.ResponseWriter, r *http.Request, u *au
 		return err
 	}
 	note(r).Targets = sh.Paths // 编号就是分享链接，不记
-	return writeJSON(w, shareView{sh, s.shareUsable(sh)})
+	return writeJSON(w, s.viewShare(r, u, sh))
 }
 
 func (s *Server) ownShare(u *auth.User, id string) (*share.Share, error) {
@@ -152,7 +157,7 @@ func (s *Server) handleShareUpdate(w http.ResponseWriter, r *http.Request, u *au
 		return err
 	}
 	note(r).Targets = sh.Paths
-	return writeJSON(w, shareView{sh, s.shareUsable(sh)})
+	return writeJSON(w, s.viewShare(r, u, sh))
 }
 
 func (s *Server) handleShareDelete(w http.ResponseWriter, r *http.Request, u *auth.User) error {
