@@ -51,6 +51,27 @@ func init() {
 		}
 		return d.IOReadCloser(), nil
 	})
+	sevenzip.RegisterDecompressor([]byte(plain7), func(_ []byte, _ uint64, in []io.ReadCloser) (io.ReadCloser, error) {
+		if len(in) != 1 {
+			return nil, errHead7
+		}
+		return full7{in[0]}, nil
+	})
+}
+
+// plain7 是自己定的一种算法编号：原样存着，每次都读满。
+// 核对过的目录用它包一层再交给库，因为库读目录时有两处（算法的编号和参数）一次没读满就当作坏了，
+// 而它给没包过的目录和“只存储”垫的缓冲，每 4096 字节都会断一次。几百组以上的包（非固实的一个文件就是一组）总会碰上。
+const plain7 = "lumibox"
+
+type full7 struct{ io.ReadCloser }
+
+func (f full7) Read(p []byte) (int, error) {
+	n, err := io.ReadFull(f.ReadCloser, p)
+	if err == io.ErrUnexpectedEOF {
+		err = io.EOF
+	}
+	return n, err
 }
 
 // folder7 是一组数据：解开它要多大的字典，有没有加密。
@@ -135,14 +156,20 @@ func find7z(r io.ReaderAt, size int64) (int64, []byte, error) {
 	}
 }
 
-// join7 把目录接在原来的数据后面，拼成一个完整的 7z。
+// join7 把目录接在原来的数据后面，拼成一个完整的 7z。目录当作压缩过的一段（算法是 plain7），最后面才是说明它在哪里的那几十个字节。
 func join7(body *io.SectionReader, head []byte) (*joined, int64) {
 	le := binary.LittleEndian
-	s := le.AppendUint64(nil, uint64(body.Size()))
-	s = le.AppendUint64(s, uint64(len(head)))
-	s = le.AppendUint32(s, crc32.ChecksumIEEE(head))
+	num := func(b []byte, v int64) []byte { return le.AppendUint64(append(b, 0xFF), uint64(v)) }
+	desc := num([]byte{0x17, 0x06}, body.Size())
+	desc = num(append(desc, 1, 0x09), int64(len(head)))
+	desc = append(append(desc, 0, 0x07, 0x0B, 1, 0, 1, byte(len(plain7))), plain7...)
+	desc = append(num(append(desc, 0x0C), int64(len(head))), 0, 0)
+	data := body.Size() + int64(len(head))
+	s := le.AppendUint64(nil, uint64(data))
+	s = le.AppendUint64(s, uint64(len(desc)))
+	s = le.AppendUint32(s, crc32.ChecksumIEEE(desc))
 	s = append(le.AppendUint32([]byte("7z\xbc\xaf\x27\x1c\x00\x04"), crc32.ChecksumIEEE(s)), s...)
-	return &joined{[]sized{bytes.NewReader(s), body, bytes.NewReader(head)}}, int64(len(s)) + body.Size() + int64(len(head))
+	return &joined{[]sized{bytes.NewReader(s), body, bytes.NewReader(head), bytes.NewReader(desc)}}, int64(len(s)) + data + int64(len(desc))
 }
 
 type sized interface {
