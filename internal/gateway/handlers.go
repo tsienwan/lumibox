@@ -1,9 +1,11 @@
 package gateway
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"mime"
@@ -877,11 +879,31 @@ func (s *Server) handleArchiveList(w http.ResponseWriter, r *http.Request, u *au
 		return err
 	}
 	defer done()
-	entries, err := archive.List(r.Context(), rr, size, path.Base(g))
+	entries, free, err := archive.List(r.Context(), rr, size, path.Base(g))
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, map[string]any{"entries": entries})
+	defer free()
+	return writeEntries(w, entries)
+}
+
+// writeEntries 一项一项地写。最多有十万项，整个编码好再发要另占几十到几百 MB，几个人同时打开就放不下了。
+func writeEntries(w http.ResponseWriter, entries []archive.Entry) error {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	bw := bufio.NewWriter(w)
+	enc := json.NewEncoder(bw)
+	bw.WriteString(`{"entries":[`)
+	for i := range entries {
+		if i > 0 {
+			bw.WriteByte(',')
+		}
+		if err := enc.Encode(&entries[i]); err != nil {
+			return err
+		}
+	}
+	bw.WriteString("]}\n")
+	return bw.Flush()
 }
 
 func (s *Server) handleArchiveEntry(w http.ResponseWriter, r *http.Request, u *auth.User) error {

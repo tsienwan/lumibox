@@ -1395,6 +1395,7 @@ export default {
   "这个压缩包有密码，暂不支持在线浏览": "This archive is password-protected and can't be browsed online yet",
   "压缩包里的文件太多，没法列出来": "This archive has too many files to list",
   "解开这个压缩包要用太多内存": "Extracting this archive would need too much memory",
+  "同时打开的压缩包太多，服务器内存不够用，请稍后再试": "Too many archives are open and the server is short on memory. Try again later",
   "这个文件的内容不正常": "The contents of this file are malformed",
   "文件头坏了": "The file header is damaged",
   "这个备份来自更新的版本，请先升级程序": "This backup comes from a newer version; please upgrade first",

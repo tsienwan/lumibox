@@ -1,6 +1,7 @@
 package archive
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bytes"
 	"context"
@@ -29,7 +30,11 @@ func ranged(b []byte) driver.RangeReader {
 }
 
 func list(name string, b []byte) ([]Entry, error) {
-	return List(context.Background(), ranged(b), int64(len(b)), name)
+	es, done, err := List(context.Background(), ranged(b), int64(len(b)), name)
+	if err == nil {
+		done()
+	}
+	return es, err
 }
 
 func open(name, inner string, b []byte) (string, error) {
@@ -230,6 +235,42 @@ func TestHugeDictionary(t *testing.T) {
 	}
 }
 
+// 打开 tar、RAR 里的一个文件之后，读完之前压缩包本身不能先关掉；关掉这个文件时要一起关。
+func TestOpenKeepsSource(t *testing.T) {
+	var b bytes.Buffer
+	w := tar.NewWriter(&b)
+	w.WriteHeader(&tar.Header{Name: "a.txt", Mode: 0o600, Size: 5})
+	w.Write([]byte("hello"))
+	w.Close()
+	src := &closer{Reader: bytes.NewReader(b.Bytes())}
+	rr := driver.RangeReaderFunc(func(context.Context, int64, int64) (io.ReadCloser, error) { return src, nil })
+	rc, _, err := Open(context.Background(), rr, int64(b.Len()), "a.tar", "a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, err := io.ReadAll(rc); err != nil || string(s) != "hello" {
+		t.Fatalf("内容不对：%q %v", s, err)
+	}
+	if rc.Close(); !src.closed {
+		t.Fatal("压缩包没有关掉")
+	}
+}
+
+// closer 像文件一样，关掉以后就不能再读。
+type closer struct {
+	io.Reader
+	closed bool
+}
+
+func (c *closer) Read(p []byte) (int, error) {
+	if c.closed {
+		return 0, errors.New("已经关掉了")
+	}
+	return c.Reader.Read(p)
+}
+
+func (c *closer) Close() error { c.closed = true; return nil }
+
 func zipOf(names ...string) []byte {
 	var b bytes.Buffer
 	w := zip.NewWriter(&b)
@@ -311,7 +352,7 @@ func TestSevenZipMutated(t *testing.T) {
 				m = slices.Insert(m, i, 0xF0, 0xFF, 0xFF, 0xFF, 0x7F)
 			}
 		}
-		h := head7{b: m}
+		h := head7{b: m, most: maxFiles7}
 		if h.header() != nil {
 			continue
 		}

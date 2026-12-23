@@ -68,7 +68,9 @@ func ComicPages(ctx context.Context, rr driver.RangeReader, size int64, w io.Wri
 	if err != nil {
 		return err
 	}
-	return walk(ctx, rr, size, k, func(e Entry, open func() (io.ReadCloser, error)) error {
+	room := opening.open(ctx, busyAfter)
+	defer room.Close()
+	return walk(room, rr, size, k, true, func(e Entry, open func() (io.ReadCloser, error)) error {
 		if e.IsDir || e.Size > comicPageMax || !comicPart(e.Path) {
 			return nil
 		}

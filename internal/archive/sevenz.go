@@ -6,6 +6,7 @@ import (
 	"errors"
 	"hash/crc32"
 	"io"
+	"math"
 	"math/bits"
 
 	"github.com/bodgit/sevenzip"
@@ -26,6 +27,11 @@ const (
 	maxCoders7 = 64             // 一组数据最多套几层算法，和 7-Zip 自己的上限一样
 
 	zstdWindow = 128 << 20 // zstd 命令行默认也只接受到这么大
+
+	// 照目录建出来的东西占多少内存（字节，实测的峰值再多算一点，见 TestSevenZipCost）。
+	file7Cost   = 310 // 每个文件，名字另算
+	folder7Cost = 500 // 每一组
+	coder7Cost  = 130 // 每一层算法
 )
 
 var errHead7 = errors.New("文件头坏了")
@@ -74,10 +80,11 @@ func (f full7) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// folder7 是一组数据：解开它要多大的字典，有没有加密。
+// folder7 是一组数据：解开它要多大的字典、一共占多少内存，解开后有多大，有没有加密。
 type folder7 struct {
-	dict int64
-	aes  bool
+	dict, cost int64
+	size       uint64
+	aes        bool
 }
 
 func (f folder7) check() error {
@@ -90,8 +97,8 @@ func (f folder7) check() error {
 	return nil
 }
 
-// open7z 核对目录之后打开一个 7z，并返回每一组数据的情况。
-func open7z(r io.ReaderAt, size int64) (*sevenzip.Reader, []folder7, error) {
+// open7z 核对目录之后打开一个 7z，并返回每一组数据的情况。文件超过 most 个时不打开。
+func open7z(r io.ReaderAt, size int64, room *lease, most uint64) (*sevenzip.Reader, []folder7, error) {
 	base, start, err := find7z(r, size)
 	if err != nil {
 		return nil, nil, err
@@ -101,12 +108,15 @@ func open7z(r io.ReaderAt, size int64) (*sevenzip.Reader, []folder7, error) {
 	if n == 0 { // 空的压缩包没有目录
 		return new(sevenzip.Reader), nil, nil
 	}
-	room := uint64(size - base - int64(len(start)))
-	if off > room || n > room-off {
+	left := uint64(size - base - int64(len(start)))
+	if off > left || n > left-off {
 		return nil, nil, errHead7
 	}
 	if n > maxHead7 {
 		return nil, nil, ErrTooMany
+	}
+	if err := room.more(int64(n)); err != nil {
+		return nil, nil, err
 	}
 	head := make([]byte, n)
 	if _, err := r.ReadAt(head, base+int64(len(start))+int64(off)); err != nil && err != io.EOF {
@@ -117,11 +127,11 @@ func open7z(r io.ReaderAt, size int64) (*sevenzip.Reader, []folder7, error) {
 	}
 	body := io.NewSectionReader(r, base+int64(len(start)), int64(off))
 	if head[0] == 0x17 {
-		if head, err = unpack7(body, head[1:]); err != nil {
+		if head, err = unpack7(body, head[1:], room); err != nil {
 			return nil, nil, err
 		}
 	}
-	h := head7{b: head}
+	h := head7{b: head, room: room, most: most}
 	if err := h.header(); err != nil {
 		return nil, nil, err
 	}
@@ -199,12 +209,19 @@ func (j *joined) ReadAt(p []byte, off int64) (n int, err error) {
 }
 
 // unpack7 解开压缩过的目录。desc 说明它压在哪里、怎么压的，这一段也要先核对，再当成只有一个文件的 7z 交给库去解。
-func unpack7(body *io.SectionReader, desc []byte) ([]byte, error) {
+func unpack7(body *io.SectionReader, desc []byte, room *lease) ([]byte, error) {
 	h := head7{b: desc}
 	if h.streams(); h.bad || len(h.b) != 0 || len(h.folders) != 1 {
 		return nil, errHead7
 	}
-	if err := h.folders[0].check(); err != nil {
+	d := h.folders[0]
+	if err := d.check(); err != nil {
+		return nil, err
+	}
+	if d.size > maxHead7 {
+		return nil, ErrTooMany
+	}
+	if err := room.more(d.cost + int64(d.size)); err != nil {
 		return nil, err
 	}
 	head := append([]byte{0x01, 0x04}, desc...)
@@ -213,29 +230,99 @@ func unpack7(body *io.SectionReader, desc []byte) ([]byte, error) {
 		return nil, err
 	}
 	f := zr.File[0]
-	if f.UncompressedSize > maxHead7 {
-		return nil, ErrTooMany
-	}
 	rc, err := f.Open()
 	if err != nil {
 		return nil, err
 	}
 	defer rc.Close()
-	out, err := io.ReadAll(rc)
-	if err != nil {
+	var out bytes.Buffer
+	out.Grow(int(d.size) + bytes.MinRead) // 一次要够，不然边读边换大的，占的比算的多
+	if _, err := out.ReadFrom(rc); err != nil {
 		return nil, err
 	}
-	if len(out) == 0 || f.CRC32 != 0 && f.CRC32 != crc32.ChecksumIEEE(out) {
+	if out.Len() == 0 || f.CRC32 != 0 && f.CRC32 != crc32.ChecksumIEEE(out.Bytes()) {
 		return nil, errHead7
 	}
-	return out, nil
+	return out.Bytes(), nil
+}
+
+// reader7 一组一组顺着读 7z 里的文件，手上只留一个解码器。
+// 库自己会给每一组各留着没读到底的解码器，好接着读下一个文件；跳过了每组里最后一个文件的话，有多少组就占多少份字典。
+type reader7 struct {
+	folder int
+	at     int64 // 读到这一组的哪里了
+	rc     io.Reader
+	bad    [2]int64 // 上次在哪一组的哪里读坏了
+	err    error    // 这一组后面的都读不了
+}
+
+// open 打开一个文件，off 是它在自己那一组里的位置，first 是那一组的第一个文件。上一个打开的不能再读。
+func (r *reader7) open(first, f *sevenzip.File, off int64) (io.ReadCloser, error) {
+	if r.err != nil && r.folder == f.Stream && r.at <= off {
+		return nil, r.err
+	}
+	if r.rc == nil || r.folder != f.Stream || r.at > off {
+		r.rc, r.err = nil, nil // 先放开旧的，再要新的内存
+		g := *first
+		g.UncompressedSize = math.MaxInt64 // 一直读到这一组结束，后面的文件接着用
+		rc, err := g.Open()
+		if err != nil {
+			return nil, err
+		}
+		r.folder, r.at, r.rc = f.Stream, 0, rc // 不用关：底下没有要关的东西，关了反而会被库留下来
+	}
+	n, err := io.CopyN(io.Discard, r.rc, off-r.at)
+	if err == io.EOF {
+		err = io.ErrUnexpectedEOF
+	}
+	if r.at += n; err != nil {
+		r.fail(err)
+		return nil, err
+	}
+	return &file7{r: r, left: int64(f.UncompressedSize)}, nil
+}
+
+// fail 扔掉读坏了的解码器。也许只是网络断了一下，所以下一个文件从这一组的开头重新解；
+// 又坏在同一个地方就是包坏了，这一组后面的不再一个个从头试。
+func (r *reader7) fail(err error) {
+	here := [2]int64{int64(r.folder) + 1, r.at}
+	if r.bad == here {
+		r.err = err
+	}
+	r.rc, r.bad = nil, here
+}
+
+type file7 struct {
+	r    *reader7
+	left int64
+}
+
+func (f *file7) Read(p []byte) (int, error) {
+	if f.left <= 0 || f.r == nil {
+		return 0, io.EOF
+	}
+	n, err := f.r.rc.Read(p[:min(int64(len(p)), f.left)])
+	f.left -= int64(n)
+	if f.r.at += int64(n); err != nil && err != io.EOF {
+		f.r.fail(err)
+		f.r = nil
+	}
+	return n, err
+}
+
+func (f *file7) Close() error {
+	f.r = nil
+	return nil
 }
 
 // head7 照库的读法走一遍目录，只数数目，不留内容。读到不对的地方就记下 bad，之后读到的都是 0。
 type head7 struct {
 	b       []byte
 	bad     bool
-	many    bool // 数目超过了上限
+	many    bool   // 数目超过了上限
+	most    uint64 // 最多多少个文件
+	room    *lease // 数出来有多少，就先占多少内存
+	full    error  // 没占到
 	folders []folder7
 }
 
@@ -286,6 +373,16 @@ func (h *head7) count(most uint64) uint64 {
 	return v
 }
 
+// take 先占 n 字节内存。
+func (h *head7) take(n int64) {
+	if h.bad {
+		return
+	}
+	if h.full = h.room.more(n); h.full != nil {
+		h.want(false)
+	}
+}
+
 // flags 跳过“哪几个有”，返回有几个。
 func (h *head7) flags(n uint64) (has uint64) {
 	if h.byte() != 0 {
@@ -315,7 +412,8 @@ func (h *head7) header() error {
 		id = h.byte()
 	}
 	if id == 0x05 {
-		files := h.count(maxFiles7)
+		files := h.count(h.most)
+		h.take(int64(files) * file7Cost)
 		h.files(files)
 		id = h.byte()
 		// 每个文件属于哪一组，库是从头一组一组数过去的。
@@ -324,6 +422,9 @@ func (h *head7) header() error {
 		}
 	}
 	h.want(id == 0 && len(h.b) == 0)
+	if h.full != nil {
+		return h.full
+	}
 	if h.many {
 		return ErrTooMany
 	}
@@ -357,6 +458,7 @@ func (h *head7) streams() {
 		h.want(h.byte() == 0x0B)
 		n := h.count(maxFiles7)
 		h.want(h.byte() == 0)
+		h.take(int64(n) * folder7Cost)
 		var coders [][]coder7
 		for i := uint64(0); i < n && !h.bad; i++ {
 			coders = append(coders, h.folder())
@@ -372,7 +474,9 @@ func (h *head7) streams() {
 					c.dict = min(c.dict, size)
 				}
 				f.dict += int64(c.dict)
+				f.cost += int64(c.dict) + c.rest
 			}
+			f.size = size
 			h.folders = append(h.folders, f)
 			last = append(last, size)
 		}
@@ -417,7 +521,8 @@ func (h *head7) streams() {
 // coder7 是一层算法。
 type coder7 struct {
 	dict  uint64
-	clamp bool // 字典不会超过解开后的大小
+	rest  int64 // 除了字典还要占多少
+	clamp bool  // 字典不会超过解开后的大小
 	aes   bool
 }
 
@@ -425,6 +530,7 @@ func (h *head7) folder() []coder7 {
 	var out []coder7
 	in := uint64(0)
 	n := h.count(maxCoders7)
+	h.take(int64(n) * coder7Cost)
 	for i := uint64(0); i < n && !h.bad; i++ {
 		v := h.byte()
 		id := string(h.next(uint64(v & 0x0F)))
@@ -438,14 +544,23 @@ func (h *head7) folder() []coder7 {
 		if v&0x20 != 0 {
 			p = h.next(h.num())
 		}
-		c := coder7{aes: id == "\x06\xf1\x07\x01"}
+		c := coder7{aes: id == "\x06\xf1\x07\x01", rest: 128 << 10}
 		switch {
 		case id == "\x03\x01\x01" && len(p) >= 5: // LZMA
 			c.dict, c.clamp = uint64(binary.LittleEndian.Uint32(p[1:])), true
+			c.rest += 0x600 << (min(p[0], 224)%9 + min(p[0], 224)/9%5) // 按前面几位分开记的概率表，最大 6 MB
 		case id == "\x21" && len(p) >= 1 && p[0] <= 40: // LZMA2
 			c.dict = uint64(2|p[0]&1) << (p[0]/2 + 11)
 		case id == "\x03\x04\x01" && len(p) >= 5: // PPMd
 			c.dict = uint64(binary.LittleEndian.Uint32(p[1:]))
+		case id == "\x04\x02\x02": // BZip2
+			c.rest = 4 << 20
+		case id == "\x04\xf7\x11\x01": // Zstandard，窗口写在数据里，这里看不到
+			c.rest = min(zstdWindow, maxDict) + 1<<20
+		case id == "\x04\xf7\x11\x02": // Brotli
+			c.rest = 32 << 20
+		case id == "\x04\xf7\x11\x04": // LZ4
+			c.rest = 17 << 20
 		}
 		out = append(out, c)
 	}
@@ -490,6 +605,7 @@ func (h *head7) files(n uint64) {
 		case 0x11: // 名字
 			h.want(size > 0)
 			h.next(size)
+			h.take(int64(size / 2 * 3)) // 从 UTF-16 转成 UTF-8，汉字两个字节变三个
 		case 0x12, 0x13, 0x14, 0x15: // 三种时间和属性
 			has := h.flags(n)
 			h.want(h.byte() == 0)

@@ -5,13 +5,16 @@ package archive
 import (
 	"archive/tar"
 	"archive/zip"
+	"bytes"
 	"compress/bzip2"
 	"compress/gzip"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -50,6 +53,9 @@ const (
 	listEntries = 100_000
 	listNames   = 32 << 20
 	MaxDepth    = 256 // 最多多少层，解压时也按它
+
+	entryCost = 210 // 列出来的每一项占多少内存，名字另算
+	zipCost   = 110 // zip 目录里的每一项，另外还有它在文件里占的 2.2 倍
 )
 
 // Depth 返回路径有几层。
@@ -91,13 +97,29 @@ func Supported(name string) bool { return kindOf(name) != kNone }
 
 // readerAt 把 RangeReader 适配成 io.ReaderAt，带一个小的块缓存（zip、7z 会反复读目录区）。
 type readerAt struct {
-	ctx   context.Context
-	rr    driver.RangeReader
-	size  int64
-	cache map[int64][]byte
+	ctx    context.Context
+	rr     driver.RangeReader
+	size   int64
+	blocks []block // 最近用过的在前
 }
 
-const blockSize = 256 << 10
+type block struct {
+	at   int64
+	data []byte
+}
+
+const (
+	blockSize  = 256 << 10
+	keepBlocks = 8 // 7z 的一组数据最多要同时读四处（BCJ2）
+)
+
+// openAt 先占住块缓存的内存，再返回按位置读压缩包的 readerAt。
+func openAt(rr driver.RangeReader, size int64, room *lease) (*readerAt, error) {
+	if err := room.more(min(size, keepBlocks*blockSize)); err != nil {
+		return nil, err
+	}
+	return &readerAt{ctx: room.ctx, rr: rr, size: size}, nil
+}
 
 func (r *readerAt) ReadAt(p []byte, off int64) (int, error) {
 	if off >= r.size {
@@ -106,8 +128,13 @@ func (r *readerAt) ReadAt(p []byte, off int64) (int, error) {
 	n := 0
 	for n < len(p) && off < r.size {
 		b := off / blockSize
-		buf, ok := r.cache[b]
-		if !ok {
+		var buf []byte
+		i := slices.IndexFunc(r.blocks, func(k block) bool { return k.at == b })
+		if i >= 0 {
+			buf = r.blocks[i].data
+			copy(r.blocks[1:i+1], r.blocks[:i])
+			r.blocks[0] = block{b, buf}
+		} else {
 			start := b * blockSize
 			l := min(int64(blockSize), r.size-start)
 			rc, err := r.rr.ReadRange(r.ctx, start, l)
@@ -119,16 +146,13 @@ func (r *readerAt) ReadAt(p []byte, off int64) (int, error) {
 			if err != nil {
 				return n, err
 			}
-			if len(r.cache) > 64 {
-				r.cache = map[int64][]byte{}
-			}
-			r.cache[b] = buf
+			r.blocks = slices.Insert(r.blocks[:min(len(r.blocks), keepBlocks-1)], 0, block{b, buf})
 		}
-		i := off - b*blockSize
-		if i >= int64(len(buf)) {
+		at := off - b*blockSize
+		if at >= int64(len(buf)) {
 			return n, io.ErrUnexpectedEOF
 		}
-		c := copy(p[n:], buf[i:])
+		c := copy(p[n:], buf[at:])
 		n += c
 		off += int64(c)
 	}
@@ -136,6 +160,57 @@ func (r *readerAt) ReadAt(p []byte, off int64) (int, error) {
 		return n, io.EOF
 	}
 	return n, nil
+}
+
+// zipMeter 给读目录的库用：读到多少，就先占这些内容建成表要用的内存。room 是 nil 时不管。
+type zipMeter struct {
+	r    io.ReaderAt
+	room *lease
+}
+
+func (z *zipMeter) ReadAt(p []byte, off int64) (int, error) {
+	n, err := z.r.ReadAt(p, off)
+	if z.room != nil {
+		files := bytes.Count(p[:n], []byte("PK\x01\x02")) + 1 // 每一项都这样开头，可能有一个正好断在两次之间
+		if err := z.room.more(int64(files)*zipCost + int64(n)*22/10); err != nil {
+			return 0, err
+		}
+	}
+	return n, err
+}
+
+// zipCount 返回 zip 结尾说自己有几个文件，照库的找法找。
+func zipCount(r io.ReaderAt, size int64) (uint64, error) {
+	le := binary.LittleEndian
+	b := make([]byte, min(size, 65<<10))
+	at := size - int64(len(b))
+	if _, err := r.ReadAt(b, at); err != nil && err != io.EOF {
+		return 0, err
+	}
+	i := len(b) - 22
+	for i >= 0 && string(b[i:i+4]) != "PK\x05\x06" {
+		i--
+	}
+	if i < 0 {
+		return 0, nil // 库会说这不是 zip
+	}
+	n := uint64(le.Uint16(b[i+10:]))
+	// 文件太多、太大时，数目另外写在一处，它的位置写在紧挨着的前面 20 个字节里。
+	b = make([]byte, 40)
+	if at += int64(i) - 20; at < 0 {
+		return n, nil
+	}
+	if _, err := r.ReadAt(b[:20], at); err != nil {
+		return 0, err
+	}
+	pos := le.Uint64(b[8:])
+	if string(b[:4]) != "PK\x06\x07" || pos >= uint64(size) {
+		return n, nil
+	}
+	if _, err := r.ReadAt(b, int64(pos)); err != nil && err != io.EOF {
+		return 0, err
+	}
+	return max(n, le.Uint64(b[32:])), nil
 }
 
 func zipName(f *zip.File) string {
@@ -151,31 +226,54 @@ func clean(p string) string {
 	return strings.Trim(path.Clean("/"+strings.ReplaceAll(p, `\`, "/")), "/")
 }
 
-// List 列出压缩包里的全部条目（补齐只隐含存在的目录）。
-func List(ctx context.Context, rr driver.RangeReader, size int64, name string) ([]Entry, error) {
+// List 列出压缩包里的全部条目（补齐只隐含存在的目录）。成功时，条目用完要调用 done 让出占的内存额度。
+func List(ctx context.Context, rr driver.RangeReader, size int64, name string) (_ []Entry, done func(), err error) {
+	room := opening.open(ctx, busyAfter)
+	ok := false
+	defer func() {
+		if !ok { // 出错和崩溃都要让出
+			room.Close()
+		}
+	}()
 	var out []Entry
 	seen := map[string]bool{}
 	names := 0
 	add := func(e Entry) error {
+		if err := room.more(entryCost + int64(len(e.Path))); err != nil {
+			return err
+		}
 		out, seen[e.Path], names = append(out, e), true, names+len(e.Path)
 		if len(out) > listEntries || names > listNames || Depth(e.Path) > MaxDepth {
 			return ErrTooMany
 		}
 		return nil
 	}
-	err := walk(ctx, rr, size, kindOf(name), func(e Entry, _ func() (io.ReadCloser, error)) error { return add(e) })
+	err = walk(room, rr, size, kindOf(name), false, func(e Entry, _ func() (io.ReadCloser, error)) error { return add(e) })
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, e := range out {
 		for d := path.Dir(e.Path); d != "." && d != "/" && !seen[d]; d = path.Dir(d) {
 			if err := add(Entry{Path: d, IsDir: true}); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Path < out[b].Path })
-	return out, nil
+	ok = true
+	return out, func() { room.Close() }, nil
+}
+
+// opened 是从压缩包里打开的一个文件，关掉它时才关掉压缩包本身、让出占的内存额度。
+type opened struct {
+	io.ReadCloser
+	room *lease
+}
+
+func (o *opened) Close() error {
+	err := o.ReadCloser.Close()
+	o.ReadCloser = io.NopCloser(strings.NewReader("")) // 放开解码器，内存才回收得掉
+	return errors.Join(err, o.room.Close())
 }
 
 // Open 读出压缩包里的一个文件。
@@ -183,8 +281,14 @@ func Open(ctx context.Context, rr driver.RangeReader, size int64, name, inner st
 	inner = clean(inner)
 	var found io.ReadCloser
 	var fsize int64
+	room := opening.open(ctx, busyAfter)
+	defer func() {
+		if found == nil {
+			room.Close()
+		}
+	}()
 	errFound := errors.New("found")
-	err := walk(ctx, rr, size, kindOf(name), func(e Entry, open func() (io.ReadCloser, error)) error {
+	err := walk(room, rr, size, kindOf(name), true, func(e Entry, open func() (io.ReadCloser, error)) error {
 		if e.IsDir || e.Path != inner {
 			return nil
 		}
@@ -196,17 +300,19 @@ func Open(ctx context.Context, rr driver.RangeReader, size int64, name, inner st
 		return errFound
 	})
 	if found != nil {
-		return found, fsize, nil
+		return &opened{found, room}, fsize, nil
 	}
-	if err != nil && err != errFound {
+	if err != nil {
 		return nil, 0, err
 	}
 	return nil, 0, driver.ErrNotFound
 }
 
-// Walk 顺序访问每一项（解压用）。open 只在回调里有效。
+// Walk 顺序访问每一项（解压用）。open 只在回调里有效。内存额度不够时一直等到有为止。
 func Walk(ctx context.Context, rr driver.RangeReader, size int64, name string, fn func(e Entry, open func() (io.ReadCloser, error)) error) error {
-	return walk(ctx, rr, size, kindOf(name), fn)
+	room := opening.open(ctx, 0)
+	defer room.Close()
+	return walk(room, rr, size, kindOf(name), true, fn)
 }
 
 // safely 调用读压缩包的库，它碰到坏内容崩溃时当作读不了。
@@ -232,7 +338,7 @@ func (r safeReader) Close() (err error) {
 func unreadable(err error) error {
 	var re *sevenzip.ReadError
 	switch {
-	case errors.Is(err, ErrTooMany), errors.Is(err, ErrMemory), errors.Is(err, ErrEncrypted):
+	case errors.Is(err, ErrTooMany), errors.Is(err, ErrMemory), errors.Is(err, ErrEncrypted), errors.Is(err, ErrBusy):
 		return err
 	case errors.Is(err, rardecode.ErrDictionaryTooLarge):
 		return ErrMemory
@@ -242,7 +348,8 @@ func unreadable(err error) error {
 	return fmt.Errorf("读不了压缩包：%w", err)
 }
 
-func walk(ctx context.Context, rr driver.RangeReader, size int64, k kind, visit func(Entry, func() (io.ReadCloser, error)) error) error {
+// walk 顺序访问每一项。占的内存都记在 room 里；content 是会不会读里面的内容，不读的话不用给解压留内存。
+func walk(room *lease, rr driver.RangeReader, size int64, k kind, content bool, visit func(Entry, func() (io.ReadCloser, error)) error) error {
 	fn := func(e Entry, open func() (io.ReadCloser, error)) error {
 		return visit(e, func() (io.ReadCloser, error) {
 			rc, err := safely(open)
@@ -254,12 +361,23 @@ func walk(ctx context.Context, rr driver.RangeReader, size int64, k kind, visit 
 	}
 	switch k {
 	case kZip:
-		zr, err := safely(func() (*zip.Reader, error) {
-			return zip.NewReader(&readerAt{ctx: ctx, rr: rr, size: size, cache: map[int64][]byte{}}, size)
-		})
+		r, err := openAt(rr, size, room)
+		if err != nil {
+			return err
+		}
+		n, err := zipCount(r, size)
 		if err != nil {
 			return unreadable(err)
 		}
+		if err := room.more(int64(min(n, uint64(size)/30)) * 8); err != nil { // 库先按这个数申请一张表
+			return err
+		}
+		m := &zipMeter{r, room}
+		zr, err := safely(func() (*zip.Reader, error) { return zip.NewReader(m, size) })
+		if err != nil {
+			return unreadable(err)
+		}
+		m.room = nil
 		for _, f := range zr.File {
 			if f.Flags&0x1 != 0 {
 				return ErrEncrypted
@@ -274,15 +392,46 @@ func walk(ctx context.Context, rr driver.RangeReader, size int64, k kind, visit 
 		}
 		return nil
 	case k7z:
+		r, err := openAt(rr, size, room)
+		if err != nil {
+			return err
+		}
+		most := uint64(maxFiles7)
+		if !content {
+			most = listEntries // 再多也列不出来，不用读
+		}
 		var folders []folder7
 		zr, err := safely(func() (zr *sevenzip.Reader, err error) {
-			zr, folders, err = open7z(&readerAt{ctx: ctx, rr: rr, size: size, cache: map[int64][]byte{}}, size)
+			zr, folders, err = open7z(r, size, room, most)
 			return zr, err
 		})
 		if err != nil {
 			return unreadable(err)
 		}
+		if content { // 同时只有一个解码器，占得最多的那一组放得下就行
+			cost := int64(0)
+			for _, f := range folders {
+				if f.check() == nil {
+					cost = max(cost, f.cost)
+				}
+			}
+			if err := room.more(cost); err != nil {
+				return err
+			}
+		}
+		var dec reader7
+		var first *sevenzip.File // 这一组的第一个文件
+		next := int64(0)         // 这一组的下一个文件从哪里开始
 		for _, f := range zr.File {
+			off := int64(0)
+			if f.UncompressedSize > 0 {
+				if first == nil || f.Stream != first.Stream {
+					first, next = f, 0
+				}
+				off = next
+				next += int64(f.UncompressedSize)
+			}
+			first := first
 			e := Entry{Path: clean(f.Name), Size: int64(f.UncompressedSize), ModTime: f.Modified, IsDir: f.FileInfo().IsDir()}
 			if e.Path == "" {
 				continue
@@ -294,7 +443,7 @@ func walk(ctx context.Context, rr driver.RangeReader, size int64, k kind, visit 
 				if err := folders[f.Stream].check(); err != nil {
 					return nil, err
 				}
-				return f.Open()
+				return dec.open(first, f, off)
 			}
 			if err := fn(e, open); err != nil {
 				return err
@@ -302,11 +451,11 @@ func walk(ctx context.Context, rr driver.RangeReader, size int64, k kind, visit 
 		}
 		return nil
 	case kTar, kTarGz, kTarBz2:
-		rc, err := rr.ReadRange(ctx, 0, -1)
+		rc, err := rr.ReadRange(room.ctx, 0, -1)
 		if err != nil {
 			return err
 		}
-		defer rc.Close()
+		room.source(rc)
 		var r io.Reader = rc
 		switch k {
 		case kTarGz:
@@ -316,6 +465,9 @@ func walk(ctx context.Context, rr driver.RangeReader, size int64, k kind, visit 
 			}
 			r = gz
 		case kTarBz2:
+			if err := room.more(4 << 20); err != nil {
+				return err
+			}
 			r = bzip2.NewReader(rc)
 		}
 		tr := tar.NewReader(r)
@@ -339,33 +491,7 @@ func walk(ctx context.Context, rr driver.RangeReader, size int64, k kind, visit 
 			}
 		}
 	case kRar:
-		rc, err := rr.ReadRange(ctx, 0, -1)
-		if err != nil {
-			return err
-		}
-		defer rc.Close()
-		ar, err := safely(func() (*rardecode.Reader, error) {
-			return rardecode.NewReader(rc, rardecode.MaxDictionarySize(maxDict))
-		})
-		if err != nil {
-			return unreadable(err)
-		}
-		for {
-			h, err := safely(ar.Next)
-			if err == io.EOF {
-				return nil
-			}
-			if err != nil {
-				return unreadable(err)
-			}
-			e := Entry{Path: clean(h.Name), Size: h.UnPackedSize, ModTime: h.ModificationTime, IsDir: h.IsDir}
-			if e.Path == "" {
-				continue
-			}
-			if err := fn(e, func() (io.ReadCloser, error) { return io.NopCloser(ar), nil }); err != nil {
-				return err
-			}
-		}
+		return walkRar(room, rr, content, fn)
 	}
 	return ErrUnsupported
 }

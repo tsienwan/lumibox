@@ -741,7 +741,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeErr(w, http.StatusBadRequest, "bad_target", err.Error())
 	case errors.Is(err, vfs.ErrBroken):
 		writeErr(w, http.StatusBadGateway, "storage_error", err.Error())
-	case errors.Is(err, auth.ErrRateLimit), errors.Is(err, auth.ErrBusy):
+	case errors.Is(err, auth.ErrRateLimit), errors.Is(err, auth.ErrBusy), errors.Is(err, archive.ErrBusy):
 		writeErr(w, http.StatusTooManyRequests, "rate_limited", err.Error())
 	case errors.Is(err, auth.ErrBadLogin), errors.Is(err, auth.ErrBadSetup), errors.Is(err, auth.ErrBadCode), errors.Is(err, auth.ErrTicket),
 		errors.Is(err, auth.ErrVerification), errors.Is(err, auth.ErrCeremony):
