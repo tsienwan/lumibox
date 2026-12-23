@@ -3,9 +3,11 @@ package gateway
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -65,6 +67,42 @@ func TestClientIP(t *testing.T) {
 		if r.Header["X-Forwarded-For"] = c.lines; s.clientIP(r) != c.want {
 			t.Errorf("X-Forwarded-For 是 %q 时取到 %s，应为 %s", c.lines, s.clientIP(r), c.want)
 		}
+	}
+}
+
+// 反向代理没登记为可信时，经它来的人都算成同一个来源：要提醒管理员。只提醒本机和内网的地址，公网上的谁都不能提醒去信任。
+func TestUntrustedProxyNoticed(t *testing.T) {
+	var logs strings.Builder
+	s := &Server{cfg: Config{TrustedProxies: []netip.Prefix{netip.MustParsePrefix("192.168.7.0/24")}}, // hygiene:allow
+		Deps: Deps{Log: slog.New(slog.NewTextHandler(&logs, nil))}, mux: http.NewServeMux()}
+	hit := func(from string, xff ...string) {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = from
+		r.Header["X-Forwarded-For"] = xff
+		s.ServeHTTP(httptest.NewRecorder(), r)
+	}
+	hit("127.0.0.1:1000")                   // 直接连的，没有转发头
+	hit("203.0.113.9:1000", "198.51.100.1") // 公网上的人自己带的
+	hit("[2001:db8::9]:1000", "198.51.100.1")
+	hit("192.168.7.3:1000", "198.51.100.1") // 已经登记了 // hygiene:allow
+	if got := s.proxies.list(); len(got) != 0 || logs.Len() != 0 {
+		t.Fatalf("这些都不该提醒：%v %s", got, &logs)
+	}
+	for range 3 {
+		hit("127.0.0.1:1000", "198.51.100.1")
+		hit("[::ffff:172.18.0.1]:1000", "198.51.100.1") // hygiene:allow
+		hit("[fd00::1]:1000", "198.51.100.1")
+	}
+	want := []string{"127.0.0.1", "172.18.0.1", "fd00::1"} // hygiene:allow
+	if got := s.proxies.list(); !slices.Equal(got, want) {
+		t.Errorf("应该提醒 %v，实际是 %v", want, got)
+	}
+	if n := strings.Count(logs.String(), "level=WARN"); n != len(want) || !strings.Contains(logs.String(), "LUMIBOX_TRUSTED_PROXIES") {
+		t.Errorf("每个地址只在日志里写一次：%s", &logs)
+	}
+	hit("10.0.0.9:1000", "198.51.100.1") // 内网里的人乱带转发头，记的个数也不会一直涨 // hygiene:allow
+	if got := s.proxies.list(); len(got) != len(want) {
+		t.Errorf("最多记 %d 个：%v", len(want), got)
 	}
 }
 

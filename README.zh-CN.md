@@ -68,7 +68,15 @@ files.example.com {
 }
 ```
 
-反向代理在另一个容器里时，还要把它的地址填进 `LUMIBOX_TRUSTED_PROXIES`，这样才会采信 `X-Forwarded-For`。
+前面有反向代理，就要把它的地址填进 `LUMIBOX_TRUSTED_PROXIES`，再运行一次 `docker compose up -d`（直接运行程序的，重启程序）。不填的话，Lumibox 只看得到代理的地址，所有人会被当成同一个来源：有人连着输错 5 次密码，谁都要等 5 分钟才能登录，操作记录里也分不出是谁。填的是 Lumibox 看到的代理地址：
+
+| 代理在哪里 | 填什么 |
+| --- | --- |
+| Lumibox 在 Docker 里（用上面的 compose 文件），代理装在宿主机上 | Docker 网桥的地址，例如 `192.0.2.1`。用 `docker network inspect lumibox_default -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}'` 查 |
+| 代理在另一个容器里 | 两个容器共用的网络的网段，例如 `192.0.2.0/24`。用上面的命令查，把 `Gateway` 换成 `Subnet` |
+| 代理和 Lumibox 都直接装在同一台机器上 | `127.0.0.1`（代理用 IPv6 连过来时是 `::1`） |
+
+`lumibox_default` 是 compose 给这个目录建的网络，名字不一样时用 `docker network ls` 看。没填或填错时，日志里和管理员的“设置”页顶上会写出 Lumibox 实际看到的地址，照着填就行。只填自己的反向代理：单纯转发端口、不处理 HTTP 的程序不要填，不然谁都能伪造来源，绕过输错密码的限制。
 
 WebDAV 和 API 令牌（MCP、HTTP 接口）只能通过 HTTPS 使用：不然应用密码、令牌和文件内容都在明文里传，路上谁都能看到、能改。明文 HTTP 上的请求会被拒绝，只有在本机上直接连 Lumibox 的程序例外。反向代理要用 `X-Forwarded-Proto` 告诉 Lumibox 客户端用的是 https（Caddy 默认就会带；nginx 要加 `proxy_set_header X-Forwarded-Proto $scheme;`）。
 
@@ -93,7 +101,7 @@ chmod +x lumibox_linux_amd64
 | `-data` | `LUMIBOX_DATA` | 数据目录，默认 `data` |
 | `-public-url` | `LUMIBOX_PUBLIC_URL` | 对外地址，例如 `https://files.example.com`，用于来源校验和安全 Cookie |
 | `-alt-urls` | `LUMIBOX_ALT_URLS` | 备用地址：也能打开本站的其他地址（比如经另一台机器中转的 `https://cn.files.example.com`），空格或逗号分隔，最多 10 个。必须是 https，并且是对外地址的域名或它的子域名，所以 Passkey 在这些地址上照样能用。用了单点登录的话，要在身份提供方那里把每个地址的回调地址都加上；复制出来的分享链接用的是你当时所在的地址 |
-| `-trusted-proxies` | `LUMIBOX_TRUSTED_PROXIES` | 信任的反向代理地址或网段，逗号分隔；只采信它们的 `X-Forwarded-For` |
+| `-trusted-proxies` | `LUMIBOX_TRUSTED_PROXIES` | 信任的反向代理地址或网段，逗号分隔；只采信它们的 `X-Forwarded-For`。前面有反向代理就要填，见[用 HTTPS 访问](#用-https-访问) |
 | | `LUMIBOX_MANAGED_BY` | 管理这个实例的部署工具（Hostower 装的是 `hostower`）。设了以后 Lumibox 只检查新版本，升级交给部署工具 |
 | | `LUMIBOX_MASTER_KEY_FILE` | 凭据库主密钥文件。不设置时自动生成在数据目录里，建议移到别处 |
 | | `GOMEMLIMIT` | 内存用到多少时开始抓紧回收，例如 `900MiB`。不设置时是容器内存限额（没有限额时是机器内存）的四分之三 |

@@ -127,6 +127,8 @@ type Server struct {
 	photos    photoJobs    // 正在看的照片视图
 
 	trafficZone atomic.Pointer[time.Location] // 按哪个时区算一天的流量
+
+	proxies proxyNotices // 像是反向代理、却没登记为可信的地址
 }
 
 // New 创建 HTTP 服务。Static 为空表示前端还没构建。
@@ -442,6 +444,7 @@ const pageCSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worke
 
 // ServeHTTP 加上全站通用的安全响应头。
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.noticeProxy(r)
 	h := w.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "same-origin")

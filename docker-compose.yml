@@ -23,8 +23,12 @@ services:
       LUMIBOX_PUBLIC_URL: "https://files.example.com"
       # 还想从别的地址打开（比如经另一台机器中转）时，把它们写在这里，空格分隔；必须是上面那个域名或它的子域名：
       # LUMIBOX_ALT_URLS: "https://cn.files.example.com"
-      # 反向代理在另一个容器里时，填它的地址或所在网段（换成你的实际值），这样才会采信 X-Forwarded-For：
-      # LUMIBOX_TRUSTED_PROXIES: "192.0.2.10"
+      # 前面有反向代理就要填：Lumibox 从哪个地址看到它（换成你的实际值）。不填的话所有人会被当成同一个来源，
+      # 有人连着输错几次密码，谁都要等 5 分钟才能登录。只填自己的反向代理，单纯转发端口的程序不要填。
+      # 代理装在宿主机上：填 Docker 网桥的地址，用 docker network inspect lumibox_default 查里面的 Gateway，例如：
+      # LUMIBOX_TRUSTED_PROXIES: "192.0.2.1"
+      # 代理在另一个容器里：填两个容器共用的网络的网段，同一条命令查里面的 Subnet，例如：
+      # LUMIBOX_TRUSTED_PROXIES: "192.0.2.0/24"
       # 主密钥单独保管（见下面的 secrets）；不设置时自动生成在 /data/master.key：
       # LUMIBOX_MASTER_KEY_FILE: /run/secrets/lumibox_master_key
     # secrets:

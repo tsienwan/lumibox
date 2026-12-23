@@ -918,6 +918,7 @@ export default {
   "对这个路径和它下面的所有内容生效。路径是拼上用户根目录之后的完整路径。": "Applies to this path and everything under it. The path is the full path after the user's root folder is prepended.",
   "展开": "Expand",
   "已上传备份，重启后才会还原。": "A backup has been uploaded and will be restored after a restart.",
+  "经 {ip} 来的人现在都被当成同一个来源：有人连着输错几次密码，所有人都会暂时登录不了，操作记录里也分不出是谁。如果那是你自己的反向代理，把这个地址加进 LUMIBOX_TRUSTED_PROXIES 再重启；如果只是转发端口，不要加。": "Everyone who comes through {ip} currently counts as the same visitor: a few wrong passwords from one person keep everyone from signing in for a while, and the activity log cannot tell people apart. If that is your own reverse proxy, add the address to LUMIBOX_TRUSTED_PROXIES and restart. If it only forwards a port, do not add it.",
   "已作废": "Revoked",
   "已创建 {n} 个任务": "Created {n} tasks",
   "已创建任务": "Task created",

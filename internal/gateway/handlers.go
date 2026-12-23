@@ -57,6 +57,9 @@ func (s *Server) handleBoot(w http.ResponseWriter, r *http.Request, u *auth.User
 		if u.IsAdmin() {
 			out["restore_pending"] = backupPending(s.cfg.DataDir)
 			out["origins"] = s.origins(r)
+			if l := s.proxies.list(); len(l) > 0 {
+				out["untrusted_proxies"] = l
+			}
 		}
 	}
 	return writeJSON(w, out)

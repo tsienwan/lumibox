@@ -17,6 +17,8 @@ export interface Boot {
   recent?: boolean;
   /** 能打开本站的全部地址（对外地址加备用地址），只给管理员。 */
   origins?: string[];
+  /** 像是反向代理、却没登记为可信的地址，只给管理员。 */
+  untrusted_proxies?: string[];
 }
 export interface Item {
   name: string; size: number; mtime: string; is_dir: boolean;

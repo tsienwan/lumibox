@@ -82,6 +82,40 @@ func TestGuessWithForgedSource(t *testing.T) {
 	}
 }
 
+// 前面有反向代理却没登记为可信：一个人输错几次，所有人都登录不了。管理员在设置页上看得到该填哪个地址，别人看不到。
+func TestProxyNotTrusted(t *testing.T) {
+	hint := func(c *client) any {
+		t.Helper()
+		code, out := c.do("GET", "/api/v1/boot", nil)
+		if code != 200 {
+			t.Fatal(code, out)
+		}
+		return out["untrusted_proxies"]
+	}
+	for _, trusted := range []bool{false, true} {
+		var conf []func(*gateway.Config)
+		if trusted {
+			conf = append(conf, behindProxy)
+		}
+		g := newGW(t, conf...)
+		g.user("bob", "/")
+		admin, bob := g.login("admin"), g.login("bob")
+		if h := hint(admin); h != nil {
+			t.Errorf("没有代理时不该提醒：%v", h)
+		}
+		for range auth.MaxFails {
+			newClient(t, g.ts.URL).from("198.51.100.66", "POST", "/api/v1/auth/login", map[string]string{"name": "admin", "password": "wrong"})
+		}
+		code, _ := newClient(t, g.ts.URL).from("203.0.113.5", "POST", "/api/v1/auth/login", map[string]string{"name": "admin", "password": "password1"})
+		if h := fmt.Sprint(hint(admin)); trusted && (code != 200 || h != "<nil>") || !trusted && (code != 429 || h != "[127.0.0.1]") {
+			t.Errorf("登记为可信：%v，别人登录：%d，提醒：%v", trusted, code, h)
+		}
+		if b, a := hint(bob), hint(newClient(t, g.ts.URL)); b != nil || a != nil {
+			t.Errorf("只有管理员看得到：%v %v", b, a)
+		}
+	}
+}
+
 // WebDAV 客户端会同时发来很多请求，每个都带着应用密码。密码是对的就不能因为“同时在核对的太多”而失败，
 // 哪怕这个地址刚输错过几次。
 func TestManyWebDAVRequestsAtOnce(t *testing.T) {

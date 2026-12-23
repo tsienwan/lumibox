@@ -68,7 +68,15 @@ files.example.com {
 }
 ```
 
-If the proxy runs in another container, also set `LUMIBOX_TRUSTED_PROXIES` to its address so `X-Forwarded-For` is honored.
+Whenever there is a reverse proxy in front, set `LUMIBOX_TRUSTED_PROXIES` to its address and run `docker compose up -d` again (or restart the program if you run it directly). Without it, Lumibox only sees the proxy, so everyone counts as the same visitor: after five wrong passwords from anyone, nobody can sign in for five minutes, and the activity log cannot tell people apart. Use the address Lumibox sees the proxy at:
+
+| Where the proxy runs | What to set |
+| --- | --- |
+| Lumibox in Docker (the compose file above), proxy installed on the host | The address of the Docker bridge, for example `192.0.2.1`. Look it up with `docker network inspect lumibox_default -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}'` |
+| Proxy in another container | The subnet of the network both containers share, for example `192.0.2.0/24`. Same command, with `Subnet` instead of `Gateway` |
+| Proxy and Lumibox both installed directly on the same machine | `127.0.0.1` (`::1` if the proxy connects over IPv6) |
+
+`lumibox_default` is the network compose creates for this directory; if yours has another name, find it with `docker network ls`. When the setting is missing or wrong, the log and the top of the administrator's **Settings** page show the address Lumibox actually sees, so you can copy it from there. Only list your own reverse proxy: a program that merely forwards a port without handling HTTP must not be listed, or anyone could fake where they come from and get around the wrong-password limit.
 
 WebDAV and API tokens (MCP and the HTTP API) only work over HTTPS: app passwords, tokens and file contents would otherwise travel in the clear, where anyone on the way could read or change them. Requests over plain HTTP are rejected; the only exception is a program on the same machine connecting to Lumibox directly. The proxy must tell Lumibox that the client used https with `X-Forwarded-Proto` (Caddy does this by default; with nginx add `proxy_set_header X-Forwarded-Proto $scheme;`).
 
@@ -93,7 +101,7 @@ chmod +x lumibox_linux_amd64
 | `-data` | `LUMIBOX_DATA` | Data directory, default `data` |
 | `-public-url` | `LUMIBOX_PUBLIC_URL` | Public URL such as `https://files.example.com`, used for origin checks and secure cookies |
 | `-alt-urls` | `LUMIBOX_ALT_URLS` | Alternate addresses: other addresses that also open this site (for example `https://cn.files.example.com` relayed through another machine), separated by spaces or commas, up to 10. Each must use https and be the public URL's domain or a subdomain of it, so passkeys keep working on them. With single sign-on, register the callback URL of every address at the identity provider; copied share links use the address you are on |
-| `-trusted-proxies` | `LUMIBOX_TRUSTED_PROXIES` | Trusted reverse proxy addresses or ranges, comma separated; only their `X-Forwarded-For` is honored |
+| `-trusted-proxies` | `LUMIBOX_TRUSTED_PROXIES` | Trusted reverse proxy addresses or ranges, comma separated; only their `X-Forwarded-For` is honored. Required when there is a reverse proxy in front, see [Serve it over HTTPS](#serve-it-over-https) |
 | | `LUMIBOX_MANAGED_BY` | Name of the deployment tool that manages this instance (Hostower sets `hostower`). When set, Lumibox only checks for new versions and leaves updating to that tool |
 | | `LUMIBOX_MASTER_KEY_FILE` | Master key file for the credential store. If unset it is generated in the data directory; moving it elsewhere is recommended |
 | | `GOMEMLIMIT` | Memory use at which Lumibox starts reclaiming memory aggressively, such as `900MiB`. Defaults to three quarters of the container's memory limit, or of the machine's memory when there is none |

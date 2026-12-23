@@ -76,6 +76,9 @@ export function Settings({ boot, onSaved }: { boot: Boot; onSaved: () => void })
       <PageHead title={t("设置")} sub={admin ? t("个人账号和偏好，以及整个站点的设置") : t("个人账号、登录安全和偏好")} />
       <div className="lb-content">
         {admin && boot.restore_pending && <div className="note warn" style={{ marginBottom: 14 }}><CircleAlert /><span>{t("已上传备份，重启后才会还原。")}</span></div>}
+        {admin && boot.untrusted_proxies && <div className="note warn" style={{ marginBottom: 14 }}><CircleAlert /><span>
+          {t("经 {ip} 来的人现在都被当成同一个来源：有人连着输错几次密码，所有人都会暂时登录不了，操作记录里也分不出是谁。如果那是你自己的反向代理，把这个地址加进 LUMIBOX_TRUSTED_PROXIES 再重启；如果只是转发端口，不要加。", { ip: boot.untrusted_proxies.join(t("、")) })}
+        </span></div>}
         <div className="settings-layout">
           <nav className="settings-nav" ref={nav} aria-label={t("设置分区")}>
             <div className="settings-group" role="presentation">{t("个人")}</div>
