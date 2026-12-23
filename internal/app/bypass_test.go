@@ -15,6 +15,7 @@ import (
 
 	"github.com/tsienwan/lumibox/internal/access"
 	"github.com/tsienwan/lumibox/internal/auth"
+	"github.com/tsienwan/lumibox/internal/meta"
 	"github.com/tsienwan/lumibox/internal/share"
 	"github.com/tsienwan/lumibox/internal/task"
 )
@@ -472,6 +473,53 @@ func TestMCPSharesInScope(t *testing.T) {
 	}
 	if isErr, text := all("delete_share", map[string]any{"id": out}); isErr {
 		t.Errorf("不限目录的令牌应该删得掉：%s", text)
+	}
+}
+
+// MCP 搜索和网页搜索看到的一样，用户的根目录不是 / 时也是：禁止的、隐藏的、要密码的不露出名字，限定目录的令牌搜得到范围里的。
+func TestMCPSearchSameAsWeb(t *testing.T) {
+	g := newGW(t)
+	for _, p := range []string{"公/公开计划.txt", "公/藏起来的计划.txt", "禁/机密计划.txt", "锁/上锁计划.txt", "别处/另一个计划.txt"} {
+		g.indexed("/甲/家/"+p, false, 1, 1)
+	}
+	g.indexed("/甲/外面的计划.txt", false, 1, 1)
+	bob := g.user("bob", "/甲/家")
+	g.rule("/甲", "allow", access.List, access.Read)
+	g.rule("/甲/家/禁", "deny", access.List, access.Read)
+	g.lock("/甲/家/锁", "opensesame")
+	if err := g.metas.Save(meta.Meta{Path: "/甲/家/公", Hide: &meta.Field[[]string]{Value: []string{"^藏"}}}, auth.HashPassword); err != nil {
+		t.Fatal(err)
+	}
+	const open = "/公/公开计划.txt,/别处/另一个计划.txt"
+	if got := hits(g.login("bob"), "q=计划&sort=name"); got != open {
+		t.Fatalf("网页上搜到的是 %s，应为 %s", got, open)
+	}
+	for _, c := range []struct {
+		u     *auth.User
+		paths []string
+		want  string
+	}{
+		{bob, []string{"/甲/家"}, open},
+		{bob, []string{"/"}, open},
+		{bob, []string{"/甲/家/公"}, "/公/公开计划.txt"},
+		{bob, []string{"/甲/家/禁"}, ""},
+		{bob, []string{"/甲/家/公", "/甲/家/别处"}, open},
+		{g.admin, []string{"/甲/家/公"}, "/甲/家/公/公开计划.txt,/甲/家/公/藏起来的计划.txt"},
+	} {
+		_, tool := g.token(c.u, true, c.paths...)
+		isErr, text := tool("search", map[string]any{"query": "计划"})
+		var out struct{ Hits []struct{ Path string } }
+		if err := json.Unmarshal([]byte(text), &out); isErr || err != nil {
+			t.Fatal(text)
+		}
+		got := []string{}
+		for _, h := range out.Hits {
+			got = append(got, h.Path)
+		}
+		slices.Sort(got)
+		if s := strings.Join(got, ","); s != c.want {
+			t.Errorf("%s 限定在 %v 的令牌搜到 %q，应为 %q", c.u.Name, c.paths, s, c.want)
+		}
 	}
 }
 

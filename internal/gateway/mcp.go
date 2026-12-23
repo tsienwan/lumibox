@@ -423,17 +423,11 @@ var mcpTools = map[string]mcpTool{
 			if err != nil {
 				return nil, err
 			}
+			// 索引里的已经是全局路径，不能再交给 mcpPath 拼一次用户的根目录；和网页搜索用同一套判断。
+			u := c.Limited()
 			hits, err := s.Search.Search(r.Context(), a.Query, scope, 100, func(p string) bool {
-				if _, err := s.mcpPath(c, p, access.List); err != nil || s.FS.InBacking(p) {
-					return false
-				}
-				if !c.User.IsAdmin() {
-					eff := s.Meta.Resolve(path.Dir(p))
-					if eff.Hidden(path.Base(p)) || eff.PasswordHash != "" {
-						return false
-					}
-				}
-				return true
+				state, _ := s.look(r, u, p)
+				return state == seeOK
 			})
 			if err != nil {
 				return nil, err
