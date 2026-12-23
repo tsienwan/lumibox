@@ -652,8 +652,9 @@ func Drivers() []DriverView {
 // ---- 目录缓存 ----
 
 type dirCache struct {
-	mu sync.Mutex
-	m  map[string]cacheEntry
+	mu    sync.Mutex
+	m     map[string]cacheEntry
+	swept time.Time // 上次清掉过期目录的时间
 }
 
 type cacheEntry struct {
@@ -661,13 +662,32 @@ type cacheEntry struct {
 	exp  time.Time
 }
 
+// sweepEvery 是最多隔多久清一次过期的目录。
+const sweepEvery = time.Minute
+
 func newDirCache() *dirCache { return &dirCache{m: map[string]cacheEntry{}} }
+
+// sweep 清掉全部过期的目录，调用时已经拿着锁。没人再看的目录不会自己走掉：
+// 建一次索引会把每个目录都放进来，不清的话这些列表一直占着内存。
+func (c *dirCache) sweep(now time.Time) {
+	if now.Sub(c.swept) < sweepEvery {
+		return
+	}
+	c.swept = now
+	for k, e := range c.m {
+		if now.After(e.exp) {
+			delete(c.m, k)
+		}
+	}
+}
 
 func (c *dirCache) get(k string) ([]driver.Entry, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	now := time.Now()
+	c.sweep(now)
 	e, ok := c.m[k]
-	if !ok || time.Now().After(e.exp) {
+	if !ok || now.After(e.exp) {
 		delete(c.m, k)
 		return nil, false
 	}
@@ -677,15 +697,9 @@ func (c *dirCache) get(k string) ([]driver.Entry, bool) {
 func (c *dirCache) put(k string, ents []driver.Entry, ttl time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if len(c.m) > 5000 {
-		now := time.Now()
-		for key, e := range c.m {
-			if now.After(e.exp) {
-				delete(c.m, key)
-			}
-		}
-	}
-	c.m[k] = cacheEntry{ents: ents, exp: time.Now().Add(ttl)}
+	now := time.Now()
+	c.sweep(now)
+	c.m[k] = cacheEntry{ents: ents, exp: now.Add(ttl)}
 }
 
 // dropPrefix 让某个目录及其下所有子目录的缓存失效。
