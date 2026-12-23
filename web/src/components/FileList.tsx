@@ -136,7 +136,7 @@ export function useLongPress(press?: (idx: number) => void) {
 /** 手机列表每行的第二行字：存储显示类型，文件夹显示修改时间，文件显示大小和修改时间。 */
 function subline(it: Item, t: ReturnType<typeof useT>): ReactNode {
   const time = fmtTime(it.mtime);
-  if (it.mount) return it.driver_name || kindLabel(it);
+  if (it.mount) return it.driver_name ? t(it.driver_name) : kindLabel(it);
   if (it.is_dir) return time === "—" ? t("文件夹") : time;
   return time === "—" ? fmtSize(it.size) : fmtSize(it.size) + " · " + time;
 }

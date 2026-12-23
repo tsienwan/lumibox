@@ -75,8 +75,8 @@ function translateTemplate(text: string): string | undefined {
     if (!m) continue;
     let s = tp.out;
     // 填进去的值本身也可能是要翻译的句子或模板（例如“读取发布信息失败：服务器返回 403”），一层层往下翻；
-    // 值总比整句短，所以一定会停。
-    tp.names.forEach((n, i) => { const v = m[i + 1]; s = s.split("{" + n + "}").join(dict[v] ?? (v.length < text.length ? translateTemplate(v) : undefined) ?? v); });
+    // 值总比整句短，所以一定会停。{file} 是用户自己的文件名、目录名，照原样，不然叫“照片”的目录会被翻译掉。
+    tp.names.forEach((n, i) => { const v = m[i + 1]; s = s.split("{" + n + "}").join(n === "file" ? v : dict[v] ?? (v.length < text.length ? translateTemplate(v) : undefined) ?? v); });
     return s;
   }
   return undefined;

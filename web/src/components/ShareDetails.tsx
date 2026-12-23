@@ -38,8 +38,8 @@ export function ShareDetails({ share, status, onEdit, onClose }: { share: Share;
       </CopyField>
       {err ? <div className="note crit" role="alert"><CircleAlert /><span>{err}</span></div> : !data ? <Empty /> : <>
         <div className="sd-days">
-          <DayBars title={t("访问")} days={lastDays(data, "visits")} />
-          <DayBars title={t("下载")} days={lastDays(data, "downloads")} />
+          <DayBars title={t("来访次数")} days={lastDays(data, "visits")} />
+          <DayBars title={t("下载次数")} days={lastDays(data, "downloads")} />
         </div>
         {!data.items.length ? <Empty icon={<DoorOpen />} title={t("还没有人来过")} /> : (
           <ul className="sd-log" role="list" aria-label={t("访问记录")} tabIndex={0}>
