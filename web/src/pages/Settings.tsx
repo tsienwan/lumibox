@@ -470,6 +470,7 @@ function OfflineSection() {
           )}
         </fieldset>
       ))}
+      <span className="hint">{t("交给外部工具时由那个工具自己连网，Lumibox 不拦内网地址；要限制，请在运行它的机器或容器上限制网络。")}</span>
     </Card>
   );
 }

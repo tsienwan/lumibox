@@ -1575,6 +1575,7 @@ export default {
   "交给 Transmission 下载种子和磁力链接": "Hands torrents and magnet links to Transmission",
   "交给 aria2 下载，支持 HTTP、FTP、BT 和磁力链接": "Hands downloads to aria2: HTTP, FTP, BitTorrent and magnet links",
   "交给 qBittorrent 下载种子和磁力链接": "Hands torrents and magnet links to qBittorrent",
+  "交给外部工具时由那个工具自己连网，Lumibox 不拦内网地址；要限制，请在运行它的机器或容器上限制网络。": "External tools connect to the network themselves, and Lumibox doesn't block private addresses for them. To limit this, restrict the network on the machine or container that runs the tool.",
   "会居中裁成正方形。": "The image is cropped to a centered square.",
   "允许还是禁止": "Allow or deny",
   "其他": "Other",
