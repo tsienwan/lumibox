@@ -33,3 +33,23 @@ func TestRenamed(t *testing.T) {
 		}
 	}
 }
+
+// 限制按只差大小写这类写法的路径也算一份，原来就写对的和 New 一样。
+func TestNewFolded(t *testing.T) {
+	mv := Move{From: "/a/Big", To: "/x", Stay: []string{"/a/Big/mnt"}}
+	for p, want := range map[string]string{
+		"/a/Big": "/x", "/a/Big/C": "/x/C", // 正好写着 From
+		"/a/big": "/x", "/A/BIG./C": "/x/C", "/a/big/Sub/Dir": "/x/Sub/Dir", // 下面几段照原来的写法
+		"/a": "", "/a/bigger": "", "/a/Big/mnt/z": "", "/": "", // 没动的
+	} {
+		if got, ok := mv.NewFolded(p); ok != (want != "") || ok && got != want {
+			t.Errorf("%s → %q %v，应为 %q", p, got, ok, want)
+		}
+	}
+	if np, ok := (Move{From: "/a/big", To: "/a/BIG"}).NewFolded("/a/Big/x"); ok {
+		t.Errorf("只是换个大小写写法时，原来的限制本来就管着那里：%s", np)
+	}
+	if np, _ := (Move{From: "/nas", To: "/"}).NewFolded("/NAS/x"); np != "/x" {
+		t.Errorf("/NAS/x 换到根目录：%q", np)
+	}
+}

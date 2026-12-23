@@ -45,12 +45,13 @@ func (s *Server) servePlaylist(w http.ResponseWriter, r *http.Request, u *auth.U
 	ttl := s.linkTTL()
 	sub := subjectOf(u)
 	vault, _, _ := s.FS.LockOf(dir)
-	pwd := s.Meta.Resolve(dir).PasswordHash
+	pwd := s.Meta.Resolve(dir)
 	// open 报告目录 d 是不是已经解锁了。签名的下载地址不再查目录密码和加密库的锁，所以签之前要在这里查：
 	// 列表里写什么地址由放文件的人说了算。和列表在同一把锁里的直接算解锁了，能打开列表就说明过了这一关；
 	// 外部播放器凭签名来，没有登录，一律再查的话，分片放在子目录里的视频就放不了。
 	open := func(d string) bool {
-		if v, _, _ := s.FS.LockOf(d); v == vault && s.Meta.Resolve(d).PasswordHash == pwd {
+		e := s.Meta.Resolve(d)
+		if v, _, _ := s.FS.LockOf(d); v == vault && e.PasswordHash == pwd.PasswordHash && e.AlsoHash == pwd.AlsoHash {
 			return true
 		}
 		return s.checkPassword(r, u, d) == nil

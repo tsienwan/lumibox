@@ -227,7 +227,12 @@ func pwCookieName(hash string) string {
 
 // unlocked 报告某个设了密码的目录是否已经被这个浏览器解锁。改了密码之后旧的解锁自动失效。
 func (s *Server) unlocked(r *http.Request, eff *meta.Effective) bool {
-	c, err := r.Cookie(pwCookieName(eff.PasswordHash))
+	return s.hasPassword(r, eff.PasswordHash) && (eff.AlsoHash == "" || s.hasPassword(r, eff.AlsoHash))
+}
+
+// hasPassword 报告这个浏览器有没有输过哈希是 hash 的目录密码。
+func (s *Server) hasPassword(r *http.Request, hash string) bool {
+	c, err := r.Cookie(pwCookieName(hash))
 	if err != nil {
 		return false
 	}
@@ -239,7 +244,7 @@ func (s *Server) unlocked(r *http.Request, eff *meta.Effective) bool {
 	if err != nil || time.Now().Unix() > e {
 		return false
 	}
-	return s.Signer.CheckMAC(sig, "unlock", eff.PasswordHash, exp)
+	return s.Signer.CheckMAC(sig, "unlock", hash, exp)
 }
 
 var errPasswordRequired = &apiError{http.StatusForbidden, "password_required", "这个目录需要密码"}
@@ -312,17 +317,21 @@ func (s *Server) handleUnlock(w http.ResponseWriter, r *http.Request, u *auth.Us
 		return err
 	}
 	eff := s.Meta.Resolve(g)
-	if eff.PasswordHash == "" {
+	hash := eff.PasswordHash
+	if hash == "" {
 		return writeJSON(w, map[string]bool{"ok": true})
 	}
+	if eff.AlsoHash != "" && s.hasPassword(r, hash) { // 要两个密码时一个一个来，页面会接着问下一个
+		hash = eff.AlsoHash
+	}
 	ip := s.clientIP(r)
-	if !s.Auth.Allowed(ip) || !auth.CheckPassword(eff.PasswordHash, in.Password) {
+	if !s.Auth.Allowed(ip) || !auth.CheckPassword(hash, in.Password) {
 		s.Auth.NoteFailure(ip)
 		s.noteFailed(r, u, activity.ViaWeb, failFolder, eff.PasswordPath)
 		return &apiError{http.StatusForbidden, "bad_password", "密码不对"}
 	}
 	exp := strconv.FormatInt(time.Now().Add(7*24*time.Hour).Unix(), 10)
-	http.SetCookie(w, &http.Cookie{Name: pwCookieName(eff.PasswordHash), Value: exp + "." + s.Signer.MAC("unlock", eff.PasswordHash, exp),
+	http.SetCookie(w, &http.Cookie{Name: pwCookieName(hash), Value: exp + "." + s.Signer.MAC("unlock", hash, exp),
 		Path: "/", HttpOnly: true, Secure: s.secure(r), SameSite: http.SameSiteLaxMode, MaxAge: 7 * 24 * 3600})
 	return writeJSON(w, map[string]bool{"ok": true})
 }

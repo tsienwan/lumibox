@@ -2,9 +2,12 @@ package access
 
 import (
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/tsienwan/lumibox/internal/auth"
+	"github.com/tsienwan/lumibox/internal/follow"
 	"github.com/tsienwan/lumibox/internal/store"
 )
 
@@ -224,5 +227,93 @@ func TestTokenLimit(t *testing.T) {
 	}
 	if e.Decide(la, "/私人/a.txt", Read) == nil || e.Decide(admin, "/私人/a.txt", Delete) != nil {
 		t.Fatal("不带令牌的管理员不受影响")
+	}
+}
+
+// 有的存储不分大小写：拒绝规则连只差大小写、结尾多了点和空格的写法也管；允许规则、列表、令牌限定的目录只认原样的写法。
+func TestDenyFoldsCase(t *testing.T) {
+	e, au := newEngine(t)
+	bob, _ := au.CreateUser("bob", "password1", auth.RoleUser, "/")
+	rule := func(p, effect string, acts ...Action) int64 {
+		t.Helper()
+		r, err := e.SaveRule(Rule{SubjectKind: SubjectUser, SubjectID: bob.ID, Path: p, Actions: acts, Effect: effect})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.ID
+	}
+	check := func(p string, act Action, want bool) {
+		t.Helper()
+		if got := e.Decide(bob, p, act) == nil; got != want {
+			t.Errorf("%s %s = %v，应为 %v", act, p, got, want)
+		}
+	}
+	rule("/Nas", "allow", List, Read, Move)
+	rule("/Nas/Café", "deny", Read)
+	rule("/Nas/Café/Menu", "allow", Read)
+	for _, p := range []string{"/Nas/Café", "/Nas/café/a", "/Nas/CAFÉ/a", "/Nas/Cafe\u0301/a", "/Nas/Café./a", "/Nas/Café /a"} {
+		check(p, Read, false)
+		check(p, List, true)
+	}
+	check("/Nas/Café/Menu/a", Read, true) // 更具体的允许照旧管用，但要写得一样
+	check("/Nas/café/menu/a", Read, false)
+	check("/Nas/Café2/a", Read, true)
+	check("/Nas/Caf/a", Read, true)
+	check("/nas/a", List, false) // 允许规则不分大小写的话就放多了
+	rule("/Nas/new", "allow", Read)
+	check("/Nas/New/a", Read, true) // 继承 /Nas 的
+	// 同一层上原样的允许和换个写法的拒绝：拒绝优先。
+	rule("/Nas/Both", "allow", Read)
+	rule("/Nas/both", "deny", Read)
+	check("/Nas/Both/a", Read, false)
+
+	if e.Uniform(bob, "/Nas") || e.Uniform(bob, "/NAS") || !e.Uniform(bob, "/Nas/café") || !e.Uniform(bob, "/Nas/New") {
+		t.Error("下面有没有更严的限制，也要不分大小写地看")
+	}
+}
+
+// 按另一种大小写写法改名、移动：拒绝规则复制一份过去、原来的留着；允许规则不动。没动成就撤回。
+func TestCarryFoldsCase(t *testing.T) {
+	e, _ := newEngine(t)
+	for _, r := range []Rule{{Path: "/a/Big", Effect: "deny"}, {Path: "/a/Big/Sub", Effect: "deny"}, {Path: "/a/Big", Effect: "allow"}, {Path: "/a/big/own", Effect: "deny"}} {
+		r.SubjectKind, r.Actions = SubjectEveryone, []Action{Read}
+		if _, err := e.SaveRule(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	paths := func() string {
+		var out []string
+		for _, r := range e.Rules() {
+			out = append(out, r.Effect+" "+r.Path)
+		}
+		slices.Sort(out)
+		return strings.Join(out, "，")
+	}
+	before := paths()
+	const stay = "allow /a/Big，deny /a/Big，deny /a/Big/Sub，"
+	for _, c := range []struct {
+		res  follow.Result
+		want string
+	}{
+		{follow.Undone, before},
+		{follow.Done, stay + "deny /a/x，deny /a/x/Sub，deny /a/x/own"},
+	} {
+		settle, err := e.Carry(follow.Move{From: "/a/big", To: "/a/x"})
+		if err != nil || settle == nil {
+			t.Fatal(err)
+		}
+		if got := paths(); got != stay+"deny /a/big/own，deny /a/x，deny /a/x/Sub，deny /a/x/own" {
+			t.Errorf("动文件之前两边都要有：%s", got)
+		}
+		if err := settle(c.res); err != nil {
+			t.Fatal(err)
+		}
+		if got := paths(); got != c.want {
+			t.Errorf("结果 %v：%s\n应为 %s", c.res, got, c.want)
+		}
+	}
+	// 只是换个大小写写法：不用再复制一份。
+	if settle, err := e.Carry(follow.Move{From: "/a/BIG", To: "/a/bIG"}); err != nil || settle != nil {
+		t.Errorf("本来就管着新的写法，不该再动：%v", err)
 	}
 }

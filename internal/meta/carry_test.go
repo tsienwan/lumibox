@@ -2,7 +2,13 @@ package meta
 
 import (
 	"encoding/json"
+	"errors"
+	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/tsienwan/lumibox/internal/follow"
+	"github.com/tsienwan/lumibox/internal/store"
 )
 
 // 目标那里已经有设置时怎么合：整个换过来的以自己的为准；并进去的以那里的为准，已经要密码的不换，隐藏规则都算。
@@ -34,5 +40,117 @@ func TestJoin(t *testing.T) {
 	}
 	if encode(Meta{Path: "/x"}) != "" {
 		t.Error("什么都没设时不该留下一条空的")
+	}
+}
+
+// 有的存储不分大小写：目录密码连只差大小写的写法也管，跟着走时复制一份、原来的留着；其余字段只管原样的写法。
+func TestPasswordFoldsCase(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s, _ := New(db)
+	set := func(p, pwd, readme string, self bool) {
+		t.Helper()
+		m := Meta{Path: p}
+		if pwd != "" {
+			m.Password = &Field[string]{Value: pwd, Self: self}
+		}
+		if readme != "" {
+			m.Readme = &Field[string]{Value: readme}
+		}
+		if err := s.Save(m, func(x string) (string, error) { return x, nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 生效的密码写成“密码@设在哪里”，还要另一个时写在加号后面。
+	pwd := func(p string) string {
+		e := s.Resolve(p)
+		out := e.PasswordHash + "@" + e.PasswordPath
+		if e.AlsoHash != "" {
+			out += "+" + e.AlsoHash
+		}
+		return out
+	}
+	want := func(p, w string) {
+		t.Helper()
+		if got := pwd(p); got != w {
+			t.Errorf("%s 的密码是 %s，应为 %s", p, got, w)
+		}
+	}
+	set("/n/Big", "big", "说明", false)
+	set("/n/Big/In", "in", "", false)
+	set("/n/Self", "self", "", true)
+	set("/up", "up", "", false)
+	set("/up/Side", "side", "", false)
+	want("/n/Big/x", "big@/n/Big")
+	want("/n/big/x", "big@/n/Big")
+	want("/N/BIG./in/x", "in@/n/Big/In")
+	want("/n/bigger", "@")
+	want("/n/SELF", "self@/n/Self")
+	want("/n/SELF/x", "@")
+	want("/up/Side/x", "side@/up/Side") // 原样写着的，只要它自己的，和原来一样
+	want("/up/side/x", "side@/up/Side+up")
+	want("/UP/x", "up@/up")
+	if e := s.Resolve("/n/big"); e.Readme != "" {
+		t.Error("说明只管原样的写法")
+	}
+	if got := strings.Join(s.LockedUnder("/N"), " "); got != "/n/Big /n/Big/In /n/Self" {
+		t.Errorf("下面设了密码的：%s", got)
+	}
+	if got := strings.Join(s.LockedUnder("/n/BIG"), " "); got != "/n/Big/In" {
+		t.Errorf("它自己不算在下面：%s", got)
+	}
+
+	// 两种写法都有设置时，正好写着的优先。
+	set("/n/big", "small", "", false)
+	want("/n/big/x", "small@/n/big")
+	want("/n/Big/x", "big@/n/Big")
+	want("/n/BIG/x", "big@/n/Big")
+	s.Delete("/n/big")
+
+	// 按另一种写法改名：没动成就撤回；动成了两边都有，自己的说明等其他设置照旧跟着走。
+	set("/n/big", "", "小写的说明", false)
+	mv := follow.Move{From: "/n/big", To: "/n/New"}
+	for _, r := range []follow.Result{follow.Undone, follow.Done} {
+		settle, err := s.Carry(mv)
+		if err != nil || settle == nil {
+			t.Fatal(err)
+		}
+		want("/n/New/x", "big@/n/New")
+		if err := settle(r); err != nil {
+			t.Fatal(err)
+		}
+		if r == follow.Undone {
+			want("/n/New/x", "@")
+		}
+	}
+	want("/n/New/x", "big@/n/New")
+	want("/n/New/In/x", "in@/n/New/In")
+	want("/n/Big/x", "big@/n/Big")
+	want("/n/Big/In/x", "in@/n/Big/In")
+	if s.Resolve("/n/New").Readme != "小写的说明" {
+		t.Error("自己的说明应该跟着走")
+	}
+	if _, ok := s.Get("/n/big"); ok {
+		t.Error("正好写着旧路径的设置应该搬走了")
+	}
+
+	// 并进已有的目录：两边的密码按同样的办法比。
+	set("/t/box", "other", "", false)
+	if _, err := s.Carry(follow.Move{From: "/n/BIG", To: "/t/Box", Merge: true}); !errors.Is(err, ErrPasswords) {
+		t.Errorf("两边的密码不一样，不该合到一起：%v", err)
+	}
+	set("/t/box", "big", "", false)
+	s.Delete("/n/Big/In")
+	settle, err := s.Carry(follow.Move{From: "/n/BIG", To: "/t/Box", Merge: true})
+	if err != nil || settle == nil {
+		t.Fatalf("两边的密码一样，应该能合：%v", err)
+	}
+	settle(follow.Done)
+	want("/t/Box/x", "big@/t/box") // 那里本来就要这个密码，不用再写一份
+	if _, ok := s.Get("/t/Box"); ok {
+		t.Error("没有别的设置要带，不该留下一条空的")
 	}
 }

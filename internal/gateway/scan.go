@@ -10,6 +10,7 @@ import (
 
 	"github.com/tsienwan/lumibox/internal/access"
 	"github.com/tsienwan/lumibox/internal/auth"
+	"github.com/tsienwan/lumibox/internal/fold"
 	"github.com/tsienwan/lumibox/internal/meta"
 	"github.com/tsienwan/lumibox/internal/search"
 	"github.com/tsienwan/lumibox/internal/vfs"
@@ -37,7 +38,7 @@ func (it treeItem) path() string { return path.Join(it.Dir, it.Name) }
 // treeScan 是一次遍历。
 type treeScan struct {
 	u     *auth.User
-	skip  []string // 整个跳过的目录（全局路径）
+	skip  []string // 整个跳过的目录（全局路径，照设置里的写法，大小写可能和存储里的不一样）
 	fresh bool     // 不用索引，全部重新列
 	each  func(treeItem) error
 
@@ -47,6 +48,22 @@ type treeScan struct {
 
 	dir string // eff 是哪个目录的
 	eff *meta.Effective
+
+	skipped map[string]bool // skip 换成只用来比较的写法（见 fold）
+}
+
+// skips 报告目录 p 要不要整个跳过。
+func (sc *treeScan) skips(p string) bool {
+	if len(sc.skip) == 0 {
+		return false
+	}
+	if sc.skipped == nil {
+		sc.skipped = map[string]bool{}
+		for _, x := range sc.skip {
+			sc.skipped[fold.Path(x)] = true
+		}
+	}
+	return sc.skipped[fold.Path(p)]
 }
 
 // lockedUnder 返回 g 下面这个请求还没有解锁的目录：设了密码的，和锁着的加密库。
@@ -90,7 +107,7 @@ func (s *Server) shows(r *http.Request, u *auth.User) func(p string) bool {
 // sees 报告遍历时目录 dir 里的一项要不要算进去。
 func (s *Server) sees(sc *treeScan, dir, name string) bool {
 	child := path.Join(dir, name)
-	if s.FS.IsBacking(child) || slices.Contains(sc.skip, child) || !s.Access.CanSee(sc.u, child) {
+	if s.FS.IsBacking(child) || sc.skips(child) || !s.Access.CanSee(sc.u, child) {
 		return false
 	}
 	if sc.u.IsAdmin() {

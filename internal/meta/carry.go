@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"path"
 	"slices"
 	"time"
@@ -38,15 +39,26 @@ func (s *Store) Carry(mv follow.Move) (func(follow.Result) error, error) {
 		s.mu.RUnlock()
 		return nil, ErrPasswords
 	}
-	src := map[string]*Meta{} // 旧路径 → 设置
+	src := map[string]*Meta{}  // 旧路径 → 设置
+	take := map[string]*Meta{} // 新位置 → 带过去的设置
 	for p, m := range s.m {
-		if _, ok := mv.New(p); ok {
-			src[p] = m
+		if np, ok := mv.New(p); ok {
+			src[p], take[np] = m, m
+		}
+	}
+	// 只差大小写这类写法的路径上的密码也管着要动的目录：复制一份过去，原来的留着（见 follow.Move.NewFolded）。
+	for _, p := range slices.Sorted(maps.Keys(s.m)) {
+		if np, ok := mv.NewFolded(p); ok && src[p] == nil && s.m[p].Password != nil {
+			x := Meta{Path: np}
+			if take[np] != nil {
+				x = *take[np]
+			}
+			x.Password = first(x.Password, s.m[p].Password)
+			take[np] = &x
 		}
 	}
 	var to []carried
-	for p, m := range src {
-		np, _ := mv.New(p)
+	for np, m := range take {
 		c := carried{path: np}
 		if there := s.m[np]; there != nil {
 			c.old = encode(*there)
@@ -110,8 +122,11 @@ func (s *Store) Carry(mv follow.Move) (func(follow.Result) error, error) {
 func (s *Store) touches(mv follow.Move) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	for p := range s.m {
+	for p, m := range s.m {
 		if _, ok := mv.New(p); ok {
+			return true
+		}
+		if _, ok := mv.NewFolded(p); ok && m.Password != nil {
 			return true
 		}
 	}
@@ -120,23 +135,26 @@ func (s *Store) touches(mv follow.Move) bool {
 
 // clash 报告并到一起之后，有没有哪个地方两边原来要的密码不一样：留哪个都会让只知道它的人看到另一边的内容。
 func (s *Store) clash(mv follow.Move) bool {
+	there := follow.Move{From: mv.From, To: mv.To}
 	back := follow.Move{From: mv.To, To: mv.From, Stay: mv.Taken}
 	differ := func(from, to string) bool {
-		a := nearest(from, func(p string) *Meta { // 只算跟着走的，从上级继承来的不跟着走
-			if _, ok := mv.New(p); !ok {
-				return nil
-			}
-			return s.m[p]
-		}, password)
-		b := nearest(to, s.at, password)
-		return a != nil && b != nil && a.Value != b.Value
+		a := s.lockOf(from, func(m *Meta) bool { // 只算跟着走的，从上级继承来的不跟着走
+			_, ok := mv.NewFolded(m.Path)
+			return ok
+		})
+		b := s.lockOf(to, nil)
+		return a != nil && b != nil && a.Password.Value != b.Password.Value
 	}
-	for p := range s.m {
-		if np, ok := mv.New(p); ok && !mv.InTaken(np) && differ(p, np) {
-			return true
+	for p := range s.m { // 两边都换成原样写在 From、To 下面的路径再比
+		if np, ok := mv.NewFolded(p); ok && !mv.InTaken(np) {
+			if op, _ := back.New(np); differ(op, np) {
+				return true
+			}
 		}
-		if op, ok := back.New(p); ok && differ(op, p) {
-			return true
+		if op, ok := back.NewFolded(p); ok {
+			if np, _ := there.New(op); differ(op, np) {
+				return true
+			}
 		}
 	}
 	return false
@@ -144,10 +162,9 @@ func (s *Store) clash(mv follow.Move) bool {
 
 func (s *Store) at(p string) *Meta { return s.m[p] }
 
-func password(m *Meta) *Field[string] { return m.Password }
 func hidden(m *Meta) *Field[[]string] { return m.Hide }
 
-// nearest 找出 p 上生效的字段：从 p 往上，取最近一个设置了它的。
+// nearest 找出 p 上生效的字段：从 p 往上，取最近一个设置了它的。密码不一样，见 lockOf。
 func nearest[T any](p string, at func(string) *Meta, field func(*Meta) *Field[T]) *Field[T] {
 	for cur := p; ; cur = path.Dir(cur) {
 		if m := at(cur); m != nil {
@@ -180,7 +197,7 @@ func (s *Store) into(p string, mine *Meta) Meta {
 		there = &Meta{}
 	}
 	m := over(p, there, mine)
-	if nearest(p, s.at, password) != nil {
+	if s.lockOf(p, nil) != nil {
 		m.Password = there.Password
 	}
 	if h := nearest(p, s.at, hidden); h != nil && mine.Hide != nil {

@@ -4,6 +4,8 @@
 // 继承是逐字段的：每个字段从当前目录往上找，取最近一个设置了这个字段的祖先。
 // 子目录只设了 readme 时，父目录的密码照样生效。每个字段可以单独选“只作用于本目录”。
 //
+// 有的存储不分大小写，所以目录密码连只差大小写这类写法的路径也管（见 fold）；其余字段只管原样的路径。
+//
 // 隐藏只影响列表，不是访问控制；要禁止访问请用授权规则。
 package meta
 
@@ -17,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tsienwan/lumibox/internal/fold"
 )
 
 const version = 1
@@ -42,6 +46,7 @@ type Meta struct {
 type Effective struct {
 	PasswordPath string           `json:"-"` // 密码设在哪个目录上（解锁按它算）
 	PasswordHash string           `json:"-"`
+	AlsoHash     string           `json:"-"` // 还要的另一个密码，平时为空（见 Resolve）
 	Hide         []*regexp.Regexp `json:"-"`
 	Readme       string           `json:"readme,omitempty"`
 	Header       string           `json:"header,omitempty"`
@@ -61,10 +66,11 @@ func (e *Effective) Hidden(name string) bool {
 
 // Store 保存全部元信息（数量通常很少，全部放在内存里）。
 type Store struct {
-	db *sql.DB
-	mu sync.RWMutex
-	m  map[string]*Meta
-	re map[string][]*regexp.Regexp
+	db    *sql.DB
+	mu    sync.RWMutex
+	m     map[string]*Meta
+	re    map[string][]*regexp.Regexp
+	locks map[string][]*Meta // 设了密码的，按折叠后的路径（见 fold）查；同一个写法有几个时按路径排
 }
 
 // New 加载元信息。
@@ -74,13 +80,14 @@ func New(db *sql.DB) (*Store, error) {
 }
 
 func (s *Store) reload() error {
-	rs, err := s.db.Query(`SELECT path, data FROM metas`)
+	rs, err := s.db.Query(`SELECT path, data FROM metas ORDER BY path`)
 	if err != nil {
 		return err
 	}
 	defer rs.Close()
 	m := map[string]*Meta{}
 	re := map[string][]*regexp.Regexp{}
+	locks := map[string][]*Meta{}
 	for rs.Next() {
 		var p, raw string
 		rs.Scan(&p, &raw)
@@ -93,9 +100,13 @@ func (s *Store) reload() error {
 		if x.Hide != nil {
 			re[p] = compileAll(x.Hide.Value)
 		}
+		if x.Password != nil {
+			f := fold.Path(p)
+			locks[f] = append(locks[f], &x)
+		}
 	}
 	s.mu.Lock()
-	s.m, s.re = m, re
+	s.m, s.re, s.locks = m, re, locks
 	s.mu.Unlock()
 	return nil
 }
@@ -195,22 +206,48 @@ func (s *Store) Delete(p string) error {
 	return s.reload()
 }
 
-// LockedUnder 返回 p 下面（不含 p 本身）设了目录密码的路径。复制、移动、分享整个目录时要逐个核对这些密码。
+// LockedUnder 返回 p 下面（不含 p 本身）设了目录密码的路径，照设置里的写法。复制、移动、分享整个目录时要逐个核对这些密码。
 func (s *Store) LockedUnder(p string) []string {
-	p = path.Clean("/" + p)
+	p = fold.Path(path.Clean("/" + p))
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	var out []string
-	for k, m := range s.m {
-		if m.Password != nil && k != p && (p == "/" || strings.HasPrefix(k, p+"/")) {
-			out = append(out, k)
+	for f, ms := range s.locks {
+		if f != p && (p == "/" || strings.HasPrefix(f, p+"/")) {
+			for _, m := range ms {
+				out = append(out, m.Path)
+			}
 		}
 	}
 	sort.Strings(out)
 	return out
 }
 
+// lockOf 找出 p 上生效的密码设在哪里：从 p 往上取最近的一个，只算 only 认可的（为空时都算）。
+// 同一层上正好写着这个路径的优先，没有时看只差大小写这类写法的。调用方持有读锁。
+func (s *Store) lockOf(p string, only func(*Meta) bool) *Meta {
+	for cur, f := p, fold.Path(p); ; cur, f = path.Dir(cur), path.Dir(f) {
+		holds := func(m *Meta) bool {
+			return m != nil && m.Password != nil && (cur == p || !m.Password.Self) && (only == nil || only(m))
+		}
+		if m := s.m[cur]; holds(m) {
+			return m
+		}
+		for _, m := range s.locks[f] {
+			if holds(m) {
+				return m
+			}
+		}
+		if cur == "/" {
+			return nil
+		}
+	}
+}
+
 // Resolve 计算全局路径 p 上实际生效的元信息（逐字段继承）。
+//
+// 密码连只差大小写这类写法的也算，离得最近的生效。分大小写的存储上那是另一个目录的密码，只要它的话，
+// 本来该输上级密码的地方，知道旁边那个目录的密码就进得去了，所以这时原样比较得到的那个（AlsoHash）也要。
 func (s *Store) Resolve(p string) *Effective {
 	p = path.Clean("/" + p)
 	s.mu.RLock()
@@ -242,6 +279,9 @@ func (s *Store) Resolve(p string) *Effective {
 		if cur == "/" {
 			break
 		}
+	}
+	if m := s.lockOf(p, nil); m != nil && m.Password.Value != e.PasswordHash {
+		e.PasswordPath, e.PasswordHash, e.AlsoHash = m.Path, m.Password.Value, e.PasswordHash
 	}
 	return e
 }

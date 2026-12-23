@@ -2,9 +2,13 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -459,5 +463,163 @@ func TestTasksInScope(t *testing.T) {
 	own, _ := g.token(bob, false, "/乙")
 	if _, s := own("GET", "/tasks"); !strings.Contains(s, "清空回收站") {
 		t.Errorf("令牌能访问用户的全部目录时，应该和网页上一样：%s", s)
+	}
+}
+
+// 不分大小写的存储上，/云/Private 和 /云/private 是同一个目录：换个大小写写法，禁止规则和目录密码照样管用；
+// 按另一种写法改名、移动之后，限制也跟着过去。
+func TestOtherCaseKeepsLocks(t *testing.T) {
+	g := newGW(t)
+	os.MkdirAll(filepath.Join(g.dir, "c"), 0o755)
+	g.storage("/云", "test-nocase", map[string]any{"root": filepath.Join(g.dir, "c")})
+	u := g.user("bob", "/")
+	g.rule("/云", "allow", access.AllActions...)
+	g.dirs("/云/Private", "/云/Locked", "/云/Locked/Inner", "/云/Wrap", "/云/Wrap/Deny", "/云/Box", "/云/Box/Key", "/云/Open", "/云/Dst")
+	g.rule("/云/Private", "deny", access.AllActions...)
+	g.rule("/云/Wrap/Deny", "deny", access.Read)
+	g.lock("/云/Locked", "opensesame")
+	g.lock("/云/Box/Key", "boxkey")
+	g.put("/云/Private", "p.txt", "DENIED")
+	g.put("/云/Locked", "l.txt", "PWLOCKED")
+	g.put("/云/Locked/Inner", "i.txt", "PWLOCKED")
+	g.put("/云/Wrap/Deny", "d.txt", "DENIED")
+	g.put("/云/Box/Key", "k.txt", "PWLOCKED")
+	g.put("/云/Box", "ok.txt", "public")
+	g.put("/云/Open", "a.m3u8", "#EXTM3U\n../locked/l.txt\n../private/p.txt\n../Open/o.txt\n")
+	g.put("/云/Open", "o.txt", "public")
+	bob, admin, dav := g.login("bob"), g.login("admin"), g.davAs(u)
+
+	for _, p := range []string{"/云/Private/p.txt", "/云/private/p.txt", "/云/PRIVATE/P.TXT", "/云/wrap/deny/d.txt", "/云/WRAP/Deny/d.txt"} {
+		if code, _, body := bob.get("/d" + escaped(p)); code != 403 || strings.Contains(body, "DENIED") {
+			t.Errorf("禁止的文件换个写法 %s 就能下载：%d %s", p, code, body)
+		}
+		if code, _, body := dav("GET", p, ""); code < 400 || strings.Contains(body, "DENIED") {
+			t.Errorf("禁止的文件换个写法 %s，WebDAV 就能读：%d", p, code)
+		}
+	}
+	for _, p := range []string{"/云/Locked/l.txt", "/云/locked/l.txt", "/云/LOCKED/inner/i.txt", "/云/box/KEY/k.txt"} {
+		if code, _, body := bob.get("/d" + escaped(p)); code != 403 || !strings.Contains(body, "password_required") {
+			t.Errorf("要密码的文件换个写法 %s 就能下载：%d %s", p, code, body)
+		}
+		if code, out := bob.do("GET", "/api/v1/fs/stat?path="+url.QueryEscape(p), nil); code != 403 {
+			t.Errorf("要密码的文件换个写法 %s 就给了签名：%d %v", p, code, out)
+		}
+		if code, _, body := dav("GET", p, ""); code < 400 || strings.Contains(body, "PWLOCKED") {
+			t.Errorf("要密码的文件换个写法 %s，WebDAV 就能读：%d", p, code)
+		}
+	}
+	for p, want := range map[string]string{"/云/private": "", "/云/locked": "password_required", "/云/locked/INNER": "password_required"} {
+		if code, out := list(bob, p); code != 403 || want != "" && errCode(out) != want {
+			t.Errorf("换个写法就能列出 %s：%d %v", p, code, out)
+		}
+	}
+	if _, _, body := bob.get("/d" + escaped("/云/open/a.m3u8")); strings.Count(body, "/d/") != 1 || !strings.Contains(body, "o.txt?") {
+		t.Errorf("播放列表里换个写法就签了名：%s", body)
+	}
+	// 整个目录带走时，下面的限制换个写法也要核对；统计时跳过没解锁的。
+	if code, out := bob.do("POST", "/api/v1/fs/rename", map[string]string{"path": "/云/wrap", "name": "w2"}); code != 403 {
+		t.Errorf("下面有禁止规则，不该能整个改名：%d %v", code, out)
+	}
+	if code, out := bob.do("POST", "/api/v1/fs/copy", map[string]any{"src": []string{"/云/box"}, "dst": "/云/Open"}); code != 403 || errCode(out) != "password_required" {
+		t.Errorf("下面有要密码的目录，不该能整个复制：%d %v", code, out)
+	}
+	if rep := g.usage(bob, "/云/box", "/云/box", true); rep.n("files") != 1 || strings.Contains(fmt.Sprint(rep), "Key") {
+		t.Errorf("没解锁的目录不该算进占用分析：%v", rep)
+	}
+	g.wantLocked("bob", "/云/locked", "opensesame") // 同一个密码，哪种写法都能解锁
+	if code, _, body := bob.get("/d" + escaped("/云/box/ok.txt")); code != 200 || body != "public" {
+		t.Errorf("没有限制的文件换个写法应该照常：%d", code)
+	}
+
+	// 按另一种写法改名、移动。
+	g.rename(admin, "/云/locked", "Opened")
+	g.wantLocked("bob", "/云/Opened", "opensesame")
+	g.wantLocked("bob", "/云/opened/Inner", "opensesame")
+	g.rename(admin, "/云/private", "Shown")
+	if code, _, _ := bob.get("/d" + escaped("/云/Shown/p.txt")); code != 403 {
+		t.Errorf("按另一种写法改名之后，禁止规则应该还在：%d", code)
+	}
+	g.move(admin, "/云/Dst", "/云/box", "/云/wrap")
+	g.wantLocked("bob", "/云/Dst/box/Key", "boxkey")
+	if code, _, _ := bob.get("/d" + escaped("/云/Dst/wrap/Deny/d.txt")); code != 403 {
+		t.Errorf("按另一种写法移动之后，禁止规则应该还在：%d", code)
+	}
+}
+
+// 分大小写的存储上，只差大小写的两个目录一起受限；放行的规则、列表、没有这种重名的目录都和原来一样。
+func TestCaseSensitiveStorage(t *testing.T) {
+	g := newGW(t)
+	g.put("/甲", "Probe", "")
+	if g.exists("/甲/probe") {
+		t.Skip("跑测试的硬盘不分大小写")
+	}
+	g.user("bob", "/")
+	g.dirs("/甲/Pub", "/甲/pub", "/甲/Secret", "/甲/secret", "/甲/Pub/Sub", "/甲/Key", "/甲/key")
+	for _, d := range []string{"Pub", "pub", "Secret", "secret", "Key", "key"} {
+		g.put("/甲/"+d, "a.txt", d)
+	}
+	g.rule("/甲/Pub", "allow", access.List, access.Read)
+	g.rule("/甲/Secret", "allow", access.List, access.Read)
+	g.rule("/甲/secret", "allow", access.List, access.Read)
+	g.rule("/甲/Key", "allow", access.List, access.Read)
+	g.rule("/甲/key", "allow", access.List, access.Read)
+	bob, admin := g.login("bob"), g.login("admin")
+	names := func() string {
+		t.Helper()
+		code, out := list(bob, "/甲")
+		if code != 200 {
+			t.Fatalf("列目录：%d %v", code, out)
+		}
+		var ns []string
+		for _, it := range out["items"].([]any) {
+			ns = append(ns, it.(map[string]any)["name"].(string))
+		}
+		slices.Sort(ns)
+		return strings.Join(ns, " ")
+	}
+	if got := names(); got != "Key Pub Secret key secret" {
+		t.Errorf("允许规则按原样的大小写算：%s", got)
+	}
+	for p, want := range map[string]int{"/甲/Pub/a.txt": 200, "/甲/pub/a.txt": 403, "/甲/Secret/a.txt": 200, "/甲/secret/a.txt": 200} {
+		if code, _, _ := bob.get("/d" + escaped(p)); code != want {
+			t.Errorf("%s：%d，应为 %d", p, code, want)
+		}
+	}
+
+	g.rule("/甲/Secret", "deny", access.Read)
+	g.lock("/甲/Key", "opensesame")
+	if got := names(); got != "Key Pub Secret key secret" {
+		t.Errorf("禁止读取不影响列出名字：%s", got)
+	}
+	for _, p := range []string{"/甲/Secret/a.txt", "/甲/secret/a.txt", "/甲/Key/a.txt", "/甲/key/a.txt"} {
+		if code, _, _ := bob.get("/d" + escaped(p)); code != 403 {
+			t.Errorf("只差大小写的一起受限：%s %d", p, code)
+		}
+	}
+	// 动的是另一个目录时，原来那一个的限制要留在原处。
+	g.rename(admin, "/甲/secret", "x")
+	g.rename(admin, "/甲/key", "y")
+	if code, _, _ := bob.get("/d" + escaped("/甲/Secret/a.txt")); code != 403 {
+		t.Errorf("给 secret 改名之后，Secret 的禁止规则不能丢：%d", code)
+	}
+	g.wantLocked("bob", "/甲/Key", "opensesame")
+
+	// 上级要密码时，只知道旁边那个目录的密码，不能进原来要上级密码的目录：两个都要。
+	g.dirs("/甲/Up", "/甲/Up/Box", "/甲/Up/box")
+	g.put("/甲/Up/box", "a.txt", "UP")
+	g.rule("/甲/Up", "allow", access.List, access.Read)
+	g.lock("/甲/Up", "parentpw")
+	g.lock("/甲/Up/Box", "siblingpw")
+	fetch := func() int { code, _, _ := bob.get("/d" + escaped("/甲/Up/box/a.txt")); return code }
+	unlock := func(pwd string) int {
+		t.Helper()
+		code, _ := bob.do("POST", "/api/v1/fs/unlock", map[string]string{"path": "/甲/Up/box", "password": pwd})
+		return code
+	}
+	if fetch() != 403 || unlock("siblingpw") != 200 || fetch() != 403 {
+		t.Error("只输了旁边那个目录的密码，不该进得去")
+	}
+	if unlock("wrong") != 403 || unlock("parentpw") != 200 || fetch() != 200 {
+		t.Error("两个密码都输过之后应该进得去")
 	}
 }

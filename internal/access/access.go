@@ -3,6 +3,7 @@
 //
 // 规则表：主体（用户 / 组 / 访客 / 所有登录用户）× 路径前缀 × 动作集合 × 允许或拒绝。
 // 判定：在适用于该主体的规则里，取路径前缀最长、并且包含该动作的规则；同样长时“拒绝”优先；没有规则命中就拒绝。
+// 有的存储不分大小写，所以拒绝规则连只差大小写这类写法的路径也管（见 fold）；允许规则只管原样的路径。
 // 存储可以限定只给哪些组用：设了以后，不在这些组里的人（包括访客）对这个存储一律拒绝，规则也放不开；没设就只看规则。
 // 管理员不受规则和存储限定的限制（仍然限制在自己的根目录里）。
 package access
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/tsienwan/lumibox/internal/auth"
+	"github.com/tsienwan/lumibox/internal/fold"
 )
 
 // Action 是一种操作。
@@ -69,6 +71,8 @@ type Rule struct {
 	Path        string   `json:"path"`
 	Actions     []Action `json:"actions"`
 	Effect      string   `json:"effect"` // allow / deny
+
+	folded string // 拒绝规则换成只用来比较的写法之后的路径，加载时算好
 }
 
 // Engine 保存规则并做判定。规则和组成员关系缓存在内存里，修改后立即重新加载。
@@ -111,6 +115,9 @@ func (e *Engine) Reload() error {
 			if a != "" {
 				r.Actions = append(r.Actions, Action(a))
 			}
+		}
+		if r.Effect != "allow" {
+			r.folded = fold.Path(r.Path)
 		}
 		rules = append(rules, r)
 	}
@@ -299,6 +306,14 @@ func covers(rule, p string) bool {
 	return rule == "/" || p == rule || strings.HasPrefix(p, rule+"/")
 }
 
+// depth 是路径有几段。按段数比规则的长短：换个写法，字节数就不一定一样了。
+func depth(p string) int {
+	if p == "/" {
+		return 0
+	}
+	return strings.Count(p, "/")
+}
+
 // Decide 判定用户能否对全局路径 p 执行 act。p 必须已经按用户根目录拼接过（见 Join）。
 func (e *Engine) Decide(u *auth.User, p string, act Action) error {
 	if u == nil || u.Disabled {
@@ -325,19 +340,28 @@ func (e *Engine) Decide(u *auth.User, p string, act Action) error {
 	if !e.mountAllowed(u, p) {
 		return ErrDenied
 	}
-	bestLen, allow := -1, false
+	best, allow := -1, false
+	folded := "" // p 换成只用来比较的写法，有拒绝规则要比时才算
 	for _, r := range e.rules {
-		if !e.applies(r, u) || !hasAction(r, act) || !covers(r.Path, p) {
+		if !e.applies(r, u) || !hasAction(r, act) {
 			continue
 		}
-		l := len(r.Path)
-		if r.Path == "/" {
-			l = 0
+		if r.Effect == "allow" {
+			if !covers(r.Path, p) {
+				continue
+			}
+		} else {
+			if folded == "" {
+				folded = fold.Path(p)
+			}
+			if !covers(r.folded, folded) {
+				continue
+			}
 		}
-		switch {
-		case l > bestLen:
-			bestLen, allow = l, r.Effect == "allow"
-		case l == bestLen && r.Effect == "deny":
+		switch d := depth(r.Path); {
+		case d > best:
+			best, allow = d, r.Effect == "allow"
+		case d == best && r.Effect != "allow":
 			allow = false
 		}
 	}
@@ -373,8 +397,9 @@ func (e *Engine) Uniform(u *auth.User, p string) bool {
 			return false
 		}
 	}
+	folded := fold.Path(p)
 	for _, r := range e.rules {
-		if r.Effect != "allow" && under(r.Path) && e.applies(r, u) {
+		if r.Effect != "allow" && r.folded != folded && covers(folded, r.folded) && e.applies(r, u) {
 			return false
 		}
 	}

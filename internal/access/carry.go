@@ -11,21 +11,27 @@ import (
 
 // Carry 让授权规则跟着改名、移动走：先把拒绝规则复制到新位置，两边都有；文件动完之后调用返回的函数。
 // 允许规则只在改名时跟着走（见 follow.Move.Renamed），而且要等做完了才改。没有规则要带走时返回的函数为空。
+// 路径只差大小写这类写法的拒绝规则也带一份过去，但原来的留着（见 follow.Move.NewFolded）。
 func (e *Engine) Carry(mv follow.Move) (func(follow.Result) error, error) {
 	type rule struct {
 		id       int64
 		old, new string
 		twin     bool  // 新位置已经有一条一样的
+		stay     bool  // 做完了原来的也留着
 		copied   int64 // 复制过去的那一条
 	}
 	var move []rule
 	all := e.Rules()
 	for _, r := range all {
 		np, ok := mv.New(r.Path)
+		stay := !ok
+		if stay && r.Effect != "allow" {
+			np, ok = mv.NewFolded(r.Path)
+		}
 		if !ok || r.Effect == "allow" && !mv.Renamed() {
 			continue
 		}
-		move = append(move, rule{id: r.ID, old: r.Path, new: np, twin: slices.ContainsFunc(all, func(x Rule) bool {
+		move = append(move, rule{id: r.ID, old: r.Path, new: np, stay: stay, twin: slices.ContainsFunc(all, func(x Rule) bool {
 			return x.Path == np && x.Effect == r.Effect && x.SubjectKind == r.SubjectKind && x.SubjectID == r.SubjectID && sameActions(x, r)
 		})})
 	}
@@ -56,6 +62,9 @@ func (e *Engine) Carry(mv follow.Move) (func(follow.Result) error, error) {
 		}
 		return e.write(func(tx *sql.Tx) error {
 			for _, r := range move {
+				if res == follow.Done && r.stay {
+					continue
+				}
 				if res == follow.Done {
 					var at string
 					switch err := tx.QueryRow(`SELECT path FROM rules WHERE id = ?`, r.id).Scan(&at); {

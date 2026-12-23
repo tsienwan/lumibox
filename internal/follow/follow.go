@@ -12,6 +12,8 @@ import (
 	"database/sql"
 	"path"
 	"strings"
+
+	"github.com/tsienwan/lumibox/internal/fold"
 )
 
 // Move 是一次改名或移动：From 连同下面的内容变成 To。
@@ -60,6 +62,23 @@ func (m Move) New(p string) (string, bool) {
 		return "", false
 	}
 	return path.Join(m.To, strings.TrimPrefix(p, trimSlash(m.From))), true
+}
+
+// NewFolded 和 New 一样，只是 From 和 p 上面那几段只差大小写这类写法时也算（见 fold）。
+// 只给限制用：不分大小写的存储上，动的可能就是 p 所在的那个目录，新位置上也要有这条限制。
+// 换过去还是同一个写法的不算，原来的限制本来就管着那里。
+//
+// 分大小写的存储上 p 却是另一个目录的，所以调用方只能复制一份过去，不能把 p 上的去掉。
+func (m Move) NewFolded(p string) (string, bool) {
+	if np, ok := m.New(p); ok {
+		return np, true
+	}
+	if insideAny(m.Stay, p) || !Inside(fold.Path(m.From), fold.Path(p)) {
+		return "", false
+	}
+	rest := strings.Split(p, "/")[len(strings.Split(m.From, "/")):] // 两边段数一样，去掉上面那几段
+	np := path.Join(m.To, path.Join(rest...))
+	return np, fold.Path(np) != fold.Path(p)
 }
 
 // InTaken 报告新位置 p 是不是在挂在那里的其他存储里：搬过去的内容被它盖住了，看到的是它的。
