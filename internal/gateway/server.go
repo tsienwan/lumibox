@@ -756,6 +756,31 @@ func writeJSON(w http.ResponseWriter, v any) error {
 	return json.NewEncoder(w).Encode(v)
 }
 
+// gzipFrom 是内容超过多少字节才压缩：再小的省不下多少，一个来回就到了。
+const gzipFrom = 4 << 10
+
+// writeJSONz 同 writeJSON，内容多、对方又支持时用 gzip 压缩。只给列目录、照片视图、搜索、分享列表这几个用：
+// 几千项的列表重复度很高，手机网络上能少等很多。带密码、令牌、密钥的回复不要用它，压缩后的长度会透露内容。
+// 列表里有签名链接，所以别的网站发起的请求（把人带到这个地址上时会带着登录身份）也不压。
+func writeJSONz(w http.ResponseWriter, r *http.Request, v any) error {
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(v); err != nil {
+		return err
+	}
+	b, h := buf.Bytes(), w.Header()
+	h.Set("Content-Type", "application/json; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Add("Vary", "Accept-Encoding")
+	site := r.Header.Get("Sec-Fetch-Site")
+	if len(b) > gzipFrom && acceptsGzip(r) && (site == "" || site == "same-origin") {
+		b = gzipBytes(b, gzip.BestSpeed)
+		h.Set("Content-Encoding", "gzip")
+	}
+	h.Set("Content-Length", strconv.Itoa(len(b)))
+	_, err := w.Write(b)
+	return err
+}
+
 func readJSON(r *http.Request, v any) error {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()

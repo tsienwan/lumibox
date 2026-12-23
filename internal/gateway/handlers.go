@@ -400,7 +400,7 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request, u *auth.User
 		}
 		out = append(out, li)
 	}
-	return writeJSON(w, map[string]any{"path": access.Strip(u, g), "items": out, "write": s.writable(u, g), "perms": s.permsAt(u, g), "meta": eff, "vault": s.vaultInfo(u, g),
+	return writeJSONz(w, r, map[string]any{"path": access.Strip(u, g), "items": out, "write": s.writable(u, g), "perms": s.permsAt(u, g), "meta": eff, "vault": s.vaultInfo(u, g),
 		"delete": s.FS.ChildDeleteMode(g), "trash_days": s.Settings.Trash().Days})
 }
 

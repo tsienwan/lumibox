@@ -419,7 +419,7 @@ func (s *Server) handlePhotos(w http.ResponseWriter, r *http.Request, u *auth.Us
 	}
 	j.mu.Unlock()
 	if lib == nil {
-		return writeJSON(w, out)
+		return writeJSONz(w, r, out)
 	}
 	out["at"], out["failed"], out["more"] = lib.At, lib.Failed, lib.More
 	wall := func(v photo.Time) int {
@@ -434,7 +434,7 @@ func (s *Server) handlePhotos(w http.ResponseWriter, r *http.Request, u *auth.Us
 			taken[k] = [3]int64{int64(i), when[k].Sec, int64(wall(when[k]))}
 		}
 		out["taken"] = taken
-		return writeJSON(w, out)
+		return writeJSONz(w, r, out)
 	}
 	// 每次给出去之前都按现在的权限、隐藏规则和目录密码再过一遍；看不到的留一个空位，下标才对得上。
 	shows := s.shows(r, u)
@@ -457,7 +457,7 @@ func (s *Server) handlePhotos(w http.ResponseWriter, r *http.Request, u *auth.Us
 		items[i] = []any{it.D, it.N, it.S, it.M, v.Sec, wall(v)}
 	}
 	out["dirs"], out["items"], out["delete"] = dirs, items, del
-	return writeJSON(w, out)
+	return writeJSONz(w, r, out)
 }
 
 // photosDeleted 把刚删掉的文件从正在看的照片里去掉。

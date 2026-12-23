@@ -314,7 +314,7 @@ func (s *Server) handleShareList(w http.ResponseWriter, r *http.Request, _ *auth
 	if items == nil {
 		items = []vfs.Item{}
 	}
-	return writeJSON(w, map[string]any{"path": rel, "items": items, "readme": readme})
+	return writeJSONz(w, r, map[string]any{"path": rel, "items": items, "readme": readme})
 }
 
 func (s *Server) handleShareDownload(w http.ResponseWriter, r *http.Request, _ *auth.User) error {

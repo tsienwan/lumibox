@@ -72,5 +72,5 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, u *auth.Us
 		}
 		hits = append(hits, x)
 	}
-	return writeJSON(w, map[string]any{"hits": hits, "more": more, "dirs": dirs, "trash_days": s.Settings.Trash().Days, "indexed": s.Search.Count()})
+	return writeJSONz(w, r, map[string]any{"hits": hits, "more": more, "dirs": dirs, "trash_days": s.Settings.Trash().Days, "indexed": s.Search.Count()})
 }
