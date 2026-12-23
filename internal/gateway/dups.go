@@ -482,7 +482,12 @@ func (s *Server) hashFile(ctx context.Context, p string, algos []string, read fu
 		out = append(out, sums[a])
 	}
 	w := io.MultiWriter(out...)
-	buf := make([]byte, 1<<20)
+	// 缓冲区按文件大小来：查重要读几万个小文件，每个都分配 1 MB 的话时间都花在分配和回收上。大小不知道（-1）时用满的。
+	bufSize := int64(1 << 20)
+	if size >= 0 {
+		bufSize = min(bufSize, max(512, size+1))
+	}
+	buf := make([]byte, bufSize)
 	var n int64
 	for {
 		if err := ctx.Err(); err != nil {
