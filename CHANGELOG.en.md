@@ -4,6 +4,30 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.4.0
+
+### Added
+
+- **Pick folders instead of typing paths**: folder settings, permission rules, the root folder of users and guests, mount locations, encryption layers, aliases and indexing all let you browse the folder tree, search it, and create a folder on the spot. You can still paste a path. Copy, move, extract, upload links and schedules use the same picker. Paths on the server's own disk are still typed in.
+- Offline downloads let you choose the destination folder.
+- Hide rules, files to skip in scheduled syncs, and allowed types for upload links now have common choices above the text box: click one to add it, click again to remove it.
+
+### Improved
+
+- Checkboxes and multi-select options look the same everywhere and are easier to tap on a phone. Clicking one with the mouse no longer leaves a focus ring.
+- The dialogs for new permission rules and folder settings are laid out properly on phones.
+
+### Fixed
+
+- When an admin whose root folder isn't `/` saved a schedule again, previewed it, or turned it off and on, the root was added to its folders a second time, which usually ended in "not found".
+- The same happened when such an admin edited other people's shares or upload links under "All": upload links failed with an error, while shares silently pointed to a folder that doesn't exist and stopped opening.
+- In Settings, the dialogs for new app passwords and API tokens were cut off halfway.
+
+### Check after upgrading
+
+- If you have admins whose root folder isn't `/`, look through the shares they edited under "All" and the schedules they edited, and pick the folder again where it's wrong.
+- If you call the API directly: when saving back a share or upload link listed with `all=1`, pass `all=1` as well. Folders in the schedules API are now always counted from the top of the drive. See `docs/api.md`.
+
 ## v0.3.2
 
 ### Fixed
