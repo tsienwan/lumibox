@@ -315,7 +315,8 @@ func (s *Server) resetSchedule(old, now schedule.Schedule) {
 	}
 }
 
-// scheduleParams 检查并规整参数。目录按保存的人检查权限和加密库的锁；到点时再按他当时的权限判定一次。
+// scheduleParams 检查并规整参数。目录和存下来的一样，是从整个网盘算起的路径：列出来的参数能原样交回来。
+// 按保存的人检查权限和加密库的锁；到点时再按他当时的权限判定一次。
 func (s *Server) scheduleParams(r *http.Request, u *auth.User, kind string, raw json.RawMessage) (any, error) {
 	var in struct {
 		Paths     []string `json:"paths"`
@@ -334,8 +335,11 @@ func (s *Server) scheduleParams(r *http.Request, u *auth.User, kind string, raw 
 		if !strings.HasPrefix(p, "/") {
 			return "", badRequest("请选择目录")
 		}
-		g, err := s.userPath(u, p, act)
+		g, err := access.Join(&auth.User{Root: "/"}, p)
 		if err != nil {
+			return "", err
+		}
+		if err := s.Access.Decide(u, g, act); err != nil {
 			return "", err
 		}
 		if err := s.checkPassword(r, u, g); err != nil {

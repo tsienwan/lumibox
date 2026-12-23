@@ -263,6 +263,51 @@ func TestScheduleChecks(t *testing.T) {
 	_ = boss
 }
 
+// 根目录不是 / 的管理员：接口给出的参数原样交回去要存得进去，目录不能变；根目录外面的照旧不让用。
+func TestScheduleRootedAdmin(t *testing.T) {
+	g := newSched(t)
+	g.write("a/照片/1.txt", "一", time.Now().Add(-time.Hour))
+	g.fs.Mkdir(g.ctx, "/甲", "存")
+	if _, err := g.auth.CreateUser("sub", "password1", auth.RoleAdmin, "/甲"); err != nil {
+		t.Fatal(err)
+	}
+	sub := &schedEnv{g.gwEnv, g.login("sub")}
+	params := func(id int) map[string]any {
+		_, out := sub.c.do("GET", "/api/v1/admin/schedules", nil)
+		for _, x := range out["items"].([]any) {
+			if m := x.(map[string]any); int(m["id"].(float64)) == id {
+				return m["params"].(map[string]any)
+			}
+		}
+		t.Fatalf("没有 %d", id)
+		return nil
+	}
+	sync := g.save(0, "sync", map[string]any{"src": "/甲/照片", "dst": "/甲/存"})
+	back := g.save(0, "backup", map[string]any{"dst": "/甲/存", "keep": 2}, "passphrase", "night-pass-2026")
+	// 停用、启用和改时间都是把整条交回去；多存几次也不能越拼越长。
+	for range 2 {
+		sub.save(sync, "sync", params(sync))
+		sub.save(back, "backup", params(back))
+	}
+	if p := params(sync); p["src"] != "/甲/照片" || p["dst"] != "/甲/存" {
+		t.Errorf("同步的目录变了：%v", p)
+	}
+	if p := params(back); p["dst"] != "/甲/存" {
+		t.Errorf("备份的目录变了：%v", p)
+	}
+	if code, r := g.preview(sub.c, sync, params(sync)); code != 200 || part(r, "add") != "1 3 1.txt" {
+		t.Errorf("预演：%d %v", code, r)
+	}
+	sub.want(sync, "succeeded", "新增 1 个，更新 0 个", "")
+	for _, dst := range []string{"/乙", "/", "/甲/../乙", "/甲乙"} {
+		code, out := sub.c.do("POST", "/api/v1/admin/schedules", map[string]any{"kind": "backup", "when": nightly, "enabled": true,
+			"params": map[string]any{"dst": dst, "keep": 2}, "passphrase": "night-pass-2026"})
+		if code != 403 {
+			t.Errorf("根目录外面的 %s：%d %v", dst, code, out)
+		}
+	}
+}
+
 func TestScheduledBackup(t *testing.T) {
 	g := newSched(t)
 	g.fs.Mkdir(g.ctx, "/乙", "备份")

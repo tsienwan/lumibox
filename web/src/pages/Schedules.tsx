@@ -170,8 +170,8 @@ function EditDialog({ s, onClose, onSaved }: { s: Schedule | null; onClose: () =
       <form className="form-grid" onSubmit={(e) => { e.preventDefault(); if (!bad && !saving) save(); }}>
         {!s && <div className="full"><Pills value={kind} label={t("做什么")} onChange={setKind} options={(["sync", "backup", "index"] as Kind[]).map((k) => ({ v: k, label: ks[k].label }))} /></div>}
         {kind === "sync" && <>
-          <DirField id="sc-src" label={t("源目录")} value={src} onChange={setSrc} required />
-          <DirField id="sc-dst" label={t("目标目录")} value={dst} onChange={setDst} required hint={t("只从源到目标：新增的和改过的复制过去，目标里原有的不动。")} />
+          <DirField id="sc-src" label={t("源目录")} value={src} onChange={setSrc} required global />
+          <DirField id="sc-dst" label={t("目标目录")} value={dst} onChange={setDst} required global hint={t("只从源到目标：新增的和改过的复制过去，目标里原有的不动。")} />
           <div className="field full">
             <label htmlFor="sc-exclude">{t("跳过哪些")}</label>
             <Presets options={skipPresets(t)} list={lines(exclude)} onChange={(l) => setExclude(l.join("\n"))} />
@@ -186,7 +186,7 @@ function EditDialog({ s, onClose, onSaved }: { s: Schedule | null; onClose: () =
           </div>}
         </>}
         {kind === "backup" && <>
-          <DirField id="sc-dst" label={t("存到")} value={dst} onChange={setDst} required hint={t("选另一块盘或者网盘，这台机器坏了备份还在。")} />
+          <DirField id="sc-dst" label={t("存到")} value={dst} onChange={setDst} required global hint={t("选另一块盘或者网盘，这台机器坏了备份还在。")} />
           <div className="field">
             <label htmlFor="sc-pass">{t("备份口令")}{!s && <span className="req">*</span>}</label>
             <input id="sc-pass" className="input" type="password" autoComplete="new-password" value={pass} onChange={(e) => setPass(e.target.value)} placeholder={s ? t("已保存，留空不改") : ""} />
