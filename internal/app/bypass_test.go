@@ -97,3 +97,104 @@ func TestWebDAVInBrowser(t *testing.T) {
 		t.Errorf("用户文件的地址没有默认的沙箱策略：%v", h)
 	}
 }
+
+// 播放列表里写什么地址由放文件的人说了算：指到没解锁的密码目录、锁着的加密库里时，不能替他签好下载地址。
+// 列表自己那个目录里（和下面的子目录）的分片照常能放，外部播放器没有登录也一样。
+func TestPlaylistKeepsLocks(t *testing.T) {
+	g := newGW(t)
+	g.user("bob", "/")
+	g.rule("/甲", "allow", access.List, access.Read, access.Write)
+	g.storage("/保险箱", "crypt", map[string]any{"remote": "/乙", "password": "correct horse", "salt": "battery",
+		"filename_mode": "standard", "dir_name_encrypt": true, "encoding": "base32", "lock_minutes": 5.0})
+	g.dirs("/甲/锁", "/甲/锁/高清", "/甲/锁/里层锁", "/甲/公开", "/保险箱/影片", "/保险箱/影片/高清")
+	g.put("/甲/锁", "秘密.ts", "LOCKED")
+	g.put("/甲/锁/高清", "0.ts", "SEGMENT")
+	g.put("/甲/锁/里层锁", "0.ts", "INNER")
+	g.put("/甲/公开", "0.ts", "PUBLIC")
+	g.put("/保险箱", "日记.ts", "VAULT")
+	g.put("/保险箱/影片/高清", "0.ts", "VAULTSEG")
+	g.lock("/甲/锁", "opensesame")
+	g.lock("/甲/锁/里层锁", "another")
+	g.put("/甲", "a.m3u8", "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"锁/秘密.ts\"\n锁/秘密.ts\n../保险箱/日记.ts\n公开/0.ts\n")
+	g.put("/甲/锁", "主.m3u8", "#EXTM3U\n高清/index.m3u8\n里层锁/0.ts\n../公开/0.ts\n")
+	g.put("/甲/锁/高清", "index.m3u8", "#EXTM3U\n0.ts\n")
+	g.put("/保险箱/影片", "主.m3u8", "#EXTM3U\n高清/0.ts\n")
+
+	anon := newClient(t, g.ts.URL)
+	// open 打开一个播放列表，返回里面签好的地址（按出现的先后）和没签的行。
+	open := func(c *client, p string) (signed, plain []string) {
+		t.Helper()
+		code, _, body := c.get(p)
+		if code != 200 {
+			t.Fatalf("打开播放列表 %s：%d %s", p, code, body)
+		}
+		for _, line := range strings.Split(strings.TrimSpace(body), "\n")[1:] {
+			if i := strings.Index(line, `URI="`); i >= 0 {
+				line = strings.TrimSuffix(line[i+5:], `"`)
+			}
+			if strings.HasPrefix(line, "/d/") {
+				signed = append(signed, line)
+			} else {
+				plain = append(plain, line)
+			}
+		}
+		return signed, plain
+	}
+	fetch := func(p string) string {
+		t.Helper()
+		_, _, body := anon.get(p)
+		return body
+	}
+	eq := func(what string, got []string, want ...string) {
+		t.Helper()
+		if strings.Join(got, "|") != strings.Join(want, "|") {
+			t.Errorf("%s：%q，应为 %q", what, got, want)
+		}
+	}
+
+	bob := g.login("bob")
+	signed, plain := open(bob, "/d"+escaped("/甲/a.m3u8"))
+	eq("没解锁时不该签的", plain, "锁/秘密.ts", "锁/秘密.ts", "../保险箱/日记.ts")
+	if len(signed) != 1 || fetch(signed[0]) != "PUBLIC" {
+		t.Errorf("没有锁的目录里的分片应该照常签：%v", signed)
+	}
+	admin := g.login("admin")
+	signed, plain = open(admin, "/d"+escaped("/甲/a.m3u8"))
+	eq("加密库锁着时对管理员也不签", plain, "../保险箱/日记.ts")
+	if len(signed) != 3 {
+		t.Errorf("管理员不受目录密码限制：%v", signed)
+	}
+
+	// 解锁之后都能签；放在上锁目录里的列表，凭签名打开时子目录里的分片照样能放，另设了密码的那层除外。
+	if code, out := bob.do("POST", "/api/v1/fs/unlock", map[string]string{"path": "/甲/锁", "password": "opensesame"}); code != 200 {
+		t.Fatalf("解锁失败：%d %v", code, out)
+	}
+	_, plain = open(bob, "/d"+escaped("/甲/a.m3u8"))
+	eq("解锁了密码目录之后", plain, "../保险箱/日记.ts")
+	signedURL := func(c *client, p string) string { // 列目录时给的签名地址，外部播放器用的就是它
+		t.Helper()
+		code, out := c.do("GET", "/api/v1/fs/stat?path="+url.QueryEscape(p), nil)
+		sign, _ := out["sign"].(string)
+		if code != 200 || sign == "" {
+			t.Fatalf("取不到 %s 的签名：%d %v", p, code, out)
+		}
+		return "/d" + escaped(p) + "?" + sign
+	}
+	signed, plain = open(anon, signedURL(bob, "/甲/锁/主.m3u8"))
+	eq("凭签名打开时，另设了密码的那层", plain, "里层锁/0.ts")
+	if len(signed) != 2 || fetch(signed[1]) != "PUBLIC" {
+		t.Fatalf("上锁目录里的列表应该能凭签名放：%v", signed)
+	}
+	signed, _ = open(anon, signed[0])
+	if len(signed) != 1 || fetch(signed[0]) != "SEGMENT" {
+		t.Fatalf("子播放列表里的分片应该能放：%v", signed)
+	}
+
+	if code, out := admin.do("POST", "/api/v1/fs/vault/unlock", map[string]string{"path": "/保险箱", "password": "password1"}); code != 200 {
+		t.Fatalf("打开加密库失败：%d %v", code, out)
+	}
+	signed, plain = open(anon, signedURL(admin, "/保险箱/影片/主.m3u8"))
+	if len(plain) != 0 || len(signed) != 1 || fetch(signed[0]) != "VAULTSEG" {
+		t.Fatalf("打开着的加密库里的视频应该能凭签名放：%v %v", signed, plain)
+	}
+}

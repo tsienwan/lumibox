@@ -44,6 +44,17 @@ func (s *Server) servePlaylist(w http.ResponseWriter, r *http.Request, u *auth.U
 	dir := path.Dir(g)
 	ttl := s.linkTTL()
 	sub := subjectOf(u)
+	vault, _, _ := s.FS.LockOf(dir)
+	pwd := s.Meta.Resolve(dir).PasswordHash
+	// open 报告目录 d 是不是已经解锁了。签名的下载地址不再查目录密码和加密库的锁，所以签之前要在这里查：
+	// 列表里写什么地址由放文件的人说了算。和列表在同一把锁里的直接算解锁了，能打开列表就说明过了这一关；
+	// 外部播放器凭签名来，没有登录，一律再查的话，分片放在子目录里的视频就放不了。
+	open := func(d string) bool {
+		if v, _, _ := s.FS.LockOf(d); v == vault && s.Meta.Resolve(d).PasswordHash == pwd {
+			return true
+		}
+		return s.checkPassword(r, u, d) == nil
+	}
 	rewrite := func(uri string) string {
 		uri = strings.TrimSpace(uri)
 		if uri == "" || strings.HasPrefix(uri, "/") || strings.Contains(uri, "://") || strings.HasPrefix(uri, "data:") {
@@ -53,9 +64,9 @@ func (s *Server) servePlaylist(w http.ResponseWriter, r *http.Request, u *auth.U
 		if err != nil || ref.IsAbs() {
 			return uri
 		}
-		// 允许 ../ 指向播放列表以外的目录，但仍然要有读权限（下面判定）。
+		// 允许 ../ 指向播放列表以外的目录，但仍然要有读权限、那里也没有锁着，否则原样留着不签。
 		target := path.Join(dir, ref.Path)
-		if s.Access.Decide(u, target, access.Read) != nil {
+		if s.Access.Decide(u, target, access.Read) != nil || !open(path.Dir(target)) {
 			return uri
 		}
 		var b strings.Builder
