@@ -1,6 +1,6 @@
 // 设置：个人分区（每个人都有）和站点分区（只有管理员）。左边是分区列表，右边是卡片；窄屏时分区列表变成横向胶囊。
 import { Select } from "../components/Select";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   ArchiveRestore, Bell, Bot, CircleAlert, Clock, CircleArrowUp, CircleCheck, ExternalLink, LoaderCircle, RefreshCw, CloudDownload, Database, Eye, FileArchive, Gauge, Globe, History, ImageUp, Languages, Link2, ListChecks, LogIn, Palette, Plus, RotateCcw, Search, ShieldCheck, Trash2, UploadCloud, UserRound, X,
@@ -57,6 +57,12 @@ export function Settings({ boot, onSaved }: { boot: Boot; onSaved: () => void })
   const all: { v: Sec }[] = [...mine, ...site];
   const cur = (all.find((s) => s.v === params.get("s"))?.v ?? "account") as Sec;
   const go = (s: Sec) => setParams(s === "account" ? {} : { s }, { replace: true });
+  // 手机上分区是横着滑的一条：让选中的那一项滑到看得见的地方。
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const bar = nav.current, on = bar?.querySelector<HTMLElement>(".on");
+    if (bar && on) bar.scrollLeft += on.getBoundingClientRect().left - bar.getBoundingClientRect().left - (bar.clientWidth - on.offsetWidth) / 2;
+  }, [cur]);
   const tab = (s: { v: Sec; label: string; icon: ReactNode }) => (
     <button key={s.v} className={"settings-tab" + (cur === s.v ? " on" : "")} aria-current={cur === s.v ? "page" : undefined} onClick={() => go(s.v)}>
       {s.icon}<span>{s.label}</span>
@@ -68,7 +74,7 @@ export function Settings({ boot, onSaved }: { boot: Boot; onSaved: () => void })
       <div className="lb-content">
         {admin && boot.restore_pending && <div className="note warn" style={{ marginBottom: 14 }}><CircleAlert /><span>{t("已上传备份，重启后才会还原。")}</span></div>}
         <div className="settings-layout">
-          <nav className="settings-nav" aria-label={t("设置分区")}>
+          <nav className="settings-nav" ref={nav} aria-label={t("设置分区")}>
             <div className="settings-group" role="presentation">{t("个人")}</div>
             {mine.map(tab)}
             {site.length > 0 && <div className="settings-group" role="presentation">{t("站点")}</div>}
