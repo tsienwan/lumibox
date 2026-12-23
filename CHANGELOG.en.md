@@ -4,6 +4,13 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.4.2
+
+### Improved
+
+- **Unlock while choosing a folder**: when the folder picker reaches a locked vault or a folder with a password, it now says you need to unlock it to look inside or add files, with an "Unlock" button right next to it. Verify it's you and keep choosing, without leaving the form you were filling in. Before, there was only a line of red text that looked like an error.
+- The folder picker no longer repeats the path you already picked in the bottom left corner. The path is shown only when the chosen folder isn't visible in the list, for example because it doesn't exist yet.
+
 ## v0.4.1
 
 ### Improved
