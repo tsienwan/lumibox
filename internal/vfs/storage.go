@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/tsienwan/lumibox/internal/driver"
+	"github.com/tsienwan/lumibox/internal/follow"
 	"github.com/tsienwan/lumibox/internal/secrets"
 )
 
@@ -454,19 +455,30 @@ func (m *Manager) UpdateStorage(ctx context.Context, id int64, in StorageInput) 
 	if in.Quota != nil {
 		quota = quotaJSON(*in.Quota)
 	}
+	// 换了挂载路径，里面的东西等于整个搬了家。那里原来有目录时会被盖住，它的设置要留着（换到自己下面去的不算，那是它自己的）。
+	at := Empty
+	if it, err := m.Stat(ctx, mp); !follow.Inside(old.mountPath, mp) && !errors.Is(err, driver.ErrNotFound) && !it.Virtual && !it.Mount {
+		at = Occupied
+	}
+	settle, err := m.Moving(ctx, old.mountPath, mp, at)
+	if err != nil {
+		return StorageView{}, err
+	}
 	_, err = m.db.Exec(`UPDATE storages SET mount_path = ?, config = ?, remark = ?, icon = ?, sort_order = ?, cache_ttl = ?, disabled = ?, quota = ?, proxy = ?, proxy_user = ?, trash = ?, updated_at = ? WHERE id = ?`,
 		mp, cfg, in.Remark, icon, in.Order, in.CacheTTL, b2i(in.Disabled), quota, px.addr, px.user, trash, time.Now().Unix(), id)
 	if err != nil {
+		settle(follow.Undone)
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return StorageView{}, errors.New("这个挂载路径已经有存储了")
 		}
 		return StorageView{}, err
 	}
 	if err := m.setStorageGroups(id, in.Groups); err != nil {
+		settle(follow.Partly)
 		return StorageView{}, err
 	}
 	m.Reload(ctx)
-	m.Moved(old.mountPath, mp) // 换了挂载路径，里面的东西等于整个搬了家
+	settle(follow.Done)
 	r, err := m.loadRow(id)
 	if err != nil {
 		return StorageView{}, err

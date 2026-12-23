@@ -80,7 +80,7 @@ func (r *resolver) Mkdir(ctx context.Context, parent, name string) (driver.Entry
 }
 
 func (r *resolver) Rename(ctx context.Context, p, name string) (driver.Entry, error) {
-	ctx = trusted(ctx)
+	ctx = via(trusted(ctx), r.self)
 	if err := r.check(p); err != nil {
 		return driver.Entry{}, err
 	}
@@ -89,7 +89,7 @@ func (r *resolver) Rename(ctx context.Context, p, name string) (driver.Entry, er
 }
 
 func (r *resolver) Move(ctx context.Context, p, dst string) (driver.Entry, error) {
-	ctx = trusted(ctx)
+	ctx = via(trusted(ctx), r.self)
 	if err := r.check(p); err != nil {
 		return driver.Entry{}, err
 	}
@@ -150,16 +150,19 @@ func (m *Manager) MoveWithin(ctx context.Context, src, dstDir string) (Item, err
 	if !ok {
 		return Item{}, driver.ErrNotSupported
 	}
+	to := path.Join(Clean(dstDir), path.Base(Clean(src)))
+	settle, err := m.Moving(ctx, src, to, Unsure)
+	if err != nil {
+		return Item{}, err
+	}
 	id, from, track := m.tracked(ctx, src)
 	e, err := mv.Move(ctx, driver.Ref{Path: inner}, driver.Ref{Path: dinner})
 	m.invalidate(mt, path.Dir(inner))
 	m.invalidate(mt, dinner)
-	if err == nil {
-		if track {
-			m.moved(id, from, path.Join(Clean(dstDir), path.Base(Clean(src))))
-		}
-		m.Moved(src, path.Join(dstDir, path.Base(src)))
+	if err == nil && track {
+		m.moved(id, from, to)
 	}
+	settle(m.outcome(ctx, src, err))
 	return Item{Entry: e}, err
 }
 

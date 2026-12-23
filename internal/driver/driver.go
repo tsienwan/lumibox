@@ -159,6 +159,13 @@ type Pointer interface {
 	Target(obj Ref) string
 }
 
+// Mirrored 由把别处的目录合进来的驱动（别名）实现：别处的 from 变成 to 时（都是全局路径），
+// 返回从自己这边看是哪个路径变成了哪个（存储内路径，可能不止一对）；没有引用到的返回空。
+// 设在别名这边的目录密码、收藏靠它跟着走。
+type Mirrored interface {
+	Mirror(from, to string) [][2]string
+}
+
 // OSFile 由文件就在本机磁盘上的驱动实现：返回操作系统里的这个文件，用来认出从不同路径看到的同一个文件。
 type OSFile interface {
 	OSInfo(obj Ref) (fs.FileInfo, error)

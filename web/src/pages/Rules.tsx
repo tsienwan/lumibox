@@ -53,6 +53,7 @@ export function Rules() {
         <div className="stack wide">
           <div className="note"><Info /><span>
             {t("判定方法：在适用于这个人（本人、所在的组、所有登录用户；没登录时是访客）的规则里，取范围最具体（路径最长）的那些；同样具体时“禁止”优先；一条都没命中就禁止。管理员不受规则限制。想让某个存储只给某些组用，在“存储”页编辑它，设置“谁能访问”。")}
+            {" "}{t("在 Lumibox 里改名时规则跟着走。移动到别的目录时，禁止的规则跟着走，允许的不跟，要重新设。")}
           </span></div>
           {err && <div className="note crit" role="alert"><CircleAlert /><span>{err}</span></div>}
           <section className="glass">

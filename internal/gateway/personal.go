@@ -3,12 +3,16 @@ package gateway
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"path"
 	"time"
 
 	"github.com/tsienwan/lumibox/internal/access"
 	"github.com/tsienwan/lumibox/internal/auth"
+	"github.com/tsienwan/lumibox/internal/driver"
+	"github.com/tsienwan/lumibox/internal/follow"
+	"github.com/tsienwan/lumibox/internal/meta"
 	"github.com/tsienwan/lumibox/internal/personal"
 	"github.com/tsienwan/lumibox/internal/vfs"
 )
@@ -43,14 +47,91 @@ func (s *Server) look(r *http.Request, u *auth.User, g string) (state, where str
 	return seeOK, ""
 }
 
-// moved 在改名、移动之后让个人记录和搜索索引跟着走（见 vfs.Manager.OnMoved）。
-func (s *Server) moved(from, to string, except []string) {
-	if err := s.Search.Moved(from, to, except); err != nil {
-		s.Log.Error("搜索索引没能跟着改名、移动", "err", err)
+// moving 让按路径记的东西跟着改名、移动走（见 vfs.Manager.OnMove）：目录密码、拒绝规则这些限制在动文件之前先过去，
+// 过不去就不让动；其余的在做完之后再改，改不了只记日志。
+func (s *Server) moving(mv follow.Move) (func(follow.Result), error) {
+	settle, err := s.carrySettings(mv)
+	if err != nil {
+		return nil, err
 	}
-	if err := s.Personal.Moved(from, to, except); err != nil {
-		s.Log.Error("收藏没能跟着改名、移动", "err", err)
+	storage, inner, _ := s.FS.Locate(mv.From)
+	log := func(what string, err error) {
+		if err != nil {
+			s.Log.Error(what+"没能跟着改名、移动", "from", mv.From, "to", mv.To, "err", err)
+		}
 	}
+	return func(r follow.Result) {
+		if r != follow.Done {
+			if settle != nil {
+				settle(r)
+			}
+			return
+		}
+		if settle != nil && s.uncovered(storage, mv.From) {
+			r = follow.Partly
+		}
+		if at, now, ok := s.FS.Locate(mv.To); ok && at == storage {
+			if inner != now {
+				log("回收站里的内容", s.Trash.Moved(storage, inner, now))
+			}
+		} else if settle != nil {
+			// 搬到别的存储去了，从里面删掉的还在原来那边的回收站里：看它们照旧按原来的路径要密码，所以两边都留着。
+			if held, err := s.Trash.Holds(storage, inner); held || err != nil {
+				r = follow.Partly
+			}
+		}
+		if settle != nil {
+			settle(r)
+		}
+		log("搜索索引", s.Search.Moved(mv.From, mv.To, mv.Stay))
+		log("收藏", s.Personal.Moved(mv.From, mv.To, mv.Stay))
+		if mv.Renamed() {
+			log("分享", s.Shares.Moved(mv))
+			log("收文件链接", s.Receive.Moved(mv))
+		}
+	}, nil
+}
+
+// uncovered 报告存储从 p 挪走之后，是不是露出了原来被它盖住的目录：那里的密码和拒绝规则要留着。
+func (s *Server) uncovered(storage int64, p string) bool {
+	if at, _, ok := s.FS.Locate(p); !ok || at == storage {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	it, err := s.FS.Stat(ctx, p)
+	return !errors.Is(err, driver.ErrNotFound) && !it.Virtual
+}
+
+// carrySettings 把目录设置和授权规则带到新位置，返回的函数在动完文件之后调用；没有要带的时返回空。
+func (s *Server) carrySettings(mv follow.Move) (func(follow.Result), error) {
+	metas, err := s.Meta.Carry(mv)
+	if errors.Is(err, driver.ErrExists) || errors.Is(err, meta.ErrPasswords) {
+		return nil, err
+	}
+	if err != nil {
+		return nil, fmt.Errorf("没能把目录密码带到新位置，所以没有动它：%w", err)
+	}
+	settle := func(f func(follow.Result) error, r follow.Result) {
+		if f == nil {
+			return
+		}
+		if err := f(r); err != nil { // 两边都还留着限制，不会因此露出来
+			s.Log.Error("改名、移动之后没能整理目录设置和授权规则", "from", mv.From, "to", mv.To, "err", err)
+		}
+	}
+	rules, err := s.Access.Carry(mv)
+	if err != nil {
+		settle(metas, follow.Undone)
+		return nil, fmt.Errorf("没能把授权规则带到新位置，所以没有动它：%w", err)
+	}
+	if metas == nil && rules == nil {
+		return nil, nil
+	}
+	return func(r follow.Result) {
+		settle(rules, r)
+		settle(metas, r)
+	}, nil
 }
 
 // ---- 收藏 ----

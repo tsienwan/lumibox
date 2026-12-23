@@ -186,14 +186,15 @@ func (s *Server) userPath(u *auth.User, p string, act access.Action) (string, er
 	return g, s.Access.Decide(u, g, act)
 }
 
-func pwCookieName(p string) string {
-	h := sha256.Sum256([]byte(p))
+// pwCookieName 按密码的哈希起名（每次设密码都不一样），不按路径：目录改了名，解锁过的不用再输一次。
+func pwCookieName(hash string) string {
+	h := sha256.Sum256([]byte(hash))
 	return "lumibox_pw_" + hex.EncodeToString(h[:8])
 }
 
 // unlocked 报告某个设了密码的目录是否已经被这个浏览器解锁。改了密码之后旧的解锁自动失效。
 func (s *Server) unlocked(r *http.Request, eff *meta.Effective) bool {
-	c, err := r.Cookie(pwCookieName(eff.PasswordPath))
+	c, err := r.Cookie(pwCookieName(eff.PasswordHash))
 	if err != nil {
 		return false
 	}
@@ -205,7 +206,7 @@ func (s *Server) unlocked(r *http.Request, eff *meta.Effective) bool {
 	if err != nil || time.Now().Unix() > e {
 		return false
 	}
-	return s.Signer.CheckMAC(sig, "unlock", eff.PasswordPath, eff.PasswordHash, exp)
+	return s.Signer.CheckMAC(sig, "unlock", eff.PasswordHash, exp)
 }
 
 var errPasswordRequired = &apiError{http.StatusForbidden, "password_required", "这个目录需要密码"}
@@ -288,7 +289,7 @@ func (s *Server) handleUnlock(w http.ResponseWriter, r *http.Request, u *auth.Us
 		return &apiError{http.StatusForbidden, "bad_password", "密码不对"}
 	}
 	exp := strconv.FormatInt(time.Now().Add(7*24*time.Hour).Unix(), 10)
-	http.SetCookie(w, &http.Cookie{Name: pwCookieName(eff.PasswordPath), Value: exp + "." + s.Signer.MAC("unlock", eff.PasswordPath, eff.PasswordHash, exp),
+	http.SetCookie(w, &http.Cookie{Name: pwCookieName(eff.PasswordHash), Value: exp + "." + s.Signer.MAC("unlock", eff.PasswordHash, exp),
 		Path: "/", HttpOnly: true, Secure: s.secure(r), SameSite: http.SameSiteLaxMode, MaxAge: 7 * 24 * 3600})
 	return writeJSON(w, map[string]bool{"ok": true})
 }

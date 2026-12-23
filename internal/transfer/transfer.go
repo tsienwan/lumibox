@@ -16,6 +16,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/access"
 	"github.com/tsienwan/lumibox/internal/auth"
 	"github.com/tsienwan/lumibox/internal/driver"
+	"github.com/tsienwan/lumibox/internal/follow"
 	"github.com/tsienwan/lumibox/internal/task"
 	"github.com/tsienwan/lumibox/internal/vfs"
 )
@@ -210,10 +211,23 @@ func (s *Service) moveOne(ctx context.Context, h *task.Handle, u *auth.User, src
 			return
 		}
 	}
+	// 逐个搬要一段时间：先把目录密码、拒绝规则带到目标，搬的过程中也一直有。没搬完时两边都留着。
+	at := vfs.Occupied
+	if _, err := s.FS.Stat(ctx, target); errors.Is(err, driver.ErrNotFound) {
+		at = vfs.Empty
+	}
+	settle, err := s.FS.Moving(ctx, src, target, at)
+	if err != nil {
+		h.Fail(src, err)
+		return
+	}
+	result := follow.Undone
+	defer func() { settle(result) }()
 	failedBefore := h.Failures()
 	kept := 0
+	landed := "" // 搬的是单个文件时，它最后叫什么（同名时可能改过）
 	root := path.Dir(src)
-	err := s.FS.Walk(ctx, src, func(cur string, it vfs.Item) error {
+	err = s.FS.Walk(ctx, src, func(cur string, it vfs.Item) error {
 		dstDir, name := dstOf(root, cur, dst)
 		if err := s.checkSource(u, cur, access.Move); err != nil {
 			h.Fail(cur, err)
@@ -224,6 +238,7 @@ func (s *Service) moveOne(ctx context.Context, h *task.Handle, u *auth.User, src
 				h.Fail(cur, err)
 				return vfs.ErrSkipDir
 			}
+			result = follow.Partly
 			h.AddDone(1, 0)
 			return nil
 		}
@@ -235,12 +250,23 @@ func (s *Service) moveOne(ctx context.Context, h *task.Handle, u *auth.User, src
 			kept++
 			h.AddDone(1, 0)
 		default:
-			if err := s.FS.Remove(ctx, cur); err != nil {
-				h.Fail(cur, fmt.Errorf("已经复制过去，但删除源文件失败：%w", err))
-			} else {
-				s.FS.Moved(cur, path.Join(dstDir, name))
-				h.AddDone(1, 0)
+			result = follow.Partly
+			as := path.Join(dstDir, name)
+			settle, err := s.FS.Moving(ctx, cur, as, vfs.Empty)
+			if err != nil {
+				h.Fail(cur, fmt.Errorf("已经复制过去，但没有删除源文件：%w", err))
+				return nil
 			}
+			if err := s.FS.Remove(ctx, cur); err != nil {
+				settle(follow.Partly)
+				h.Fail(cur, fmt.Errorf("已经复制过去，但删除源文件失败：%w", err))
+				return nil
+			}
+			settle(follow.Done)
+			if cur == src {
+				landed = as
+			}
+			h.AddDone(1, 0)
 		}
 		return nil
 	})
@@ -257,12 +283,21 @@ func (s *Service) moveOne(ctx context.Context, h *task.Handle, u *auth.User, src
 		h.Fail(src, fmt.Errorf("目标里已经有 %d 个同名文件，按“跳过”处理，它们留在了原处", kept))
 		return
 	}
-	// 文件都搬走了，剩下的是空目录（移动的是单个文件时它已经不在了）。
+	switch landed {
+	case "":
+	case target:
+		result = follow.Done
+		return
+	default:
+		result = follow.Undone // 换了名字才放进去：先带过去的那份在别的文件上，撤掉；搬它的时候已经带到新名字上了
+		return
+	}
+	// 文件都搬走了，剩下的是空目录。
 	if it, err := s.FS.Stat(ctx, src); err == nil && it.IsDir {
 		if err := s.FS.Remove(ctx, src); err != nil {
 			h.Fail(src, fmt.Errorf("文件都已移走，但删除源目录失败：%w", err))
 		} else {
-			s.FS.Moved(src, target)
+			result = follow.Done
 		}
 	}
 }

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/tsienwan/lumibox/internal/follow"
 )
 
 // Link 是一个收文件链接。
@@ -132,6 +134,9 @@ func (s *Store) Update(id string, in Input, hash func(string) (string, error)) (
 	}
 	return s.Get(id)
 }
+
+// Moved 让链接要存进去的目录跟着改名走。
+func (s *Store) Moved(mv follow.Move) error { return mv.Rows(s.db, "receive_links") }
 
 // Delete 删除链接。
 func (s *Store) Delete(id string) error {

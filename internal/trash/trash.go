@@ -16,8 +16,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tsienwan/lumibox/internal/driver"
+	"github.com/tsienwan/lumibox/internal/follow"
 	"github.com/tsienwan/lumibox/internal/vfs"
 )
 
@@ -55,6 +57,9 @@ type Store struct {
 	Days func() int
 	// Purged 在彻底删除一项之后调用，p 是它原来的路径；为空时不用通知。
 	Purged func(ctx context.Context, p string)
+	// Placing 在把一项恢复到和原来不同的路径之前调用，让原来路径上的限制在那里也算数；为空时不用管。
+	// 返回错误时不恢复。返回的函数在恢复完之后调用一次，placed 为假表示没有放过去。
+	Placing func(from, to string) (func(placed bool), error)
 }
 
 // New 创建回收站。
@@ -175,6 +180,24 @@ func (s *Store) Get(id int64) (Item, error) {
 	return its[0], nil
 }
 
+// Moved 让删掉的内容原来的位置跟着改名、移动走：文件夹改了名，从里面删掉的东西就恢复到改名后的文件夹里，
+// 能不能看到、要不要密码也按改名后的算。from 和 to 是同一个存储里的路径。
+func (s *Store) Moved(storage int64, from, to string) error {
+	where, args := follow.Under(from)
+	n := utf8.RuneCountInString(strings.TrimSuffix(from, "/")) + 1 // SQLite 的 substr 按字符数，从 1 开始
+	_, err := s.db.Exec(`UPDATE trash SET path = ? || substr(path, ?) WHERE storage_id = ? AND lost = 0 AND `+where,
+		append([]any{strings.TrimSuffix(to, "/"), n, storage}, args...)...)
+	return err
+}
+
+// Holds 报告回收站里有没有原来在 p 自己或者它下面的内容。
+func (s *Store) Holds(storage int64, p string) (bool, error) {
+	where, args := follow.Under(p)
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM trash WHERE storage_id = ? AND `+where, append([]any{storage}, args...)...).Scan(&n)
+	return n > 0, err
+}
+
 // Restore 把一项放回原来的位置，返回恢复后的全局路径；那里有了同名的就换个名字，上级目录没了就重新建。
 // allow 判定能不能写某个路径，重新建的每一级目录和恢复后的位置都要过它。
 func (s *Store) Restore(ctx context.Context, it Item, allow func(p string) error) (string, error) {
@@ -196,9 +219,20 @@ func (s *Store) Restore(ctx context.Context, it Item, allow func(p string) error
 	if err := allow(dst); err != nil {
 		return "", err
 	}
-	if err := s.fs.RestoreFromTrash(context.WithoutCancel(ctx), it.loc, it.token, it.Name, name, dir); err != nil {
+	settle := func(bool) {}
+	if s.Placing != nil && dst != it.Path {
+		if settle, err = s.Placing(it.Path, dst); err != nil {
+			return "", err
+		}
+	}
+	err = s.fs.RestoreFromTrash(context.WithoutCancel(ctx), it.loc, it.token, it.Name, name, dir)
+	if err != nil {
+		// 确实还在回收站里才撤掉：有的网盘是放好了、回话时才断的。
+		in, serr := s.fs.InTrash(context.WithoutCancel(ctx), it.loc, it.token, it.Name)
+		settle(serr != nil || !in)
 		return "", err
 	}
+	settle(true)
 	_, err = s.db.Exec(`DELETE FROM trash WHERE id = ?`, it.ID)
 	return dst, err
 }

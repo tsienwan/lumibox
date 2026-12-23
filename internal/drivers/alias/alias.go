@@ -97,6 +97,31 @@ func (a *Alias) Target(obj driver.Ref) string {
 	return r
 }
 
+// Mirror 实现 driver.Mirrored。引用的目录本身被改名的不算：别名的配置还指着原来的路径，这一项打不开了。
+func (a *Alias) Mirror(from, to string) [][2]string {
+	var out [][2]string
+	for _, n := range a.names {
+		f, ok := a.seen(n, from)
+		if !ok {
+			continue
+		}
+		t, ok := a.seen(n, to)
+		for i := 0; !ok && i < len(a.names); i++ { // 从一个引用的目录搬到了另一个里
+			t, ok = a.seen(a.names[i], to)
+		}
+		if ok {
+			out = append(out, [2]string{f, t})
+		}
+	}
+	return out
+}
+
+// seen 返回全局路径 p 在引用 name 下面的样子；不在引用的目录里面时返回 false。
+func (a *Alias) seen(name, p string) (string, bool) {
+	rest, ok := strings.CutPrefix(p, strings.TrimSuffix(a.targets[name], "/")+"/")
+	return path.Join("/", name, rest), ok && rest != ""
+}
+
 func (a *Alias) writable(p string) (string, error) {
 	if a.readOnly {
 		return "", errors.New("这个存储是只读的")

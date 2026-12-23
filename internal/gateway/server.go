@@ -30,6 +30,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/auth"
 	"github.com/tsienwan/lumibox/internal/dav"
 	"github.com/tsienwan/lumibox/internal/driver"
+	"github.com/tsienwan/lumibox/internal/follow"
 	"github.com/tsienwan/lumibox/internal/httpsec"
 	"github.com/tsienwan/lumibox/internal/linksign"
 	"github.com/tsienwan/lumibox/internal/meta"
@@ -181,7 +182,16 @@ func New(cfg Config, d Deps) *Server {
 	if s.Personal == nil {
 		s.Personal = personal.New(d.DB)
 	}
-	d.FS.OnMoved = s.moved
+	d.FS.OnMove = s.moving
+	s.Trash.Placing = func(from, to string) (func(bool), error) {
+		settle, err := s.carrySettings(follow.Move{From: from, To: to})
+		return func(placed bool) {
+			// 放好了就两边都留着：原来的路径上可能已经是另一个目录了，那里的设置不动。
+			if !placed && settle != nil {
+				settle(follow.Undone)
+			}
+		}, err
+	}
 	d.Auth.OnLocked = s.notifyLocked
 	d.Tasks.OnDone = func(t task.Done) {
 		s.Schedule.Finish(t)
@@ -717,7 +727,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, auth.ErrBadLogin), errors.Is(err, auth.ErrBadSetup), errors.Is(err, auth.ErrBadCode), errors.Is(err, auth.ErrTicket),
 		errors.Is(err, auth.ErrVerification), errors.Is(err, auth.ErrCeremony):
 		writeErr(w, http.StatusUnauthorized, "bad_login", err.Error())
-	case errors.Is(err, auth.ErrSetupDone), errors.Is(err, auth.ErrNameTaken):
+	case errors.Is(err, auth.ErrSetupDone), errors.Is(err, auth.ErrNameTaken), errors.Is(err, meta.ErrPasswords):
 		writeErr(w, http.StatusConflict, "conflict", err.Error())
 	case errors.Is(err, auth.ErrBadName), errors.Is(err, auth.ErrWeakPassword), errors.Is(err, auth.ErrNoPasskey), errors.Is(err, auth.ErrTOTPPending):
 		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())

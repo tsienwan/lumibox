@@ -1,0 +1,106 @@
+package access
+
+import (
+	"database/sql"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/tsienwan/lumibox/internal/follow"
+)
+
+// Carry 让授权规则跟着改名、移动走：先把拒绝规则复制到新位置，两边都有；文件动完之后调用返回的函数。
+// 允许规则只在改名时跟着走（见 follow.Move.Renamed），而且要等做完了才改。没有规则要带走时返回的函数为空。
+func (e *Engine) Carry(mv follow.Move) (func(follow.Result) error, error) {
+	type rule struct {
+		id       int64
+		old, new string
+		twin     bool  // 新位置已经有一条一样的
+		copied   int64 // 复制过去的那一条
+	}
+	var move []rule
+	all := e.Rules()
+	for _, r := range all {
+		np, ok := mv.New(r.Path)
+		if !ok || r.Effect == "allow" && !mv.Renamed() {
+			continue
+		}
+		move = append(move, rule{id: r.ID, old: r.Path, new: np, twin: slices.ContainsFunc(all, func(x Rule) bool {
+			return x.Path == np && x.Effect == r.Effect && x.SubjectKind == r.SubjectKind && x.SubjectID == r.SubjectID && sameActions(x, r)
+		})})
+	}
+	if len(move) == 0 {
+		return nil, nil
+	}
+	if err := e.write(func(tx *sql.Tx) error {
+		for i, r := range move {
+			if r.twin {
+				continue
+			}
+			res, err := tx.Exec(`INSERT INTO rules(subject_kind, subject_id, path, actions, effect, created_at)
+				SELECT subject_kind, subject_id, ?, actions, effect, ? FROM rules WHERE id = ? AND effect <> 'allow'`, r.new, time.Now().Unix(), r.id)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				move[i].copied, _ = res.LastInsertId()
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return func(res follow.Result) error {
+		if res == follow.Partly {
+			return nil
+		}
+		return e.write(func(tx *sql.Tx) error {
+			for _, r := range move {
+				if res == follow.Done {
+					var at string
+					switch err := tx.QueryRow(`SELECT path FROM rules WHERE id = ?`, r.id).Scan(&at); {
+					case errors.Is(err, sql.ErrNoRows):
+						continue // 逐个搬文件时已经用复制过去的那一条代替了它
+					case err != nil:
+						return err
+					case at != r.old: // 已经跟着单个文件走了，或者这期间管理员改过
+					case r.twin:
+						if _, err := tx.Exec(`DELETE FROM rules WHERE id = ?`, r.id); err != nil {
+							return err
+						}
+					default: // 改原来那一条的路径，编号不变
+						if _, err := tx.Exec(`UPDATE rules SET path = ? WHERE id = ?`, r.new, r.id); err != nil {
+							return err
+						}
+					}
+				}
+				if _, err := tx.Exec(`DELETE FROM rules WHERE id = ?`, r.copied); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}, nil
+}
+
+func sameActions(a, b Rule) bool {
+	if len(a.Actions) != len(b.Actions) {
+		return false
+	}
+	return !slices.ContainsFunc(a.Actions, func(x Action) bool { return !hasAction(b, x) })
+}
+
+func (e *Engine) write(f func(tx *sql.Tx) error) error {
+	tx, err := e.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := f(tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return e.Reload()
+}

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tsienwan/lumibox/internal/follow"
 )
 
 // Share 是一个分享。
@@ -186,6 +188,9 @@ func (s *Store) Update(id string, in Input, hash func(string) (string, error)) (
 	}
 	return s.Get(id)
 }
+
+// Moved 让分享里的路径跟着改名走。
+func (s *Store) Moved(mv follow.Move) error { return mv.Rows(s.db, "share_paths") }
 
 // Delete 删除分享。
 func (s *Store) Delete(id string) error {
