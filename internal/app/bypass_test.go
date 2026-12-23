@@ -207,6 +207,135 @@ func TestPlaylistKeepsLocks(t *testing.T) {
 	}
 }
 
+// 限定了目录的 API 令牌签出来的链接，仍然只通得到那些目录：播放列表里写什么地址由放文件的人说了算，
+// 不然往自己的目录里传一个列表，再凭它的签名打开，就能拿到范围外的文件。
+func TestSignedLinksKeepScope(t *testing.T) {
+	g := newGW(t)
+	g.dirs("/甲/片", "/甲/片/高清", "/甲/公开", "/乙/深处")
+	g.put("/乙/深处", "账本.txt", "OUTSIDE")
+	g.put("/甲/公开", "0.ts", "PUBLIC")
+	g.put("/甲/片/高清", "0.ts", "SEGMENT")
+	g.put("/甲/片", "主.m3u8", "#EXTM3U\n高清/index.m3u8\n../公开/0.ts\n../../乙/深处/账本.txt\n#EXT-X-KEY:METHOD=AES-128,URI=\"../../乙/深处/账本.txt\"\n")
+	g.put("/甲/片/高清", "index.m3u8", "#EXTM3U\n0.ts\n../../../乙/深处/账本.txt\n")
+	g.rule("/", "allow", access.List, access.Read, access.Write)
+	anon := newClient(t, g.ts.URL)
+	// signed 不带令牌打开一个签名地址，返回列表里签好的地址。
+	signed := func(what, u string) (out []string) {
+		t.Helper()
+		code, _, body := anon.get(u)
+		if code != 200 {
+			t.Fatalf("%s：凭签名打开 %s：%d %s", what, u, code, body)
+		}
+		for _, line := range strings.Split(body, "\n") {
+			if i := strings.Index(line, `URI="`); i >= 0 {
+				line = strings.TrimSuffix(line[i+5:], `"`)
+			}
+			if strings.HasPrefix(line, "/d/") {
+				out = append(out, line)
+			}
+		}
+		return out
+	}
+	const list = "/甲/片/主.m3u8"
+	for _, u := range []*auth.User{g.admin, g.user("bob", "/")} {
+		api, tool := g.token(u, false, "/甲/片", "/甲/公开")
+		// 每一处给签名的地方都试一遍。
+		urls := map[string]string{}
+		pick := func(from, method, p, key string) {
+			t.Helper()
+			code, raw := api(method, p)
+			var out struct {
+				Sign  string
+				Items []struct{ Name, Sign string }
+			}
+			json.Unmarshal([]byte(raw), &out)
+			for _, it := range out.Items {
+				if it.Name == key {
+					out.Sign = it.Sign
+				}
+			}
+			if code != 200 || out.Sign == "" {
+				t.Fatalf("%s 没有给签名：%d %s", from, code, raw)
+			}
+			urls[from] = "/d" + escaped(list) + "?" + out.Sign
+		}
+		pick("文件信息", "GET", "/fs/stat?path="+url.QueryEscape(list), "")
+		pick("列目录", "GET", "/fs/list?path="+url.QueryEscape("/甲/片"), "主.m3u8")
+		isErr, text := tool("get_download_link", map[string]any{"path": list})
+		var link struct{ URL string }
+		if json.Unmarshal([]byte(text), &link); isErr || link.URL == "" {
+			t.Fatalf("MCP 没有给下载链接：%s", text)
+		}
+		urls["MCP 的下载链接"] = strings.TrimSuffix(link.URL[strings.Index(link.URL, "/d/"):], "&download=1")
+		for from, u := range urls {
+			got := signed(from, u)
+			if len(got) != 2 {
+				t.Errorf("%s：范围外的不该签，范围里的都要签：%q", from, got)
+				continue
+			}
+			if _, _, body := anon.get(got[1]); body != "PUBLIC" {
+				t.Errorf("%s：范围里的分片应该照常能放：%q", from, body)
+			}
+			// 从列表里再打开一层，限制还在。
+			if got = signed(from+"里的子列表", got[0]); len(got) != 1 {
+				t.Errorf("%s：子列表里范围外的不该签：%q", from, got)
+			} else if _, _, body := anon.get(got[0]); body != "SEGMENT" {
+				t.Errorf("%s：子列表里的分片应该照常能放：%q", from, body)
+			}
+			// 签名里的范围改不得，也去不掉。
+			for _, scope := range []string{"", `["/"]`} {
+				at, _ := url.Parse(u)
+				q := at.Query()
+				if q.Del("l"); scope != "" {
+					q.Set("l", scope)
+				}
+				at.RawQuery = q.Encode()
+				if code, _, body := anon.get(at.String()); code == 200 {
+					t.Errorf("%s：改了签名里的范围还能打开：%s", from, body)
+				}
+			}
+		}
+	}
+}
+
+// 没有限定目录的，签名和以前一样，发出去的链接接着能用；限定了的，链接里也看不出本人的根目录和别的限定目录叫什么。
+func TestSignedLinkFormat(t *testing.T) {
+	g := newGW(t)
+	g.dirs("/甲/家", "/甲/家/照片", "/甲/家/日记")
+	g.put("/甲/家/照片", "a.txt", "PHOTO")
+	bob := g.user("bob", "/甲/家")
+	g.rule("/甲", "allow", access.List, access.Read)
+	const stat = "/fs/stat?path=%2F%E7%85%A7%E7%89%87%2Fa.txt" // /照片/a.txt
+	sign := func(code int, raw string) url.Values {
+		t.Helper()
+		var out struct{ Sign string }
+		json.Unmarshal([]byte(raw), &out)
+		q, _ := url.ParseQuery(out.Sign)
+		if code != 200 || q.Get("s") == "" {
+			t.Fatalf("没有给签名：%d %s", code, raw)
+		}
+		if code, _, body := newClient(t, g.ts.URL).get("/d" + escaped("/照片/a.txt") + "?" + q.Encode()); code != 200 || body != "PHOTO" {
+			t.Errorf("凭签名应该下载得到：%d %s", code, body)
+		}
+		return q
+	}
+	code, _, body := g.login("bob").get("/api/v1" + stat)
+	want := sign(code, body)
+	for _, root := range []string{"/", "/甲", "/甲/家"} { // 限定的目录包住了整个根目录，等于没有限定
+		api, _ := g.token(bob, true, root)
+		if q := sign(api("GET", stat)); len(q) != len(want) || q.Has("l") {
+			t.Errorf("限定在 %s 的令牌，签名应该和网页上一样：%v", root, q)
+		}
+	}
+	if len(want) != 4 || !want.Has("e") || !want.Has("k") || !want.Has("u") {
+		t.Errorf("没有限定目录时，签名的格式不该变：%v", want)
+	}
+	api, _ := g.token(bob, true, "/甲/家/照片", "/甲/家/日记")
+	if q := sign(api("GET", stat)); q.Get("l") != `["/照片"]` {
+		t.Errorf("签名里只该写盖住这个文件的那个目录，而且是本人看到的路径：%v", q)
+	}
+}
+
 // 能移动、不能读取的东西，搬到能读的目录里就读到了：移动也要能读取。搬不走的留在原处并记成失败。
 func TestMoveNeedsRead(t *testing.T) {
 	g := newGW(t)

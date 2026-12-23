@@ -43,7 +43,6 @@ func (s *Server) servePlaylist(w http.ResponseWriter, r *http.Request, u *auth.U
 	}
 	dir := path.Dir(g)
 	ttl := s.linkTTL()
-	sub := subjectOf(u)
 	vault, _, _ := s.FS.LockOf(dir)
 	pwd := s.Meta.Resolve(dir)
 	// open 报告目录 d 是不是已经解锁了。签名的下载地址不再查目录密码和加密库的锁，所以签之前要在这里查：
@@ -75,7 +74,7 @@ func (s *Server) servePlaylist(w http.ResponseWriter, r *http.Request, u *auth.U
 		for _, seg := range strings.Split(strings.TrimPrefix(access.Strip(u, target), "/"), "/") {
 			b.WriteString("/" + url.PathEscape(seg))
 		}
-		b.WriteString("?" + s.Signer.Query(target, sub, ttl))
+		b.WriteString("?" + s.sign(u, target, ttl))
 		return b.String()
 	}
 	var out bytes.Buffer

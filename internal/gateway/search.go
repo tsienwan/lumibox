@@ -65,7 +65,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request, u *auth.Us
 		x := searchHit{Hit: h, Mount: h.IsDir && !s.FS.SameMount(dir, h.Path)}
 		x.Path = access.Strip(u, g)
 		if !h.IsDir && s.Access.Decide(u, g, access.Read) == nil {
-			x.Sign = s.Signer.Query(g, subjectOf(u), ttl)
+			x.Sign = s.sign(u, g, ttl)
 		}
 		if shown := path.Dir(x.Path); dirs[shown].Perms == nil {
 			dirs[shown] = hitDir{Write: s.writable(u, dir), Perms: s.permsAt(u, dir), Delete: s.FS.ChildDeleteMode(dir)}

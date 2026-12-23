@@ -213,7 +213,7 @@ func (s *Server) handleLinks(w http.ResponseWriter, r *http.Request, u *auth.Use
 		if e.dir {
 			continue
 		}
-		f := linkFile{Name: e.name, Size: e.size, Hashes: e.hashes, URL: "/d" + (&url.URL{Path: access.Strip(u, e.g)}).EscapedPath() + "?" + s.Signer.Query(e.g, subjectOf(u), ttl) + "&download=1"}
+		f := linkFile{Name: e.name, Size: e.size, Hashes: e.hashes, URL: "/d" + (&url.URL{Path: access.Strip(u, e.g)}).EscapedPath() + "?" + s.sign(u, e.g, ttl) + "&download=1"}
 		if plan.files <= linksKnown && !u.IsGuest() {
 			if own := s.ownHashes(u, e.g, e.size, e.mtime.Unix()); own != nil {
 				f.Hashes = maps.Clone(own)

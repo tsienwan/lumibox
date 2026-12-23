@@ -352,6 +352,45 @@ func subjectOf(u *auth.User) string {
 	return "u:" + strconv.FormatInt(u.ID, 10)
 }
 
+// sign 给全局路径 g 上的文件签下载地址，返回查询参数。u 是发起的人；他用的是限定了目录的 API 令牌时，
+// 签名里带上这个范围：凭链接打开播放列表还能通到别的文件（见 servePlaylist），不带的话就跳出令牌的范围了。
+func (s *Server) sign(u *auth.User, g string, ttl time.Duration) string {
+	return s.Signer.Query(g, subjectOf(u), scopeOf(u, g), ttl)
+}
+
+// scopeOf 返回签名里要写的范围：一串目录，写成本人看到的路径，拿到链接的人不该知道他的根目录上面叫什么。
+// 没有限定时返回空。除了播放列表，链接只通得到它自己，写上盖住它的那个目录就够了，不把别的目录名带出去。
+func scopeOf(u *auth.User, g string) string {
+	if u.Limit == nil {
+		return ""
+	}
+	root := vfs.Clean(u.Root)
+	if auth.InScopes(u.Limit.Paths, root) {
+		return "" // 限定的目录包住了整个根目录，等于没有限定
+	}
+	in := []string{}
+	for _, p := range u.Limit.Paths {
+		if auth.InScopes([]string{root}, p) && (isPlaylist(g) || auth.InScopes([]string{p}, g)) {
+			in = append(in, access.Strip(u, p))
+		}
+	}
+	return auth.EncodeScopes(in)
+}
+
+// limitTo 把签名里的范围还原成签发时那样的限制。链接只能用来读，所以一律按只读。
+func limitTo(u *auth.User, scope string) error {
+	l := &auth.Limit{ReadOnly: true}
+	for _, p := range auth.DecodeScopes(scope) {
+		g, err := access.Join(u, p)
+		if err != nil {
+			return err
+		}
+		l.Paths = append(l.Paths, g)
+	}
+	u.Limit = l // 一个目录都没有时什么都打不开，不会放宽成全部目录
+	return nil
+}
+
 func (s *Server) linkTTL() time.Duration {
 	return time.Duration(s.Settings.Links().TTLHours) * time.Hour
 }
@@ -396,7 +435,7 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request, u *auth.User
 		}
 		li := listItem{Item: it}
 		if !it.IsDir && (canRead || s.Access.Decide(u, child, access.Read) == nil) {
-			li.Sign = s.Signer.Query(child, subjectOf(u), ttl)
+			li.Sign = s.sign(u, child, ttl)
 		}
 		out = append(out, li)
 	}
@@ -433,7 +472,7 @@ func (s *Server) handleStat(w http.ResponseWriter, r *http.Request, u *auth.User
 	}
 	li := listItem{Item: it}
 	if !it.IsDir && s.Access.Decide(u, g, access.Read) == nil {
-		li.Sign = s.Signer.Query(g, subjectOf(u), s.linkTTL())
+		li.Sign = s.sign(u, g, s.linkTTL())
 	}
 	return writeJSON(w, li)
 }
@@ -599,7 +638,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request, u *auth.Us
 // ---- 下载 ----
 
 // requester 找出下载请求的身份：带签名时用签名里的主体（签名覆盖全局路径），否则用会话或访客。
-// 返回全局路径；签名有效时跳过目录密码检查（签发时已经检查过）。
+// 返回全局路径；签名有效时跳过目录密码检查（签发时已经检查过）。签名里带着范围时，返回的用户有同样的限制（见 sign）。
 func (s *Server) requester(r *http.Request, u *auth.User, userPath string) (*auth.User, string, bool, error) {
 	q := r.URL.Query()
 	if q.Get("s") != "" {
@@ -628,8 +667,14 @@ func (s *Server) requester(r *http.Request, u *auth.User, userPath string) (*aut
 			return nil, "", false, err
 		}
 		g = vfs.Clean(g)
-		if _, err := s.Signer.Verify(g, q); err != nil {
+		_, scope, err := s.Signer.Verify(g, q)
+		if err != nil {
 			return nil, "", false, err
+		}
+		if scope != "" {
+			if err := limitTo(su, scope); err != nil {
+				return nil, "", false, err
+			}
 		}
 		return su, g, true, nil
 	}

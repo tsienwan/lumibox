@@ -534,7 +534,7 @@ var mcpTools = map[string]mcpTool{
 			}
 			a.TTL = min(a.TTL, 7*24*60)
 			ttl := time.Duration(a.TTL) * time.Minute
-			q := s.Signer.Query(g, subjectOf(c.User), ttl)
+			q := s.sign(c.Limited(), g, ttl)
 			return map[string]any{"url": s.mcpBase(r) + "/d" + escapePath(access.Strip(c.User, g)) + "?" + q + "&download=1",
 				"expires_at": time.Now().Add(ttl).Format(time.RFC3339)}, nil
 		}},

@@ -70,7 +70,7 @@ func (s *Service) CreateMCPToken(u *User, in MCPTokenInput) (string, MCPToken, e
 	plain := mcpTokenPrefix + body
 	now := time.Now().Unix()
 	res, err := s.db.Exec(`INSERT INTO mcp_tokens(user_id, name, prefix, hash, read_only, paths, allow_settings, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		u.ID, name, body[:8], mcpHash(plain), b2i(in.ReadOnly), encodeScopes(scopes), b2i(in.AllowSettings), in.ExpiresAt, now)
+		u.ID, name, body[:8], mcpHash(plain), b2i(in.ReadOnly), EncodeScopes(scopes), b2i(in.AllowSettings), in.ExpiresAt, now)
 	if err != nil {
 		return "", MCPToken{}, err
 	}
@@ -91,7 +91,7 @@ func (s *Service) ListMCPTokens(uid int64) ([]MCPToken, error) {
 		var ro, st int
 		var raw string
 		rs.Scan(&t.ID, &t.Name, &t.Prefix, &ro, &raw, &st, &t.ExpiresAt, &t.CreatedAt, &t.LastUsed)
-		t.ReadOnly, t.AllowSettings, t.Paths = ro != 0, st != 0, decodeScopes(raw)
+		t.ReadOnly, t.AllowSettings, t.Paths = ro != 0, st != 0, DecodeScopes(raw)
 		out = append(out, t)
 	}
 	return out, nil
@@ -130,7 +130,7 @@ func (s *Service) CheckMCPToken(ctx context.Context, plain, ip string) (*MCPCred
 	var ro, st int
 	err = s.db.QueryRow(`SELECT t.id, t.user_id, t.name, t.hash, t.read_only, t.paths, t.allow_settings, t.expires_at FROM mcp_tokens t
 		JOIN users u ON u.id = t.user_id WHERE t.prefix = ? AND u.disabled = 0`, body[:8]).Scan(&id, &uid, &label, &hash, &ro, &p, &st, &exp)
-	scopes := decodeScopes(p)
+	scopes := DecodeScopes(p)
 	if err != nil || subtle.ConstantTimeCompare([]byte(hash), []byte(mcpHash(plain))) != 1 || (exp != 0 && time.Now().Unix() > exp) || scopes == nil {
 		return nil, ErrMCPToken
 	}

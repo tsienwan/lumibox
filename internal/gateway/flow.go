@@ -13,7 +13,7 @@ func (s *Server) carry(r *http.Request, u *auth.User, g string) *http.Request {
 	t := flow.Tag{Source: flow.Web, Loc: s.FS.Bottom(g)}
 	if u != nil {
 		t.User = u.ID
-		if u.Limit != nil {
+		if u.Limit != nil && u.Limit.Name != "" { // 凭签名来的限制没有令牌名，和别的签名地址一样算在网页里
 			t.Source = flow.API
 		}
 	}

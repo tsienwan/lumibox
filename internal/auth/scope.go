@@ -87,13 +87,14 @@ func LeadsTo(scopes []string, p string) []string {
 	return out
 }
 
-func encodeScopes(s []string) string {
+// EncodeScopes 把目录列表写成一行文字：存进数据库、写进签名链接都用它。
+func EncodeScopes(s []string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
 
-// decodeScopes 读出数据库里的目录列表。格式不对时返回 nil：调用方据此拒绝这个凭据，而不是放宽成全部目录。
-func decodeScopes(raw string) []string {
+// DecodeScopes 读回 EncodeScopes 写的目录列表。格式不对时返回 nil：调用方据此拒绝这个凭据，而不是放宽成全部目录。
+func DecodeScopes(raw string) []string {
 	var s []string
 	if json.Unmarshal([]byte(raw), &s) != nil || len(s) == 0 {
 		return nil

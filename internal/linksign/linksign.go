@@ -2,6 +2,10 @@
 //
 //	sig = base64url( HMAC-SHA256( key[kid], "v1\n" + 路径 + "\n" + 主体 + "\n" + 过期时间 ) )
 //
+// 签发的人这次只能访问一部分目录时（API 令牌限定了目录），链接里另外带上这个范围，算进签名，开头换成 v2：
+//
+//	sig = base64url( HMAC-SHA256( key[kid], "v2\n" + 路径 + "\n" + 主体 + "\n" + 范围 + "\n" + 过期时间 ) )
+//
 // 签名密钥独立存在凭据库里（system/sign/<kid>），不是任何人的登录令牌；可以轮换：新签名用最新的密钥，
 // 旧密钥保留到它签过的链接全部过期。主体是 "u:<用户编号>" 或 "s:<分享编号>"，删除用户或关闭分享后链接立刻失效。
 package linksign
@@ -107,14 +111,19 @@ func (s *Signer) RevokeAll() error {
 	return nil
 }
 
-func mac(key []byte, path, subject string, exp int64) string {
+func mac(key []byte, path, subject, scope string, exp int64) string {
 	h := hmac.New(sha256.New, key)
-	fmt.Fprintf(h, "v1\n%s\n%s\n%d", path, subject, exp)
+	if scope == "" {
+		fmt.Fprintf(h, "v1\n%s\n%s\n%d", path, subject, exp)
+	} else {
+		fmt.Fprintf(h, "v2\n%s\n%s\n%s\n%d", path, subject, scope, exp)
+	}
 	return base64.RawURLEncoding.EncodeToString(h.Sum(nil))
 }
 
-// Query 返回签名用的查询参数（不带开头的 ?）。path 是全局路径。
-func (s *Signer) Query(path, subject string, ttl time.Duration) string {
+// Query 返回签名用的查询参数（不带开头的 ?）。path 是全局路径。scope 是签发的人这次的范围，怎么写由调用方定，不能有换行；
+// 没有限定时留空。
+func (s *Signer) Query(path, subject, scope string, ttl time.Duration) string {
 	exp := time.Now().Add(ttl).Unix()
 	s.mu.RLock()
 	kid, key := s.cur, s.keys[s.cur]
@@ -123,35 +132,38 @@ func (s *Signer) Query(path, subject string, ttl time.Duration) string {
 	v.Set("e", strconv.FormatInt(exp, 10))
 	v.Set("k", strconv.Itoa(kid))
 	v.Set("u", subject)
-	v.Set("s", mac(key, path, subject, exp))
+	if scope != "" {
+		v.Set("l", scope)
+	}
+	v.Set("s", mac(key, path, subject, scope, exp))
 	return v.Encode()
 }
 
 // ErrBadSignature 表示签名无效或已过期。
 var ErrBadSignature = errors.New("链接无效或已过期")
 
-// Verify 校验签名，返回主体。
-func (s *Signer) Verify(path string, q url.Values) (string, error) {
+// Verify 校验签名，返回主体和范围。范围不为空时，调用方要把它还原成同样的限制。
+func (s *Signer) Verify(path string, q url.Values) (subject, scope string, err error) {
 	exp, err := strconv.ParseInt(q.Get("e"), 10, 64)
 	if err != nil || time.Now().Unix() > exp {
-		return "", ErrBadSignature
+		return "", "", ErrBadSignature
 	}
 	kid, err := strconv.Atoi(q.Get("k"))
 	if err != nil {
-		return "", ErrBadSignature
+		return "", "", ErrBadSignature
 	}
 	s.mu.RLock()
 	key := s.keys[kid]
 	s.mu.RUnlock()
-	subject := q.Get("u")
-	if key == nil || subject == "" || strings.ContainsAny(subject, "\n") {
-		return "", ErrBadSignature
+	subject, scope = q.Get("u"), q.Get("l")
+	if key == nil || subject == "" || strings.Contains(subject, "\n") || strings.Contains(scope, "\n") {
+		return "", "", ErrBadSignature
 	}
-	want := mac(key, path, subject, exp)
+	want := mac(key, path, subject, scope, exp)
 	if !hmac.Equal([]byte(want), []byte(q.Get("s"))) {
-		return "", ErrBadSignature
+		return "", "", ErrBadSignature
 	}
-	return subject, nil
+	return subject, scope, nil
 }
 
 // MAC 给其他需要短期签名的场景（例如目录密码解锁 cookie）用当前密钥算一个签名。

@@ -307,7 +307,7 @@ func (s *Service) CreateAppPassword(u *User, name string, paths []string, readOn
 	prefix := plain[:8]
 	now := time.Now().Unix()
 	res, err := s.db.Exec(`INSERT INTO app_passwords(user_id, name, prefix, hash, read_only, paths, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		u.ID, name, prefix, appHash(plain), b2i(readOnly), encodeScopes(scopes), now)
+		u.ID, name, prefix, appHash(plain), b2i(readOnly), EncodeScopes(scopes), now)
 	if err != nil {
 		return "", AppPassword{}, err
 	}
@@ -334,7 +334,7 @@ func (s *Service) ListAppPasswords(uid int64) ([]AppPassword, error) {
 		var ro int
 		var raw string
 		rs.Scan(&a.ID, &a.Name, &a.Prefix, &ro, &raw, &a.CreatedAt, &a.LastUsed)
-		a.ReadOnly, a.Paths = ro != 0, decodeScopes(raw)
+		a.ReadOnly, a.Paths = ro != 0, DecodeScopes(raw)
 		out = append(out, a)
 	}
 	return out, nil
@@ -369,7 +369,7 @@ func (s *Service) CheckAppPassword(ctx context.Context, name, plain, ip string) 
 	var ro int
 	err = s.db.QueryRow(`SELECT a.id, a.user_id, a.name, a.hash, a.read_only, a.paths FROM app_passwords a JOIN users u ON u.id = a.user_id
 		WHERE a.prefix = ? AND u.name = ? AND u.disabled = 0`, plain[:8], strings.TrimSpace(name)).Scan(&id, &uid, &label, &hash, &ro, &p)
-	scopes := decodeScopes(p)
+	scopes := DecodeScopes(p)
 	if err != nil || subtle.ConstantTimeCompare([]byte(hash), []byte(appHash(plain))) != 1 || scopes == nil {
 		return nil, ErrBadLogin
 	}
