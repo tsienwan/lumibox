@@ -63,7 +63,8 @@ jobs:
         run: |
           # 只取英文更新记录（CHANGELOG.en.md）里这一版的那一节，去掉开头的空行；中文的留在仓库里。
           v="${GITHUB_REF_NAME#v}"
-          section() { awk -v v="$v" '$0 ~ "^## \[?v?"v"\]?" {on=1; next} /^## / && on {exit} on' "$1"; }
+          # 按字面比较版本号：写成正则的话，gawk 会匹配到所有版本，v0.1.1 也会匹配到 v0.1.10。
+          section() { awk -v v="$v" 'index($0, "## v" v)==1 && substr($0, length("## v" v)+1, 1) !~ /[0-9.]/ {on=1; next} /^## / && on {exit} on' "$1"; }
           section CHANGELOG.en.md | sed '/./,$!d' > notes.md
           test -s notes.md || echo "See CHANGELOG.en.md" > notes.md
       - name: 创建发布
