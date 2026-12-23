@@ -61,10 +61,10 @@ jobs:
           (cd dist && sha256sum lumibox_* > SHA256SUMS)
       - name: 发布说明
         run: |
-          # 从 CHANGELOG.en.md 和 CHANGELOG.md 里取出这一版的那一节。
+          # 只取英文更新记录（CHANGELOG.en.md）里这一版的那一节，去掉开头的空行；中文的留在仓库里。
           v="${GITHUB_REF_NAME#v}"
           section() { awk -v v="$v" '$0 ~ "^## \[?v?"v"\]?" {on=1; next} /^## / && on {exit} on' "$1"; }
-          { section CHANGELOG.en.md; echo; echo "---"; echo; section CHANGELOG.md; } > notes.md
+          section CHANGELOG.en.md | sed '/./,$!d' > notes.md
           test -s notes.md || echo "See CHANGELOG.en.md" > notes.md
       - name: 创建发布
         env:
