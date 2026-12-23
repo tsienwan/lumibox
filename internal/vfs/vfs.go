@@ -13,7 +13,7 @@ import (
 	"net/url"
 	"path"
 	"runtime/debug"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -707,13 +707,28 @@ func (c *dirCache) clear() {
 }
 
 // SortItems 按名字排序（目录在前），给需要稳定顺序的调用方用；界面上的排序在前端做。
+// 小写的名字先给每项算好一次：上万项时比较的次数是项数的十几倍，边比边转大部分时间都花在转换上。
 func SortItems(items []Item) {
-	sort.SliceStable(items, func(a, b int) bool {
-		if items[a].IsDir != items[b].IsDir {
-			return items[a].IsDir
+	type keyed struct {
+		Item
+		lower string
+	}
+	ks := make([]keyed, len(items))
+	for i, it := range items {
+		ks[i] = keyed{it, strings.ToLower(it.Name)}
+	}
+	slices.SortStableFunc(ks, func(a, b keyed) int {
+		if a.IsDir != b.IsDir {
+			if a.IsDir {
+				return -1
+			}
+			return 1
 		}
-		return strings.ToLower(items[a].Name) < strings.ToLower(items[b].Name)
+		return strings.Compare(a.lower, b.lower)
 	})
+	for i := range ks {
+		items[i] = ks[i].Item
+	}
 }
 
 // VideoStreams 列出网盘转码好的清晰度；存储不支持时返回 nil。
