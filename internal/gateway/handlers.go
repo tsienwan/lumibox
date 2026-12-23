@@ -75,7 +75,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request, _ *auth.Use
 		return err
 	}
 	s.Log.Info("已创建管理员账号", "name", in.Name)
-	tok, u, _, err := s.Auth.Login(in.Name, in.Password, s.clientIP(r), r.UserAgent(), true)
+	tok, u, _, err := s.Auth.Login(r.Context(), in.Name, in.Password, s.clientIP(r), r.UserAgent(), true)
 	if err != nil {
 		return err
 	}
@@ -97,7 +97,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request, _ *auth.Use
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	tok, u, ticket, err := s.Auth.Login(in.Name, in.Password, s.clientIP(r), r.UserAgent(), in.Remember)
+	tok, u, ticket, err := s.Auth.Login(r.Context(), in.Name, in.Password, s.clientIP(r), r.UserAgent(), in.Remember)
 	if err != nil {
 		if errors.Is(err, auth.ErrBadLogin) {
 			s.loginFailed(r, activity.ViaWeb, failPassword, in.Name)
@@ -120,7 +120,7 @@ func (s *Server) handleLogin2FA(w http.ResponseWriter, r *http.Request, _ *auth.
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	tok, u, persistent, err := s.Auth.LoginSecondFactor(in.Ticket, in.Code, s.clientIP(r), r.UserAgent())
+	tok, u, persistent, err := s.Auth.LoginSecondFactor(r.Context(), in.Ticket, in.Code, s.clientIP(r), r.UserAgent())
 	if err != nil {
 		if errors.Is(err, auth.ErrBadCode) {
 			s.noteFailed(r, u, activity.ViaWeb, failCode)
@@ -144,7 +144,7 @@ func (s *Server) handlePasskeyBegin(w http.ResponseWriter, r *http.Request, _ *a
 func (s *Server) handlePasskeyFinish(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
 	origin, host := s.origin(r)
 	remember := r.URL.Query().Get("remember") == "1"
-	tok, u, err := s.Auth.PasskeyLoginFinish(origin, host, r.URL.Query().Get("ceremony"), s.clientIP(r), r.UserAgent(), remember, r.Body)
+	tok, u, err := s.Auth.PasskeyLoginFinish(r.Context(), origin, host, r.URL.Query().Get("ceremony"), s.clientIP(r), r.UserAgent(), remember, r.Body)
 	if err != nil {
 		if errors.Is(err, auth.ErrVerification) {
 			s.noteFailed(r, nil, activity.ViaWeb, failPasskey)
@@ -324,9 +324,11 @@ func (s *Server) handleUnlock(w http.ResponseWriter, r *http.Request, u *auth.Us
 	if eff.AlsoHash != "" && s.hasPassword(r, hash) { // 要两个密码时一个一个来，页面会接着问下一个
 		hash = eff.AlsoHash
 	}
-	ip := s.clientIP(r)
-	if !s.Auth.Allowed(ip) || !auth.CheckPassword(hash, in.Password) {
-		s.Auth.NoteFailure(ip)
+	ok, err := s.Auth.TryPassword(r.Context(), s.clientIP(r), hash, in.Password)
+	if err != nil {
+		return err
+	}
+	if !ok {
 		s.noteFailed(r, u, activity.ViaWeb, failFolder, eff.PasswordPath)
 		return &apiError{http.StatusForbidden, "bad_password", "密码不对"}
 	}

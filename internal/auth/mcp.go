@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -112,26 +113,28 @@ func (s *Service) DeleteMCPToken(uid, id int64) error {
 var ErrMCPToken = errors.New("API 令牌无效、已过期或已吊销")
 
 // CheckMCPToken 校验 Bearer 令牌。只认 API 令牌，登录密码、会话、应用密码都不行。
-func (s *Service) CheckMCPToken(plain, ip string) (*MCPCredential, error) {
-	if s.limited(ip) {
-		return nil, ErrRateLimit
+func (s *Service) CheckMCPToken(ctx context.Context, plain, ip string) (*MCPCredential, error) {
+	done, err := s.Attempt(ctx, ip)
+	if err != nil {
+		return nil, err
 	}
+	good := false
+	defer func() { done(good) }()
 	plain = strings.TrimSpace(plain)
 	body, ok := strings.CutPrefix(plain, mcpTokenPrefix)
 	if !ok || len(body) != 32 {
-		s.fail(ip)
 		return nil, ErrMCPToken
 	}
 	var id, uid, exp int64
 	var hash, p, label string
 	var ro, st int
-	err := s.db.QueryRow(`SELECT t.id, t.user_id, t.name, t.hash, t.read_only, t.paths, t.allow_settings, t.expires_at FROM mcp_tokens t
+	err = s.db.QueryRow(`SELECT t.id, t.user_id, t.name, t.hash, t.read_only, t.paths, t.allow_settings, t.expires_at FROM mcp_tokens t
 		JOIN users u ON u.id = t.user_id WHERE t.prefix = ? AND u.disabled = 0`, body[:8]).Scan(&id, &uid, &label, &hash, &ro, &p, &st, &exp)
 	scopes := decodeScopes(p)
 	if err != nil || subtle.ConstantTimeCompare([]byte(hash), []byte(mcpHash(plain))) != 1 || (exp != 0 && time.Now().Unix() > exp) || scopes == nil {
-		s.fail(ip)
 		return nil, ErrMCPToken
 	}
+	good = true
 	s.db.Exec(`UPDATE mcp_tokens SET last_used = ? WHERE id = ? AND last_used < ?`, time.Now().Unix(), id, time.Now().Unix()-60)
 	u, err := s.UserByID(uid)
 	if err != nil {

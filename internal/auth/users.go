@@ -1,12 +1,15 @@
 package auth
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"path"
 	"strings"
 	"time"
+
+	"github.com/tsienwan/lumibox/internal/httpsec"
 )
 
 // RoleGuest 是访客（没登录的人）。访客不是数据库里的账号。
@@ -206,19 +209,33 @@ func (s *Service) setPasswordID(id int64, pwd string) error {
 	return err
 }
 
+// ErrOldPassword 表示改密码时输的原密码不对。
+var ErrOldPassword = errors.New("原密码不对")
+
 // ChangePassword 用户自己改密码：必须验证旧密码；成功后其他会话全部失效，当前会话（sid 为 keepSID）保留。
-func (s *Service) ChangePassword(u *User, oldPwd, newPwd, keepSID string) error {
+// 原密码也不能一直猜（借到别人开着的浏览器就能来猜），按“用户加来源”单独计数：
+// 记错了原密码的人不会连带停掉同一个地址上的登录和 WebDAV，别人在同一个地址猜密码也挡不住他改密码。
+func (s *Service) ChangePassword(ctx context.Context, u *User, oldPwd, newPwd, ip, keepSID string) error {
 	var hash string
 	if err := s.db.QueryRow(`SELECT pwd_hash FROM users WHERE id = ?`, u.ID).Scan(&hash); err != nil {
 		return err
 	}
-	if !CheckPassword(hash, oldPwd) {
-		return errors.New("原密码不对")
+	done, err := s.attempt(ctx, fmt.Sprintf("old|%d|%s", u.ID, httpsec.Source(ip)), ip)
+	if err != nil {
+		return err
+	}
+	ok, err := CheckPassword(ctx, hash, oldPwd)
+	done(ok || err != nil)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrOldPassword
 	}
 	if err := CheckStrength(newPwd); err != nil {
 		return err
 	}
-	nh, err := HashPassword(newPwd)
+	nh, err := hashPassword(ctx, newPwd)
 	if err != nil {
 		return err
 	}

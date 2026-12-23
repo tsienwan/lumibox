@@ -14,8 +14,13 @@ func TestPasswordHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !CheckPassword(h, "correct horse") || CheckPassword(h, "wrong horse") || CheckPassword("garbage", "x") {
-		t.Fatal("密码校验不对")
+	for _, c := range []struct {
+		hash, pwd string
+		want      bool
+	}{{h, "correct horse", true}, {h, "wrong horse", false}, {"garbage", "x", false}, {"", "", false}} {
+		if ok, err := CheckPassword(t.Context(), c.hash, c.pwd); ok != c.want || err != nil {
+			t.Fatalf("密码校验不对：%q %q：%v %v", c.hash, c.pwd, ok, err)
+		}
 	}
 }
 
@@ -42,10 +47,10 @@ func TestSetupLoginSession(t *testing.T) {
 	if _, err := s.Setup(tok, "admin2", "password1"); err != ErrSetupDone {
 		t.Fatalf("初始化只能做一次：%v", err)
 	}
-	if _, _, _, err := s.Login("admin", "nope-nope", "192.0.2.1", "", true); err != ErrBadLogin {
+	if _, _, _, err := s.Login(t.Context(), "admin", "nope-nope", "192.0.2.1", "", true); err != ErrBadLogin {
 		t.Fatalf("错误密码应该失败：%v", err)
 	}
-	sess, u, _, err := s.Login("ADMIN", "password1", "192.0.2.1", "ua", true)
+	sess, u, _, err := s.Login(t.Context(), "ADMIN", "password1", "192.0.2.1", "ua", true)
 	if err != nil || !u.IsAdmin() {
 		t.Fatalf("登录失败：%v", err)
 	}
@@ -64,24 +69,24 @@ func TestLoginRateLimit(t *testing.T) {
 	s := New(db)
 	s.CreateUser("bob", "password1", RoleUser, "/")
 	for i := 0; i < 5; i++ {
-		s.Login("bob", "bad-password", "198.51.100.7", "", true)
+		s.Login(t.Context(), "bob", "bad-password", "198.51.100.7", "", true)
 	}
-	if _, _, _, err := s.Login("bob", "password1", "198.51.100.7", "", true); err != ErrRateLimit {
+	if _, _, _, err := s.Login(t.Context(), "bob", "password1", "198.51.100.7", "", true); err != ErrRateLimit {
 		t.Fatalf("连续失败后应该被限流：%v", err)
 	}
-	if _, _, _, err := s.Login("bob", "password1", "198.51.100.8", "", true); err != nil {
+	if _, _, _, err := s.Login(t.Context(), "bob", "password1", "198.51.100.8", "", true); err != nil {
 		t.Fatalf("别的地址不应该受影响：%v", err)
 	}
 	// 自己的账号登录成功不会清掉失败次数：不然猜几次别人的密码、再登录一次自己的，就能一直猜下去。
 	s.CreateUser("eve", "password1", RoleUser, "/")
 	for i := 0; i < 4; i++ {
-		s.Login("bob", "bad-password", "203.0.113.5", "", true)
+		s.Login(t.Context(), "bob", "bad-password", "203.0.113.5", "", true)
 	}
-	if _, _, _, err := s.Login("eve", "password1", "203.0.113.5", "", true); err != nil {
+	if _, _, _, err := s.Login(t.Context(), "eve", "password1", "203.0.113.5", "", true); err != nil {
 		t.Fatalf("还没到上限时应该能登录：%v", err)
 	}
-	s.Login("bob", "bad-password", "203.0.113.5", "", true)
-	if _, _, _, err := s.Login("bob", "password1", "203.0.113.5", "", true); err != ErrRateLimit {
+	s.Login(t.Context(), "bob", "bad-password", "203.0.113.5", "", true)
+	if _, _, _, err := s.Login(t.Context(), "bob", "password1", "203.0.113.5", "", true); err != ErrRateLimit {
 		t.Fatalf("成功登录别的账号不能清掉失败次数：%v", err)
 	}
 }
@@ -112,22 +117,22 @@ func TestTOTPLoginAndRecovery(t *testing.T) {
 	if err != nil || len(codes) != 10 {
 		t.Fatalf("绑定动态码失败：%v", err)
 	}
-	tok, _, ticket, err := s.Login("carol", "password1", "192.0.2.9", "", true)
+	tok, _, ticket, err := s.Login(t.Context(), "carol", "password1", "192.0.2.9", "", true)
 	if err != nil || tok != "" || ticket == "" {
 		t.Fatalf("绑定动态码后应该返回票据：%q %q %v", tok, ticket, err)
 	}
 	// 同一个时间步的码不能用第二次。
-	if _, _, _, err := s.LoginSecondFactor(ticket, totpAt(secret, now.Unix()/totpPeriod), "192.0.2.9", ""); err != ErrBadCode {
+	if _, _, _, err := s.LoginSecondFactor(t.Context(), ticket, totpAt(secret, now.Unix()/totpPeriod), "192.0.2.9", ""); err != ErrBadCode {
 		t.Fatalf("重放的动态码应该被拒绝：%v", err)
 	}
-	if _, _, _, err := s.LoginSecondFactor(ticket, codes[0], "198.51.100.1", ""); err != ErrTicket {
+	if _, _, _, err := s.LoginSecondFactor(t.Context(), ticket, codes[0], "198.51.100.1", ""); err != ErrTicket {
 		t.Fatalf("换了地址的票据应该无效：%v", err)
 	}
-	if tok, _, persistent, err := s.LoginSecondFactor(ticket, codes[0], "192.0.2.9", ""); err != nil || tok == "" || !persistent {
+	if tok, _, persistent, err := s.LoginSecondFactor(t.Context(), ticket, codes[0], "192.0.2.9", ""); err != nil || tok == "" || !persistent {
 		t.Fatalf("恢复码应该能登录：%v", err)
 	}
-	_, _, ticket, _ = s.Login("carol", "password1", "192.0.2.9", "", true)
-	if _, _, _, err := s.LoginSecondFactor(ticket, codes[0], "192.0.2.9", ""); err != ErrBadCode {
+	_, _, ticket, _ = s.Login(t.Context(), "carol", "password1", "192.0.2.9", "", true)
+	if _, _, _, err := s.LoginSecondFactor(t.Context(), ticket, codes[0], "192.0.2.9", ""); err != ErrBadCode {
 		t.Fatalf("恢复码只能用一次：%v", err)
 	}
 	if s.RecoveryLeft(u.ID) != 9 {
@@ -144,18 +149,18 @@ func TestAppPassword(t *testing.T) {
 	if err != nil || len(plain) != 32 || !item.ReadOnly {
 		t.Fatalf("生成应用密码失败：%v", err)
 	}
-	c, err := s.CheckAppPassword("dave", plain, "192.0.2.1")
+	c, err := s.CheckAppPassword(t.Context(), "dave", plain, "192.0.2.1")
 	if err != nil || c.User.ID != u.ID || !c.ReadOnly || strings.Join(c.Paths, ",") != "/文档,/照片" {
 		t.Fatalf("应用密码校验失败：%v", err)
 	}
-	if _, err := s.CheckAppPassword("dave", "password1", "192.0.2.1"); err == nil {
+	if _, err := s.CheckAppPassword(t.Context(), "dave", "password1", "192.0.2.1"); err == nil {
 		t.Fatal("登录密码不能用于应用密码")
 	}
-	if _, err := s.CheckAppPassword("eve", plain, "192.0.2.1"); err == nil {
+	if _, err := s.CheckAppPassword(t.Context(), "eve", plain, "192.0.2.1"); err == nil {
 		t.Fatal("别人的用户名不能用这个应用密码")
 	}
 	s.DeleteAppPassword(u.ID, item.ID)
-	if _, err := s.CheckAppPassword("dave", plain, "192.0.2.2"); err == nil {
+	if _, err := s.CheckAppPassword(t.Context(), "dave", plain, "192.0.2.2"); err == nil {
 		t.Fatal("吊销后应该失效")
 	}
 }

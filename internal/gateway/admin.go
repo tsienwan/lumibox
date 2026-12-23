@@ -181,13 +181,13 @@ func (s *Server) handleMetas(w http.ResponseWriter, _ *http.Request, _ *auth.Use
 	return writeJSON(w, s.Meta.List())
 }
 
-func (s *Server) handleMetaSave(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+func (s *Server) handleMetaSave(w http.ResponseWriter, r *http.Request, u *auth.User) error {
 	var in meta.Meta
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
 	note(r).Targets = []string{vfs.Clean(in.Path)}
-	if err := s.Meta.Save(in, auth.HashPassword); err != nil {
+	if err := s.Meta.Save(in, s.Auth.Hasher(r.Context(), u.ID)); err != nil {
 		return badRequest(err.Error())
 	}
 	return writeJSON(w, map[string]bool{"ok": true})

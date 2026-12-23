@@ -32,7 +32,7 @@ func age(t *testing.T, s *Service, sid, col string, d time.Duration) {
 
 func login(t *testing.T, s *Service, persistent bool) (string, *SessionInfo) {
 	t.Helper()
-	tok, _, _, err := s.Login("erin", "password1", "192.0.2.1", "ua", persistent)
+	tok, _, _, err := s.Login(t.Context(), "erin", "password1", "192.0.2.1", "ua", persistent)
 	if err != nil {
 		t.Fatal(err)
 	}

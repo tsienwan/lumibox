@@ -115,7 +115,7 @@ func (s *Server) handleShareCreate(w http.ResponseWriter, r *http.Request, u *au
 	if err != nil {
 		return err
 	}
-	sh, err := s.Shares.Create(u.ID, in, auth.HashPassword)
+	sh, err := s.Shares.Create(u.ID, in, s.Auth.Hasher(r.Context(), u.ID))
 	if err != nil {
 		return err
 	}
@@ -152,7 +152,7 @@ func (s *Server) handleShareUpdate(w http.ResponseWriter, r *http.Request, u *au
 	if err != nil {
 		return err
 	}
-	sh, err := s.Shares.Update(r.PathValue("id"), in, auth.HashPassword)
+	sh, err := s.Shares.Update(r.PathValue("id"), in, s.Auth.Hasher(r.Context(), u.ID))
 	if err != nil {
 		return err
 	}
@@ -223,12 +223,11 @@ func (s *Server) enterPass(w http.ResponseWriter, r *http.Request, kind, fail, i
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	ip := s.clientIP(r)
-	if !s.Auth.Allowed(ip) {
-		return auth.ErrRateLimit
+	ok, err := s.Auth.TryPassword(r.Context(), s.clientIP(r), hash, in.Password)
+	if err != nil {
+		return err
 	}
-	if hash == "" || !auth.CheckPassword(hash, in.Password) {
-		s.Auth.NoteFailure(ip)
+	if !ok {
 		s.noteFailed(r, nil, activity.ViaShare, fail, targets...)
 		return &apiError{http.StatusForbidden, "bad_password", "密码不对"}
 	}

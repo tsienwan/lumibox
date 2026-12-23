@@ -73,9 +73,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "需要认证", http.StatusUnauthorized)
 		return
 	}
-	cred, err := s.Auth.CheckAppPassword(name, pwd, s.ClientIP(r))
+	cred, err := s.Auth.CheckAppPassword(r.Context(), name, pwd, s.ClientIP(r))
 	if err != nil {
-		if errors.Is(err, auth.ErrRateLimit) {
+		if !errors.Is(err, auth.ErrBadLogin) { // 被限速，或者没核对成：不能让客户端以为密码不对
 			http.Error(w, err.Error(), http.StatusTooManyRequests)
 			return
 		}

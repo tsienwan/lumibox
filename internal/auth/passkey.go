@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -181,21 +182,25 @@ func (s *Service) PasskeyLoginBegin(origin, host string) (string, any, error) {
 }
 
 // PasskeyLoginFinish 校验断言并创建会话。Passkey 本身带用户验证，算作两个因素，不再要动态码。
-func (s *Service) PasskeyLoginFinish(origin, host, ceremonyID, ip, ua string, persistent bool, body io.Reader) (string, *User, error) {
-	if s.limited(ip) {
-		return "", nil, ErrRateLimit
-	}
+func (s *Service) PasskeyLoginFinish(ctx context.Context, origin, host, ceremonyID, ip, ua string, persistent bool, body io.Reader) (string, *User, error) {
 	wa, err := s.webAuthn(origin, host)
 	if err != nil {
 		return "", nil, err
 	}
-	c, err := s.takeCeremony(ceremonyID, "login", origin)
-	if err != nil {
-		return "", nil, err
-	}
+	// 先把请求读完再占名额：慢慢发的请求不能把名额一直占着。
 	parsed, err := protocol.ParseCredentialRequestResponseBody(body)
 	if err != nil {
 		return "", nil, ErrVerification
+	}
+	done, err := s.Attempt(ctx, ip)
+	if err != nil {
+		return "", nil, err
+	}
+	ok := true
+	defer func() { done(ok) }()
+	c, err := s.takeCeremony(ceremonyID, "login", origin)
+	if err != nil {
+		return "", nil, err
 	}
 	var found *waUser
 	cred, err := wa.ValidateDiscoverableLogin(func(_, handle []byte) (webauthn.User, error) {
@@ -208,7 +213,7 @@ func (s *Service) PasskeyLoginFinish(origin, host, ceremonyID, ip, ua string, pe
 		return w, err
 	}, c.data, parsed)
 	if err != nil || found == nil || found.u.Disabled {
-		s.fail(ip)
+		ok = false
 		return "", nil, ErrVerification
 	}
 	raw, _ := json.Marshal(cred)

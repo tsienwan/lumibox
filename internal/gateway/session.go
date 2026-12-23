@@ -83,34 +83,43 @@ type identityProof struct {
 // verifyIdentity 让已登录的用户再证明一次是本人：加了 Passkey 的可以用 Passkey；绑定了动态码的用动态码，
 // 不再接受登录密码；没绑定动态码的用登录密码。失败计入登录限流。
 func (s *Server) verifyIdentity(r *http.Request, u *auth.User, in identityProof) error {
-	ip := s.clientIP(r)
-	if !s.Auth.Allowed(ip) {
-		return &apiError{http.StatusTooManyRequests, "rate_limited", auth.ErrRateLimit.Error()}
+	done, err := s.Auth.Attempt(r.Context(), s.clientIP(r))
+	if err != nil {
+		return err
 	}
+	bad, err := s.checkIdentity(r, u, in)
+	done(bad == "")
+	if bad != "" {
+		s.noteFailed(r, u, activity.ViaWeb, bad)
+	}
+	return err
+}
+
+// checkIdentity 核对交上来的凭证。没通过时 bad 是哪一种（操作记录里用）；没用对方式、没核对成的只返回错误。
+func (s *Server) checkIdentity(r *http.Request, u *auth.User, in identityProof) (bad string, err error) {
+	refuse := func(msg string) error { return &apiError{http.StatusForbidden, "bad_password", msg} }
 	switch {
 	case in.Ceremony != "":
 		origin, host := s.origin(r)
 		if err := s.Auth.PasskeyVerifyFinish(u, origin, host, in.Ceremony, bytes.NewReader(in.Credential)); err != nil {
-			s.Auth.NoteFailure(ip)
-			s.noteFailed(r, u, activity.ViaWeb, failPasskey)
-			return &apiError{http.StatusForbidden, "bad_password", err.Error()}
+			return failPasskey, refuse(err.Error())
 		}
 	case in.Code != "":
 		if !s.Auth.VerifyTOTP(u.ID, in.Code) {
-			s.Auth.NoteFailure(ip)
-			s.noteFailed(r, u, activity.ViaWeb, failCode)
-			return &apiError{http.StatusForbidden, "bad_password", "动态码不对或已经用过"}
+			return failCode, refuse("动态码不对或已经用过")
 		}
 	case s.Auth.HasTOTP(u.ID):
-		return &apiError{http.StatusForbidden, "bad_password", "这个账号绑定了动态码，请用动态码或 Passkey 验证"}
+		return "", refuse("这个账号绑定了动态码，请用动态码或 Passkey 验证")
 	default:
-		if !s.Auth.VerifyPassword(u.ID, in.Password) {
-			s.Auth.NoteFailure(ip)
-			s.noteFailed(r, u, activity.ViaWeb, failPassword)
-			return &apiError{http.StatusForbidden, "bad_password", "密码不对"}
+		ok, err := s.Auth.VerifyPassword(r.Context(), u.ID, in.Password)
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			return failPassword, refuse("密码不对")
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // handleRefresh 由页面定期调用：令牌用满一段时间就换新的，通过 Set-Cookie 交回浏览器。

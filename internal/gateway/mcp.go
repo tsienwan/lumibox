@@ -102,9 +102,9 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "insecure_transport", insecureTransportMsg)
 		return
 	}
-	cred, err := s.Auth.CheckMCPToken(tok, s.clientIP(r))
+	cred, err := s.Auth.CheckMCPToken(r.Context(), tok, s.clientIP(r))
 	if err != nil {
-		if errors.Is(err, auth.ErrRateLimit) {
+		if !errors.Is(err, auth.ErrMCPToken) { // 被限速，或者没核对成：不是令牌不对
 			writeErr(w, http.StatusTooManyRequests, "rate_limited", err.Error())
 			return
 		}
@@ -787,7 +787,7 @@ var mcpTools = map[string]mcpTool{
 				}
 				in.Paths = append(in.Paths, g)
 			}
-			sh, err := s.Shares.Create(c.User.ID, in, auth.HashPassword)
+			sh, err := s.Shares.Create(c.User.ID, in, s.Auth.Hasher(r.Context(), c.User.ID))
 			if err != nil {
 				return nil, err
 			}

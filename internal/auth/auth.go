@@ -3,6 +3,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -24,7 +25,6 @@ const (
 
 var (
 	ErrBadLogin  = errors.New("用户名或密码不对")
-	ErrRateLimit = errors.New("尝试次数太多，请稍后再试")
 	ErrNoSession = errors.New("没有登录或登录已过期")
 	ErrNameTaken = errors.New("这个用户名已经有人用了")
 	ErrBadName   = errors.New("用户名只能包含字母、数字、点、下划线和连字符，长度 2～32")
@@ -78,8 +78,9 @@ type Service struct {
 	secrets Secrets
 
 	mu         sync.Mutex
-	setupToken string // 首次启动时生成的一次性初始化令牌；用过或已有用户时为空
-	fails      map[string]*failCount
+	setupToken string                // 首次启动时生成的一次性初始化令牌；用过或已有用户时为空
+	fails      map[string]*failCount // 猜密码的限速，见 limit.go
+	swept      time.Time             // 上次清理 fails 的时间
 	pending    map[int64]*pendingTOTP
 	tickets    map[string]*ticket
 	ceremonies map[string]*ceremony
@@ -88,14 +89,8 @@ type Service struct {
 
 	policy atomic.Pointer[Policy] // 会话有效期，见 session.go
 
-	// OnLocked 在一个地址连着失败、被暂停之后调用。启动时设置。
+	// OnLocked 在一个来源（见 httpsec.Source）连着失败、被暂停之后调用。启动时设置。
 	OnLocked func(ip string)
-}
-
-type failCount struct {
-	n     int
-	until time.Time
-	last  time.Time
 }
 
 // New 创建认证服务。
@@ -144,6 +139,10 @@ func (s *Service) Setup(token, name, pwd string) (*User, error) {
 
 // CreateUser 新建用户。
 func (s *Service) CreateUser(name, pwd, role, root string) (*User, error) {
+	return s.createUser(context.Background(), name, pwd, role, root)
+}
+
+func (s *Service) createUser(ctx context.Context, name, pwd, role, root string) (*User, error) {
 	name = strings.TrimSpace(name)
 	if !userNameRe.MatchString(name) {
 		return nil, ErrBadName
@@ -151,7 +150,7 @@ func (s *Service) CreateUser(name, pwd, role, root string) (*User, error) {
 	if err := CheckStrength(pwd); err != nil {
 		return nil, err
 	}
-	hash, err := HashPassword(pwd)
+	hash, err := hashPassword(ctx, pwd)
 	if err != nil {
 		return nil, err
 	}
@@ -191,23 +190,26 @@ func (s *Service) SetPassword(name, pwd string) error {
 // Login 校验用户名和密码。绑定了动态码的用户返回登录票据（ticket 不为空），由 LoginSecondFactor 完成登录；
 // 否则直接创建会话并返回会话令牌。ip 用于限流，必须是网关算出的真实客户端地址。
 // persistent 是登录页上的“保持登录”，记在票据里，两步验证完成时照用。
-func (s *Service) Login(name, pwd, ip, ua string, persistent bool) (string, *User, string, error) {
-	if s.limited(ip) {
-		return "", nil, "", ErrRateLimit
+func (s *Service) Login(ctx context.Context, name, pwd, ip, ua string, persistent bool) (string, *User, string, error) {
+	done, err := s.Attempt(ctx, ip)
+	if err != nil {
+		return "", nil, "", err
 	}
 	var u User
 	var hash string
 	var disabled int
-	err := s.db.QueryRow(`SELECT id, name, role, root, disabled, pwd_hash FROM users WHERE name = ?`, strings.TrimSpace(name)).
-		Scan(&u.ID, &u.Name, &u.Role, &u.Root, &disabled, &hash)
-	if err != nil {
+	if s.db.QueryRow(`SELECT id, name, role, root, disabled, pwd_hash FROM users WHERE name = ?`, strings.TrimSpace(name)).
+		Scan(&u.ID, &u.Name, &u.Role, &u.Root, &disabled, &hash) != nil {
 		// 用户不存在时也做一次同样代价的哈希，避免从耗时上猜出用户名是否存在。
-		CheckPassword(dummyHash, pwd)
-		s.fail(ip)
-		return "", nil, "", ErrBadLogin
+		hash, disabled = dummyHash, 1
 	}
-	if !CheckPassword(hash, pwd) || disabled != 0 {
-		s.fail(ip)
+	ok, err := CheckPassword(ctx, hash, pwd)
+	ok = ok && disabled == 0
+	done(ok || err != nil)
+	if err != nil {
+		return "", nil, "", err
+	}
+	if !ok {
 		return "", nil, "", ErrBadLogin
 	}
 	if s.HasTOTP(u.ID) {
@@ -221,61 +223,6 @@ func (s *Service) Login(name, pwd, ip, ua string, persistent bool) (string, *Use
 }
 
 var dummyHash, _ = HashPassword("lumibox-dummy-password")
-
-// 登录限流：同一个地址连续失败 5 次后锁 5 分钟；15 分钟没有失败就清零。
-// 成功不会清零：登录、两步验证、目录密码、分享密码、应用密码和 API 令牌共用这一个计数，
-// 要是任何一次成功都清零，攻击者猜几次别人的密码，再用自己的账号登录一次，就能一直猜下去。
-func (s *Service) limited(ip string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	f := s.fails[ip]
-	return f != nil && time.Now().Before(f.until)
-}
-
-// Allowed 报告这个地址现在是否允许再尝试（目录密码、分享密码也共用登录的限流）。
-func (s *Service) Allowed(ip string) bool { return !s.limited(ip) }
-
-// NoteFailure 记一次失败的尝试。
-func (s *Service) NoteFailure(ip string) { s.fail(ip) }
-
-// 连着失败几次后暂停多久。
-const (
-	MaxFails = 5
-	LockFor  = 5 * time.Minute
-)
-
-func (s *Service) fail(ip string) {
-	if s.countFail(ip) && s.OnLocked != nil {
-		s.OnLocked(ip)
-	}
-}
-
-// countFail 记一次失败，返回这个地址是不是刚好被暂停了。
-func (s *Service) countFail(ip string) (locked bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := time.Now()
-	f := s.fails[ip]
-	if f == nil || now.Sub(f.last) > 15*time.Minute {
-		f = &failCount{}
-		s.fails[ip] = f
-	}
-	f.n++
-	f.last = now
-	if f.n >= MaxFails {
-		f.until = now.Add(LockFor)
-		f.n = 0
-		locked = true
-	}
-	if len(s.fails) > 10000 { // 防止被大量地址撑爆内存
-		for k, v := range s.fails {
-			if now.Sub(v.last) > 15*time.Minute {
-				delete(s.fails, k)
-			}
-		}
-	}
-	return locked
-}
 
 func randToken(n int) string {
 	b := make([]byte, n)

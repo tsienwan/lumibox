@@ -102,7 +102,7 @@ func (s *Server) handleReceiveCreate(w http.ResponseWriter, r *http.Request, u *
 	if err != nil {
 		return err
 	}
-	l, err := s.Receive.Create(u.ID, in, auth.HashPassword)
+	l, err := s.Receive.Create(u.ID, in, s.Auth.Hasher(r.Context(), u.ID))
 	if err != nil {
 		return err
 	}
@@ -130,7 +130,7 @@ func (s *Server) handleReceiveUpdate(w http.ResponseWriter, r *http.Request, u *
 	if err != nil {
 		return err
 	}
-	if l, err = s.Receive.Update(l.ID, in, auth.HashPassword); err != nil {
+	if l, err = s.Receive.Update(l.ID, in, s.Auth.Hasher(r.Context(), u.ID)); err != nil {
 		return err
 	}
 	note(r).Targets = []string{l.Path}

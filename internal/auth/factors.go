@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha1"
@@ -198,13 +199,13 @@ func (s *Service) TOTPRemove(uid int64) error {
 	return nil
 }
 
-// VerifyPassword 校验用户的登录密码（解除两步验证等敏感操作前用）。
-func (s *Service) VerifyPassword(uid int64, pwd string) bool {
+// VerifyPassword 校验用户的登录密码（解除两步验证等敏感操作前用）。调用方先用 Attempt 占名额。
+func (s *Service) VerifyPassword(ctx context.Context, uid int64, pwd string) (bool, error) {
 	var hash string
 	if s.db.QueryRow(`SELECT pwd_hash FROM users WHERE id = ?`, uid).Scan(&hash) != nil {
-		return false
+		return false, nil
 	}
-	return CheckPassword(hash, pwd)
+	return CheckPassword(ctx, hash, pwd)
 }
 
 // ---------- 登录票据：密码对了、还差动态码 ----------
@@ -232,10 +233,13 @@ func (s *Service) newTicket(uid int64, ip string, persistent bool) string {
 }
 
 // LoginSecondFactor 用登录票据加动态码（或恢复码）完成登录。persistent 是第一步时勾的“保持登录”。
-func (s *Service) LoginSecondFactor(ticketID, code, ip, ua string) (string, *User, bool, error) {
-	if s.limited(ip) {
-		return "", nil, false, ErrRateLimit
+func (s *Service) LoginSecondFactor(ctx context.Context, ticketID, code, ip, ua string) (string, *User, bool, error) {
+	done, err := s.Attempt(ctx, ip)
+	if err != nil {
+		return "", nil, false, err
 	}
+	ok := true
+	defer func() { done(ok) }()
 	s.mu.Lock()
 	t := s.tickets[ticketID]
 	if t != nil {
@@ -249,8 +253,7 @@ func (s *Service) LoginSecondFactor(ticketID, code, ip, ua string) (string, *Use
 	if t == nil || time.Now().After(t.expires) || t.ip != ip {
 		return "", nil, false, ErrTicket
 	}
-	if !s.checkTOTP(t.uid, code) && !s.checkRecovery(t.uid, code) {
-		s.fail(ip)
+	if ok = s.checkTOTP(t.uid, code) || s.checkRecovery(t.uid, code); !ok {
 		u, _ := s.UserByID(t.uid) // 密码是对的，知道是谁：操作记录里用
 		return "", u, false, ErrBadCode
 	}
@@ -350,25 +353,27 @@ func (s *Service) DeleteAppPassword(uid, id int64) error {
 }
 
 // CheckAppPassword 校验用户名加应用密码。登录密码不能用在这里。
-func (s *Service) CheckAppPassword(name, plain, ip string) (*AppCredential, error) {
-	if s.limited(ip) {
-		return nil, ErrRateLimit
+func (s *Service) CheckAppPassword(ctx context.Context, name, plain, ip string) (*AppCredential, error) {
+	done, err := s.Attempt(ctx, ip)
+	if err != nil {
+		return nil, err
 	}
+	ok := false
+	defer func() { done(ok) }()
 	plain = strings.ToLower(strings.TrimSpace(plain))
 	if len(plain) != 32 {
-		s.fail(ip)
 		return nil, ErrBadLogin
 	}
 	var id, uid int64
 	var hash, p, label string
 	var ro int
-	err := s.db.QueryRow(`SELECT a.id, a.user_id, a.name, a.hash, a.read_only, a.paths FROM app_passwords a JOIN users u ON u.id = a.user_id
+	err = s.db.QueryRow(`SELECT a.id, a.user_id, a.name, a.hash, a.read_only, a.paths FROM app_passwords a JOIN users u ON u.id = a.user_id
 		WHERE a.prefix = ? AND u.name = ? AND u.disabled = 0`, plain[:8], strings.TrimSpace(name)).Scan(&id, &uid, &label, &hash, &ro, &p)
 	scopes := decodeScopes(p)
 	if err != nil || subtle.ConstantTimeCompare([]byte(hash), []byte(appHash(plain))) != 1 || scopes == nil {
-		s.fail(ip)
 		return nil, ErrBadLogin
 	}
+	ok = true
 	// 每分钟最多记一次最近使用时间。
 	s.db.Exec(`UPDATE app_passwords SET last_used = ? WHERE id = ? AND last_used < ?`, time.Now().Unix(), id, time.Now().Unix()-60)
 	u, err := s.UserByID(uid)

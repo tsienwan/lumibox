@@ -139,8 +139,12 @@ func (s *Server) handleMyPassword(w http.ResponseWriter, r *http.Request, u *aut
 	if i := sessionOf(r); i != nil {
 		sid = i.ID
 	}
-	if err := s.Auth.ChangePassword(u, in.Old, in.New, sid); err != nil {
-		return badRequest(err.Error())
+	if err := s.Auth.ChangePassword(r.Context(), u, in.Old, in.New, s.clientIP(r), sid); err != nil {
+		if errors.Is(err, auth.ErrOldPassword) {
+			s.noteFailed(r, u, activity.ViaWeb, failPassword)
+			return badRequest(err.Error())
+		}
+		return err
 	}
 	return writeJSON(w, map[string]bool{"ok": true})
 }
@@ -169,12 +173,16 @@ func (s *Server) handleTOTPFinish(w http.ResponseWriter, r *http.Request, u *aut
 }
 
 func (s *Server) checkMyPassword(r *http.Request, u *auth.User, pwd string) error {
-	ip := s.clientIP(r)
-	if !s.Auth.Allowed(ip) {
-		return auth.ErrRateLimit
+	done, err := s.Auth.Attempt(r.Context(), s.clientIP(r))
+	if err != nil {
+		return err
 	}
-	if !s.Auth.VerifyPassword(u.ID, pwd) {
-		s.Auth.NoteFailure(ip)
+	ok, err := s.Auth.VerifyPassword(r.Context(), u.ID, pwd)
+	done(ok || err != nil)
+	if err != nil {
+		return err
+	}
+	if !ok {
 		s.noteFailed(r, u, activity.ViaWeb, failPassword)
 		return badRequest("密码不对")
 	}

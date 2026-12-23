@@ -153,6 +153,13 @@ func (s *Store) Update(id string, in Input, hash func(string) (string, error)) (
 	if err != nil {
 		return nil, err
 	}
+	// 算哈希可能要排队，不能放进事务里：数据库只有一个连接，等的时候整个网站都会停住。
+	pwd := ""
+	if in.Password != nil && *in.Password != "" {
+		if pwd, err = hash(*in.Password); err != nil {
+			return nil, err
+		}
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
@@ -167,12 +174,6 @@ func (s *Store) Update(id string, in Input, hash func(string) (string, error)) (
 		return nil, ErrNotFound
 	}
 	if in.Password != nil {
-		pwd := ""
-		if *in.Password != "" {
-			if pwd, err = hash(*in.Password); err != nil {
-				return nil, err
-			}
-		}
 		if _, err := tx.Exec(`UPDATE shares SET pwd_hash = ? WHERE id = ?`, pwd, id); err != nil {
 			return nil, err
 		}

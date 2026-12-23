@@ -21,7 +21,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 
 - **只能走 HTTPS**：令牌只在加密连接上被接受——直接的 TLS 连接、反向代理用 `X-Forwarded-Proto: https`（或 `Forwarded` 里的 `proto=https`）说明客户端用的是 https，或者本机回环地址的直连（没有经过代理）。其余情况（包括代理说是 http、经过代理却没说明协议）一律返回 403，`code` 为 `insecure_transport`，令牌不会被校验。MCP 也一样。Caddy 默认会带上这个头；nginx 要加 `proxy_set_header X-Forwarded-Proto $scheme;`。令牌如果已经在明文连接上发出过，请吊销后重建。
 - 带令牌的响应都带 `Cache-Control: no-store`，中间的代理和缓存不会留副本。
-- 带了 `Authorization: Bearer` 的请求只按令牌认证：不看 cookie，也不做来源校验。令牌无效、过期或已吊销时返回 401，认证失败太多次会暂时返回 429。
+- 带了 `Authorization: Bearer` 的请求只按令牌认证：不看 cookie，也不做来源校验。令牌无效、过期或已吊销时返回 401，认证失败太多次，或者服务器正忙时，会暂时返回 429（`rate_limited`），稍后再试。
 - 令牌的限制和用户自己的授权规则同时生效：只能访问令牌限定的目录（可以有多个；它们的上级目录只看得到通往它们的那几条路），只读令牌只能用 GET、HEAD、`POST /fs/unlock`、`POST /fs/zip` 和 `POST /fs/links`。管理员的令牌也受这些限制。有一个路径在范围外的分享和任务，令牌看不到、改不了也删不掉，HTTP 接口和 MCP 都一样；说不清涉及哪些目录的任务（清空回收站、备份、重建全部索引）也不给限定了目录的令牌看。
 - **令牌** 标记之外的接口（登录、个人设置、两步验证、Passkey、令牌和应用密码管理、用户和组、授权规则、存储、备份还原、升级等）一律返回 403，`code` 为 `token_not_allowed`，只能在网页上操作。
 - 标了 **设置令牌** 的接口只接受管理员在创建时勾了“允许修改设置”的令牌。
@@ -55,7 +55,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/me` | `{user, totp:bool, recovery_left, passkeys:[{id,name,created_at,last_used}], app_passwords:[{id,name,prefix,read_only,path,created_at,last_used}], oidc_links:[id], providers:[{id,name}]}` |
-| POST | `/me/password` | `{old,new}` |
+| POST | `/me/password` | `{old,new}`。旧密码连着错 5 次后暂停 5 分钟，返回 429 |
 | POST | `/me/totp/begin` | **再验证**。→ `{secret, uri}`（`uri` 是 otpauth:// 地址，前端画二维码） |
 | POST | `/me/totp/finish` | `{code}` → `{recovery_codes:[…]}` |
 | POST | `/me/totp/disable` | `{password}` |
@@ -96,7 +96,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/fs/list?path=&refresh=1` | **令牌**。`{path, items, write, perms, meta:{readme,header,sort,view}, delete, trash_days}`。`delete` 说明在这里删除会怎样：`trash` 移到 Lumibox 的回收站（保留 `trash_days` 天，0 表示不清理），`native` 进网盘自带的回收站，`permanent` 不能恢复。`items[i]` 是 `{name,size,mtime,is_dir,mount?,virtual?,status?,driver?,driver_name?,icon?,sign?}`（挂载点带上存储类型的短名 `driver`、中文显示名 `driver_name` 和自定义图标 `icon`），`sign` 是签名查询串，拼成 `/d/<路径>?<sign>` 就能在外部播放器等地方直接访问。`perms` 是当前目录上的动作列表（`write`、`rename`、`delete`、`share`、`offline`、`archive`、`copy`、`move`…）。目录有密码且没解锁时返回 403，`code` 为 `password_required` |
-| POST | `/fs/unlock` | **令牌**。`{path, password}`：解锁有密码的目录（发一个只对该目录有效的 cookie） |
+| POST | `/fs/unlock` | **令牌**。`{path, password}`：解锁有密码的目录（发一个只对该目录有效的 cookie）。密码不对返回 403，错得太多返回 429 |
 | POST | `/fs/vault/unlock` | 解锁设了空闲自动锁定的加密库（只对这个登录会话有效），三选一：`{path, password}` 登录密码（绑定了动态码的账号不接受）；`{path, code}` 动态码；`{path, ceremony, credential}` Passkey（先调 `/fs/vault/passkey`）。API 令牌不受这种锁定限制，不需要调用 |
 | POST | `/fs/vault/passkey` | 开始用 Passkey 解锁：返回 `{ceremony, options}`，只认当前用户名下的 Passkey；还没有 Passkey 时返回 400 |
 | POST | `/fs/vault/lock` | `{path}`：立即锁上；`path` 为空时锁上这个会话打开的所有加密库 |

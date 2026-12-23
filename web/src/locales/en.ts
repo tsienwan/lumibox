@@ -370,6 +370,7 @@ export default {
   "密码至少要 8 个字符": "The password must be at least 8 characters",
   "对所有页面生效，包括登录页和管理页。可以覆盖设计变量（--bg、--glass、--primary、--orb-1 等）和以 .lb- 开头的元素。": "Applies to every page, including sign-in and admin pages. You can override design variables (--bg, --glass, --primary, --orb-1 and so on) and elements whose class starts with .lb-.",
   "尝试次数太多，请稍后再试": "Too many attempts. Try again later.",
+  "服务器正忙，请稍后再试": "The server is busy. Try again later.",
   "已保存": "Saved",
   "已保存（加密存储，不再显示）": "Saved (stored encrypted and never shown again)",
   "已保存，但存储没有加载成功：{err}": "Saved, but the storage failed to load: {err}",

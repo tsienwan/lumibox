@@ -575,9 +575,9 @@ func (s *Server) tokenUser(r *http.Request, tok string, tk tokenUse) (u *auth.Us
 	if !httpsec.Encrypted(r) {
 		return nil, http.StatusForbidden, "insecure_transport", insecureTransportMsg
 	}
-	cred, err := s.Auth.CheckMCPToken(tok, s.clientIP(r))
+	cred, err := s.Auth.CheckMCPToken(r.Context(), tok, s.clientIP(r))
 	if err != nil {
-		if errors.Is(err, auth.ErrRateLimit) {
+		if !errors.Is(err, auth.ErrMCPToken) { // 被限速，或者没核对成：不是令牌不对
 			return nil, http.StatusTooManyRequests, "rate_limited", err.Error()
 		}
 		s.noteFailed(r, nil, activity.ViaToken, failToken)
@@ -725,7 +725,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeErr(w, http.StatusBadRequest, "bad_target", err.Error())
 	case errors.Is(err, vfs.ErrBroken):
 		writeErr(w, http.StatusBadGateway, "storage_error", err.Error())
-	case errors.Is(err, auth.ErrRateLimit):
+	case errors.Is(err, auth.ErrRateLimit), errors.Is(err, auth.ErrBusy):
 		writeErr(w, http.StatusTooManyRequests, "rate_limited", err.Error())
 	case errors.Is(err, auth.ErrBadLogin), errors.Is(err, auth.ErrBadSetup), errors.Is(err, auth.ErrBadCode), errors.Is(err, auth.ErrTicket),
 		errors.Is(err, auth.ErrVerification), errors.Is(err, auth.ErrCeremony):

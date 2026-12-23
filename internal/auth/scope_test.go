@@ -92,10 +92,10 @@ func TestScopeCorruptDenies(t *testing.T) {
 	for _, raw := range []string{"[]", "not json", `"/a"`} {
 		db.Exec(`UPDATE app_passwords SET paths = ?`, raw)
 		db.Exec(`UPDATE mcp_tokens SET paths = ?`, raw)
-		if _, err := s.CheckAppPassword("erin", plain, "192.0.2.9"); err == nil {
+		if _, err := s.CheckAppPassword(t.Context(), "erin", plain, "192.0.2.9"); err == nil {
 			t.Fatalf("目录列表是 %q 时应用密码应该失效", raw)
 		}
-		if _, err := s.CheckMCPToken(tok, "192.0.2.9"); err == nil {
+		if _, err := s.CheckMCPToken(t.Context(), tok, "192.0.2.9"); err == nil {
 			t.Fatalf("目录列表是 %q 时 API 令牌应该失效", raw)
 		}
 	}

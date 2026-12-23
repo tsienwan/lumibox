@@ -4,6 +4,8 @@ import (
 	"maps"
 	"net/netip"
 	"time"
+
+	"github.com/tsienwan/lumibox/internal/httpsec"
 )
 
 // 访问记录里的三种动作。
@@ -43,17 +45,13 @@ func visitor(ip string) (addr, from string) {
 	a = a.Unmap().WithZone("")
 	switch {
 	case a.IsLoopback():
-		return a.String(), "self"
+		from = "self"
 	case a.IsPrivate(), a.IsLinkLocalUnicast(), cgnat.Contains(a):
 		from = "lan"
 	default:
 		from = "wan"
 	}
-	if a.Is6() {
-		p, _ := a.Prefix(64)
-		return p.String(), from
-	}
-	return a.String(), from
+	return httpsec.Source(ip), from
 }
 
 // cgnat 是运营商内网和组网工具（Tailscale 等）用的地址段。

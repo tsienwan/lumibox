@@ -1,4 +1,4 @@
-// Package httpsec 判断请求是不是走的加密连接。API 令牌（MCP、HTTP 接口）和 WebDAV 的应用密码只在加密连接上被接受。
+// Package httpsec 判断请求是不是走的加密连接（API 令牌、WebDAV 的应用密码只在加密连接上被接受），以及客户端地址算哪一个来源（见 Source）。
 package httpsec
 
 import (
