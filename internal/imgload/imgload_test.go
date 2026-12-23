@@ -102,6 +102,9 @@ func TestBudget(t *testing.T) {
 			n := now.Add(1)
 			for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
 			}
+			for i := 0; i < 1000 && most.Load() < 2; i++ { // 等到有两张同时在解，机器慢的时候也等得到
+				time.Sleep(5 * time.Millisecond)
+			}
 			time.Sleep(5 * time.Millisecond)
 			now.Add(-1)
 			done()

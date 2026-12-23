@@ -291,6 +291,9 @@ func TestZipCount(t *testing.T) {
 
 // 照目录估的内存不能比实际少，也不能多出太多，不然大一点的正常压缩包就打不开了。
 func TestSevenZipCost(t *testing.T) {
+	if raceOn {
+		t.Skip("带竞态检查时量出来的内存不准")
+	}
 	const n = 20000
 	one := func(int) []byte { return []byte{0x21, 0x21, 1, 0} }
 	var flat, pairs [][]int
