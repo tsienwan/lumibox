@@ -3,9 +3,12 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -249,4 +252,31 @@ func TestGuessOldPassword(t *testing.T) {
 	}
 	// 只限改密码：登录、WebDAV 不跟着停。
 	g.login("admin")
+}
+
+// 再验证身份、解除两步验证时核对到一半崩溃了，占着的名额也要还回去。
+func TestVerifyPanicReturnsSlot(t *testing.T) {
+	g := newGW(t)
+	g.ts.Config.ErrorLog = log.New(io.Discard, "", 0) // 崩溃的堆栈不用打出来
+	c := g.login("admin")
+	c.c.Timeout = 5 * time.Second
+	// 参数不对的哈希：核对它会让算哈希的库直接崩溃，连接断开。
+	if _, err := g.db.Exec(`UPDATE users SET pwd_hash = '$argon2id$v=19$m=64,t=0,p=1$c2FsdHNhbHRzYWx0c2FsdA$a2V5a2V5a2V5a2V5a2V5a2V5a2V5a2V5'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []struct{ method, p string }{{"POST", "/api/v1/auth/reauth"}, {"POST", "/api/v1/me/totp/disable"}} {
+		for i := range auth.MaxFails + 1 {
+			req, _ := http.NewRequest(at.method, g.ts.URL+at.p, strings.NewReader(`{"password":"password1"}`))
+			req.Header.Set("Origin", g.ts.URL)
+			resp, err := c.c.Do(req)
+			if err == nil {
+				b, _ := io.ReadAll(resp.Body)
+				resp.Body.Close()
+				t.Fatalf("%s 没有走到核对那一步：%d %s", at.p, resp.StatusCode, b)
+			}
+			if os.IsTimeout(err) {
+				t.Fatalf("%s 第 %d 次一直等着，名额没还回来", at.p, i+1)
+			}
+		}
+	}
 }

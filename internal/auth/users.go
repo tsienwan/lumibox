@@ -224,12 +224,13 @@ func (s *Service) ChangePassword(ctx context.Context, u *User, oldPwd, newPwd, i
 	if err != nil {
 		return err
 	}
-	ok, err := CheckPassword(ctx, hash, oldPwd)
-	done(ok || err != nil)
+	ok := true
+	defer func() { done(ok) }()
+	good, err := CheckPassword(ctx, hash, oldPwd)
 	if err != nil {
 		return err
 	}
-	if !ok {
+	if ok = good; !ok {
 		return ErrOldPassword
 	}
 	if err := CheckStrength(newPwd); err != nil {

@@ -53,6 +53,7 @@ type failCount struct {
 // Attempt 在核对密码、动态码、令牌之前占一个名额，ip 必须是网关算出的真实客户端地址。
 // 被暂停时返回 ErrRateLimit；名额满了就等，ctx 取消时不再等。
 // 知道结果之后一定要调一次 done：没通过传 false；通过了，或者没核对成（请求断了、服务器忙），传 true。
+// 要用 defer 调：核对到一半崩溃了也得把名额还回去，不然这个来源会一直少一个。
 func (s *Service) Attempt(ctx context.Context, ip string) (done func(ok bool), err error) {
 	return s.attempt(ctx, httpsec.Source(ip), ip)
 }
@@ -169,9 +170,11 @@ func (s *Service) TryPassword(ctx context.Context, ip, hash, pwd string) (bool, 
 	if err != nil {
 		return false, err
 	}
-	ok, err := byLink.check(ctx, hash, pwd)
-	done(ok || err != nil)
-	return ok, err
+	ok := true
+	defer func() { done(ok) }()
+	good, err := byLink.check(ctx, hash, pwd)
+	ok = good || err != nil
+	return good, err
 }
 
 // Hasher 返回给用户 uid 设的新密码（目录、分享、收文件链接）算哈希的函数。

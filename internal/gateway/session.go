@@ -87,9 +87,10 @@ func (s *Server) verifyIdentity(r *http.Request, u *auth.User, in identityProof)
 	if err != nil {
 		return err
 	}
+	ok := true
+	defer func() { done(ok) }()
 	bad, err := s.checkIdentity(r, u, in)
-	done(bad == "")
-	if bad != "" {
+	if ok = bad == ""; !ok {
 		s.noteFailed(r, u, activity.ViaWeb, bad)
 	}
 	return err

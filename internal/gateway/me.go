@@ -215,12 +215,13 @@ func (s *Server) checkMyPassword(r *http.Request, u *auth.User, pwd string) erro
 	if err != nil {
 		return err
 	}
-	ok, err := s.Auth.VerifyPassword(r.Context(), u.ID, pwd)
-	done(ok || err != nil)
+	ok := true
+	defer func() { done(ok) }()
+	good, err := s.Auth.VerifyPassword(r.Context(), u.ID, pwd)
 	if err != nil {
 		return err
 	}
-	if !ok {
+	if ok = good; !ok {
 		s.noteFailed(r, u, activity.ViaWeb, failPassword)
 		return badRequest("密码不对")
 	}

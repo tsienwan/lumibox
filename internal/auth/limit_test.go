@@ -259,3 +259,46 @@ func TestBusyIsNotAFailure(t *testing.T) {
 		t.Error("应该能登录：", err)
 	}
 }
+
+// broken 是一个参数不对的哈希：核对它会让算哈希的库直接崩溃。
+const broken = "$argon2id$v=19$m=64,t=0,p=1$c2FsdHNhbHRzYWx0c2FsdA$a2V5a2V5a2V5a2V5a2V5a2V5a2V5a2V5"
+
+// 核对到一半崩溃了，占着的名额也要还回去：不然每崩一次少一个，几次之后这个来源就一直等下去。
+func TestPanicReturnsSlot(t *testing.T) {
+	s := newSessionTest(t)
+	u, err := s.UserByName("erin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE users SET pwd_hash = ?`, broken); err != nil {
+		t.Fatal(err)
+	}
+	for name, check := range map[string]func(ctx context.Context) error{
+		"登录": func(ctx context.Context) error {
+			_, _, _, err := s.Login(ctx, "erin", "password1", "192.0.2.1", "", true)
+			return err
+		},
+		"改密码": func(ctx context.Context) error {
+			return s.ChangePassword(ctx, u, "password1", "password2", "192.0.2.2", "")
+		},
+		"目录和分享的密码": func(ctx context.Context) error {
+			_, err := s.TryPassword(ctx, "192.0.2.3", broken, "4321")
+			return err
+		},
+	} {
+		for i := range MaxFails + 1 {
+			err, crashed := func() (err error, crashed bool) {
+				defer func() { crashed = recover() != nil }()
+				ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+				defer cancel()
+				return check(ctx), false
+			}()
+			if !crashed {
+				t.Fatalf("%s：第 %d 次没有走到核对那一步：%v", name, i+1, err)
+			}
+		}
+	}
+	if len(signIn.turn) != 0 || len(byLink.turn) != 0 || len(hashing) != 0 {
+		t.Error("算哈希的名额也要还回来")
+	}
+}

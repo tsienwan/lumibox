@@ -195,6 +195,8 @@ func (s *Service) Login(ctx context.Context, name, pwd, ip, ua string, persisten
 	if err != nil {
 		return "", nil, "", err
 	}
+	ok := true
+	defer func() { done(ok) }()
 	var u User
 	var hash string
 	var disabled int
@@ -203,13 +205,11 @@ func (s *Service) Login(ctx context.Context, name, pwd, ip, ua string, persisten
 		// 用户不存在时也做一次同样代价的哈希，避免从耗时上猜出用户名是否存在。
 		hash, disabled = dummyHash, 1
 	}
-	ok, err := CheckPassword(ctx, hash, pwd)
-	ok = ok && disabled == 0
-	done(ok || err != nil)
+	good, err := CheckPassword(ctx, hash, pwd)
 	if err != nil {
 		return "", nil, "", err
 	}
-	if !ok {
+	if ok = good && disabled == 0; !ok {
 		return "", nil, "", ErrBadLogin
 	}
 	if s.HasTOTP(u.ID) {
