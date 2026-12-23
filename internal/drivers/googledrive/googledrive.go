@@ -608,7 +608,7 @@ func (g *GoogleDrive) Rename(ctx context.Context, obj driver.Ref, newName string
 	if n.export != "" {
 		return driver.Entry{}, errors.New("Google 文档只能在 Google Drive 里改名")
 	}
-	if !strings.EqualFold(newName, n.name) {
+	if newName != n.name { // 按名字查找分大小写，只改大小写时查不到自己
 		if err := g.absent(ctx, path.Dir(p), newName); err != nil {
 			return driver.Entry{}, err
 		}

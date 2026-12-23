@@ -249,6 +249,16 @@ func TestWriteRemote(t *testing.T) {
 	if _, err := r.Rename(ctx, driver.Ref{Path: "/c.txt"}, "b.txt"); !errors.Is(err, driver.ErrExists) {
 		t.Fatalf("改成已有名字应该是 ErrExists：%v", err)
 	}
+	f.items["/data/C.txt"] = &obj{data: []byte("另一个")}
+	if _, err := r.Rename(ctx, driver.Ref{Path: "/c.txt"}, "C.txt"); !errors.Is(err, driver.ErrExists) || string(f.items["/data/C.txt"].data) != "另一个" {
+		t.Fatalf("只差大小写的是另一个文件，不能盖掉：%v", err)
+	}
+	delete(f.items, "/data/C.txt")
+	for _, name := range []string{"C.txt", "c.txt"} {
+		if e, err := r.Rename(ctx, driver.Ref{Path: "/" + map[string]string{"C.txt": "c.txt", "c.txt": "C.txt"}[name]}, name); err != nil || e.Name != name {
+			t.Fatalf("只改大小写应该可以：%v", err)
+		}
+	}
 	if _, err := r.Move(ctx, driver.Ref{Path: "/c.txt"}, driver.Ref{Path: "/sub"}); err != nil || f.items["/data/sub/c.txt"] == nil {
 		t.Fatalf("移动失败：%v", err)
 	}

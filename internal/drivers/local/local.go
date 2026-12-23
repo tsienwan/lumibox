@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -229,13 +230,31 @@ func (l *Local) Rename(ctx context.Context, obj driver.Ref, newName string) (dri
 		return driver.Entry{}, err
 	}
 	dst := path.Join(path.Dir(obj.Path), newName)
-	if _, err := l.root.Lstat(rel(dst)); err == nil && !strings.EqualFold(dst, obj.Path) {
+	if dst != path.Clean(obj.Path) && l.taken(obj.Path, dst) {
 		return driver.Entry{}, driver.ErrExists
 	}
 	if err := l.root.Rename(rel(obj.Path), rel(dst)); err != nil {
 		return driver.Entry{}, mapErr(err)
 	}
 	return l.Stat(ctx, driver.Ref{Path: dst})
+}
+
+// taken 报告同一目录里是不是已经有别的东西叫 dst。只差大小写时，不分大小写的硬盘上看到的 dst 就是 p 自己，
+// 分大小写的硬盘上却是另一个文件，直接改名会把它盖掉：看目录里是不是真有一个正好叫这个名字的。
+func (l *Local) taken(p, dst string) bool {
+	if _, err := l.root.Lstat(rel(dst)); err != nil {
+		return false
+	}
+	if !strings.EqualFold(p, dst) {
+		return true
+	}
+	f, err := l.root.Open(rel(path.Dir(dst)))
+	if err != nil {
+		return true
+	}
+	defer f.Close()
+	names, err := f.Readdirnames(-1)
+	return err != nil || slices.Contains(names, path.Base(dst))
 }
 
 // Move 移动到同一存储的另一个目录。

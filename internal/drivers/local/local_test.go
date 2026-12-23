@@ -36,6 +36,35 @@ func newLocal(t *testing.T) (*Local, string) {
 	return l, dir
 }
 
+// 只差大小写的可能是另一个文件，不能盖掉；没列出来的隐藏文件也一样。
+func TestRenameCaseOnly(t *testing.T) {
+	ctx := context.Background()
+	l, dir := newLocal(t)
+	for _, c := range [][2]string{{"a.txt", "A.txt"}, {".b", ".B"}} {
+		os.WriteFile(filepath.Join(dir, c[0]), []byte("自己"), 0o644)
+		if e, err := l.Rename(ctx, driver.Ref{Path: "/" + c[0]}, c[0]); err != nil || e.Name != c[0] {
+			t.Fatalf("改成原来的名字等于没改：%v", err)
+		}
+		if e, err := l.Rename(ctx, driver.Ref{Path: "/" + c[0]}, c[1]); err != nil || e.Name != c[1] {
+			t.Fatalf("只改大小写应该可以：%v", err)
+		}
+		if f, err := os.OpenFile(filepath.Join(dir, c[0]), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644); err != nil {
+			continue // 这块硬盘不分大小写
+		} else {
+			f.WriteString("另一个")
+			f.Close()
+		}
+		if _, err := l.Rename(ctx, driver.Ref{Path: "/" + c[1]}, c[0]); !errors.Is(err, driver.ErrExists) {
+			t.Fatalf("%s 已经是另一个文件了：%v", c[0], err)
+		}
+		for i, want := range []string{"另一个", "自己"} {
+			if b, _ := os.ReadFile(filepath.Join(dir, c[i])); string(b) != want {
+				t.Fatalf("%s 的内容变了：%q", c[i], b)
+			}
+		}
+	}
+}
+
 func TestLocalRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	l, _ := newLocal(t)

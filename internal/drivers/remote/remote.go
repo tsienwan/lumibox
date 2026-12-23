@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -304,8 +305,16 @@ func (r *Remote) Rename(ctx context.Context, obj driver.Ref, newName string) (dr
 		return driver.Entry{}, cloud.ErrRenameRoot
 	}
 	dst := path.Join(path.Dir(p), newName)
-	if !strings.EqualFold(dst, p) {
-		if err := r.absent(ctx, dst); err != nil {
+	if dst != p {
+		err := r.absent(ctx, dst)
+		if errors.Is(err, driver.ErrExists) && strings.EqualFold(dst, p) { // 对方不分大小写时，查到的可能就是它自己
+			var ents []driver.Entry
+			ents, err = r.List(ctx, driver.Ref{Path: path.Dir(p)})
+			if slices.ContainsFunc(ents, func(e driver.Entry) bool { return e.Name == newName }) {
+				err = driver.ErrExists
+			}
+		}
+		if err != nil {
 			return driver.Entry{}, err
 		}
 	}

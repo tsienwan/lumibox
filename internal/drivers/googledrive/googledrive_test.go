@@ -370,6 +370,16 @@ func TestWrite(t *testing.T) {
 	if _, err := g.List(ctx, driver.Ref{Path: "/data/new"}); err != nil {
 		t.Fatal(err)
 	}
+	f.add(ids["data"].ID, "A.txt", "text/plain", []byte("另一个"))
+	if _, err := g.Rename(ctx, driver.Ref{Path: "/data/a.txt"}, "A.txt"); !errors.Is(err, driver.ErrExists) || ids["a"].Name != "a.txt" {
+		t.Fatalf("只差大小写的是另一个文件：%v", err)
+	}
+	if e, err := g.Rename(ctx, driver.Ref{Path: "/data/a.txt"}, "a.TXT"); err != nil || e.Name != "a.TXT" {
+		t.Fatalf("只改大小写应该可以：%v", err)
+	}
+	if _, err := g.Rename(ctx, driver.Ref{Path: "/data/a.TXT"}, "a.txt"); err != nil {
+		t.Fatal(err)
+	}
 	if e, err := g.Rename(ctx, driver.Ref{Path: "/data/a.txt"}, "b.txt"); err != nil || e.Name != "b.txt" || ids["a"].Name != "b.txt" {
 		t.Fatalf("改名失败：%v", err)
 	}

@@ -164,6 +164,7 @@ type Forwarder interface{ Forward(obj Ref) (string, error) }       // 把路径�
 约定：
 
 - 返回 `driver.ErrNotSupported` 表示“请上层兜底”：例如跨目录移动不支持时，上层改成“复制再删除”的任务。
+- `Rename`、`Move` 不覆盖：目标已经有东西时返回 `driver.ErrExists`。只差大小写时要分清楚：分大小写的存储上那是另一个文件，不分的就是它自己，看目录列表里是不是真有一个正好叫这个名字的。
 - `Put` 必须做到三件事：响应 `ctx` 取消；从 `up.Reader` 读取（上层已经套好进度统计）；分片并发不超过 `env.Limits().UploadConcurrency`。
 
 ### 4.2 静态能力声明

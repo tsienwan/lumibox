@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -407,6 +408,17 @@ func (s *SMB) Mkdir(ctx context.Context, parent driver.Ref, name string) (driver
 	return s.Stat(ctx, driver.Ref{Path: p})
 }
 
+// taken 报告 dst 是不是已经有别的东西。SMB 通常不分大小写，只改大小写时看到的 dst 就是 src 自己；
+// 但 Samba 可以设成区分大小写，那时是另一个文件，直接改名会把它盖掉：看目录里是不是真有一个正好叫这个名字的。
+func (s *SMB) taken(ctx context.Context, src, dst string) (bool, error) {
+	ok, err := s.exists(ctx, s.full(dst))
+	if err != nil || !ok || !strings.EqualFold(src, dst) {
+		return ok, err
+	}
+	ents, err := s.List(ctx, driver.Ref{Path: path.Dir(dst)})
+	return slices.ContainsFunc(ents, func(e driver.Entry) bool { return e.Name == path.Base(dst) }), err
+}
+
 // rename 把 src 改成 dst（都是存储内路径）。目标已存在时报错，不覆盖。
 func (s *SMB) rename(ctx context.Context, src, dst string) (driver.Entry, error) {
 	src, dst = cleanPath(src), cleanPath(dst)
@@ -421,13 +433,10 @@ func (s *SMB) rename(ctx context.Context, src, dst string) (driver.Entry, error)
 	} else if !ok {
 		return driver.Entry{}, driver.ErrNotFound
 	}
-	// SMB 不区分大小写：只改大小写时目标“已存在”的就是自己。
-	if !strings.EqualFold(src, dst) {
-		if ok, err := s.exists(ctx, s.full(dst)); err != nil {
-			return driver.Entry{}, err
-		} else if ok {
-			return driver.Entry{}, driver.ErrExists
-		}
+	if ok, err := s.taken(ctx, src, dst); err != nil {
+		return driver.Entry{}, err
+	} else if ok {
+		return driver.Entry{}, driver.ErrExists
 	}
 	if err := s.do(ctx, func(sh *smb2.Share) error { return sh.Rename(s.full(src), s.full(dst)) }); err != nil {
 		return driver.Entry{}, mapErr(err)
