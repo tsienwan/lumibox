@@ -4,6 +4,39 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.4.3
+
+### Security
+
+- A maliciously crafted GIF, MP4 or 7z file of only a few dozen to a couple hundred bytes no longer brings down the whole server; only that file fails to open. Anyone who can add files could trigger this, so **please upgrade soon**.
+- A flood of sign-in requests no longer exhausts memory: password checks are queued, and one source gets only 5 guesses no matter how many requests it sends at once. A whole IPv6 /64 network counts as one source. Entering the old password wrong 5 times in a row when changing your password pauses attempts for 5 minutes.
+- Opening HTML or SVG files from a WebDAV address directly in a browser now only downloads them, so scripts inside can't run as part of your site.
+- Deny rules and folder passwords now ignore letter case, so they can't be bypassed by changing the case of a path on storages that ignore case, such as Windows, macOS, SMB, OneDrive and Dropbox. If a folder contains both Secret and secret, restricting one restricts the other as well.
+- Moving files to another folder now also requires the read permission, as copying already did. Previously a file you weren't allowed to read could be moved elsewhere and opened.
+- Playlists no longer hand out working download links to files in password-protected folders or locked vaults that you haven't unlocked.
+- API tokens limited to certain folders can only see and change shares and tasks within those folders, in both the HTTP API and MCP. Download links and playlists they sign reach only those folders too. Links issued before the upgrade keep their old reach until they expire; you can revoke all signed links in Settings.
+- Search through MCP follows the same rules as search on the web page and no longer lists names of files you can't see.
+- **If a reverse proxy sits in front, register its address** (`LUMIBOX_TRUSTED_PROXIES`; the README explains how to find it). Without it everyone counts as the same source, and a few wrong passwords from one person lock everybody out for a while. The log and the admin's Settings page now warn about this and show the address to add. The visitor's address is also recognized when the proxy adds it as a separate header line or includes a port, so it can't be forged.
+- Someone repeatedly submitting passwords for shares, folders or upload links can no longer keep other people from signing in.
+- Single sign-on must be finished in the browser that started it. An identity already linked to another account is no longer moved over; unlink it from the original account first.
+
+### Improved
+
+- **A new look**: buttons, search boxes, drop-downs, the selection bar, the mini player and pop-up menus are rounded clear glass, and related buttons share one piece. On phones, the bottom bar is a capsule floating above the page.
+- **Sign-in page**: the theme button is at the top right, and the language button below the form shows the current language.
+- **Quick jump now says what it is**: on a computer it was a magnifier next to the logo, easy to confuse with searching the current folder. It is now a bar below the logo labeled "Quick jump Ctrl K".
+- The close button in dialogs and previews is now a round glass button, and opening them with a mouse or a finger no longer leaves a blue outline on their buttons. The outline still shows when you use the keyboard.
+- Hover tips now match the rest of the interface.
+- Uses less memory: generating many large thumbnails, uploading several large avatars or opening very large archives at once is queued by memory use (after 30 seconds, opening an archive asks you to try again later), so a 1 GB machine is no longer killed for it, and keeping the Files page open no longer uses more and more memory. Avatars and the site logo are limited to 24 megapixels. Set `GOMEMLIMIT` to choose your own memory limit.
+- Faster: scrolling the photo view on a phone is smoother; searching a large index no longer makes other people wait to open folders; folder, photo, search and share lists are sent compressed, so folders with thousands of items open faster on mobile networks; finding duplicates among many small files uses much less CPU.
+- Archives with too many entries (over 100,000) or folders nested too deeply, and 7z and RAR archives that need too much memory to extract, now say so. Password-protected 7z archives are reported as such.
+
+### Fixed
+
+- Files inside tar, tar.gz and rar archives are no longer cut off when you open or download anything but the smallest ones, and 7z archives with an uncompressed header now open.
+- Linking single sign-on from another address, such as a LAN address, now tells you which address to open and gives you a link, instead of failing afterwards with an "expired" message.
+- In grid view, jumping to the same file twice no longer scrolls past it.
+
 ## v0.4.2
 
 ### Improved
