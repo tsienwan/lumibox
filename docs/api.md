@@ -116,7 +116,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | POST | `/fs/upload/{id}/complete` | **令牌**。→ 文件信息 |
 | DELETE | `/fs/upload/{id}` | **令牌**。放弃 |
 | POST | `/fs/copy` | **令牌**。`{src:[路径], dst, conflict:"skip"|"overwrite"|"rename"}` → `{task}` |
-| POST | `/fs/move` | **令牌**。同上。同一存储内交给驱动；跨存储时逐个文件复制后删除源文件，失败或因同名被跳过的文件留在原处，源目录只在全部搬完后删除 |
+| POST | `/fs/move` | **令牌**。同上。来源也要能读取。同一存储内交给驱动；跨存储时逐个文件复制后删除源文件，失败或因同名被跳过的文件留在原处，源目录只在全部搬完后删除 |
 | POST | `/fs/batch-rename` | **令牌**。`{dir, pairs:[{from,to}]}` → `{task}` |
 | GET | `/fs/video?path=` | 网盘转码好的清晰度 → `{streams:[{key,label,height,hls,url}]}`，按高度从高到低；存储不支持时是空列表。`url` 是下面的播放地址 |
 | GET | `/fs/video/play?path=&key=` | 某个清晰度：HLS 时返回改写过的播放列表，整段视频时跳到代取地址 |

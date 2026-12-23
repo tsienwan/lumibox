@@ -9,6 +9,7 @@ import (
 
 	"github.com/tsienwan/lumibox/internal/access"
 	"github.com/tsienwan/lumibox/internal/auth"
+	"github.com/tsienwan/lumibox/internal/task"
 )
 
 // 换一条路去拿本来不给的东西：每个用例都从 HTTP 接口走一遍。
@@ -196,5 +197,60 @@ func TestPlaylistKeepsLocks(t *testing.T) {
 	signed, plain = open(anon, signedURL(admin, "/保险箱/影片/主.m3u8"))
 	if len(plain) != 0 || len(signed) != 1 || fetch(signed[0]) != "VAULTSEG" {
 		t.Fatalf("打开着的加密库里的视频应该能凭签名放：%v %v", signed, plain)
+	}
+}
+
+// 能移动、不能读取的东西，搬到能读的目录里就读到了：移动也要能读取。搬不走的留在原处并记成失败。
+func TestMoveNeedsRead(t *testing.T) {
+	g := newGW(t)
+	u := g.user("bob", "/")
+	g.rule("/甲", "allow", access.List, access.Read, access.Write, access.Move, access.Rename, access.WebDAV)
+	g.rule("/甲/禁读", "deny", access.Read)
+	g.rule("/甲/相册/禁", "deny", access.Read)
+	g.dirs("/甲/禁读", "/甲/公共", "/甲/相册", "/甲/相册/禁")
+	for _, n := range []string{"a.txt", "b.txt", "c.txt"} {
+		g.put("/甲/禁读", n, "SECRET")
+	}
+	g.put("/甲/相册", "能看.txt", "ok")
+	g.put("/甲/相册/禁", "x.txt", "SECRET")
+	g.put("/甲", "普通1.txt", "ok")
+	g.put("/甲", "普通2.txt", "ok")
+	bob := g.login("bob")
+	dav := g.davAs(u)
+	// move 用网页的移动任务搬一次，返回失败的那几项。
+	move := func(src, dst string) []task.Failure {
+		t.Helper()
+		code, out := bob.do("POST", "/api/v1/fs/move", map[string]any{"src": []string{src}, "dst": dst})
+		if code != 200 {
+			t.Fatalf("提交移动 %s：%d %v", src, code, out)
+		}
+		return g.wait(int64(out["task"].(float64))).Failures
+	}
+
+	if fs := move("/甲/禁读/a.txt", "/甲/公共"); len(fs) != 1 || fs[0].Path != "/甲/禁读/a.txt" || g.exists("/甲/公共/a.txt") || !g.exists("/甲/禁读/a.txt") {
+		t.Errorf("网页上不该把不能读的文件搬走：%v", fs)
+	}
+	if code, _, _ := dav("MOVE", "/甲/禁读/b.txt", "/甲/公共/b.txt"); code < 400 || g.exists("/甲/公共/b.txt") || !g.exists("/甲/禁读/b.txt") {
+		t.Errorf("WebDAV 上不该把不能读的文件搬走：%d", code)
+	}
+	// 在原来的目录里改名，还是读不了，照常允许。
+	if code, _, _ := dav("MOVE", "/甲/禁读/c.txt", "/甲/禁读/d.txt"); code != 201 || !g.exists("/甲/禁读/d.txt") {
+		t.Errorf("同一个目录里应该能改名：%d", code)
+	}
+	if code, _, _ := bob.get("/d" + escaped("/甲/禁读/d.txt")); code != 403 {
+		t.Errorf("改名之后应该还是读不了：%d", code)
+	}
+	if fs := move("/甲/禁读", "/甲/公共"); len(fs) != 1 || g.exists("/甲/公共/禁读") || !g.exists("/甲/禁读/a.txt") {
+		t.Errorf("网页上不该把不能读的目录搬走：%v", fs)
+	}
+	// 能读的照常搬；一个目录里只有一部分不能读时，搬能读的，不能读的留下。
+	if fs := move("/甲/普通1.txt", "/甲/公共"); len(fs) != 0 || !g.exists("/甲/公共/普通1.txt") || g.exists("/甲/普通1.txt") {
+		t.Errorf("能读的应该搬得走：%v", fs)
+	}
+	if code, _, _ := dav("MOVE", "/甲/普通2.txt", "/甲/公共/普通2.txt"); code != 201 || !g.exists("/甲/公共/普通2.txt") {
+		t.Errorf("WebDAV 上能读的应该搬得走：%d", code)
+	}
+	if fs := move("/甲/相册", "/甲/公共"); len(fs) != 1 || fs[0].Path != "/甲/相册/禁" || !g.exists("/甲/公共/相册/能看.txt") || g.exists("/甲/公共/相册/禁/x.txt") || !g.exists("/甲/相册/禁/x.txt") {
+		t.Errorf("应该只留下不能读的那部分：%v", fs)
 	}
 }

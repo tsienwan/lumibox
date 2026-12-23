@@ -265,8 +265,11 @@ func (f *fsys) Rename(ctx context.Context, oldName, newName string) error {
 		_, err = f.s.FS.Rename(ctx, src, path.Base(dst))
 		return f.done(err, "file.rename", path.Base(dst), src, dst)
 	}
-	if _, err := f.global(oldName, access.Move); err != nil {
-		return err
+	// 换到别的目录还要能读取：“禁止读取”设在上级目录时，搬出来就不归那条规则管了。
+	for _, act := range []access.Action{access.Move, access.Read} {
+		if _, err := f.global(oldName, act); err != nil {
+			return err
+		}
 	}
 	if path.Base(src) != path.Base(dst) {
 		return os.ErrPermission // 跨目录同时改名：先移动再改名的组合，第一版不支持

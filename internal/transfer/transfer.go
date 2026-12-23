@@ -199,6 +199,11 @@ func dstOf(root, cur, dst string) (string, string) {
 // 这样中途失败或取消时，已经搬过去的不会重复，没搬的还在原处。
 // 因为同名而跳过的文件保留在源里，源目录也就不删，并在任务里说明。
 func (s *Service) moveOne(ctx context.Context, h *task.Handle, u *auth.User, src, dst, conflict string) {
+	// 整个搬走也要能读取：“禁止读取”设在上级目录时，换个地方就不归那条规则管了，等于把内容给了他。
+	if err := s.checkSource(u, src, access.Move); err != nil {
+		h.Fail(src, err)
+		return
+	}
 	// 交给驱动整个搬走的前提：源和目标的子树里都没有会改变判定的规则，并且目标那里可以写。
 	// 否则逐项搬，每一项都重新判定，免得把禁止读、禁止移动的子目录一起带走，或者写进禁止写入的地方。
 	target := path.Join(dst, path.Base(src))
