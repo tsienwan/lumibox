@@ -4,6 +4,64 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.3.0
+
+### New
+
+**Find files faster**
+
+- **Quick jump**: press `Ctrl+K` (`⌘K` on a Mac), click the magnifier at the top of the sidebar, or tap Jump at the bottom on a phone, then type a few letters to go straight to a folder, file, page or setting.
+- **Favorites**: folders and files you star open directly from the sidebar and the home page (at the top of Files on a phone). Drag to reorder; favorites follow when an item is renamed or moved.
+- **Recent**: carry on with videos, audiobooks, PDFs, e-books and comics you left halfway, and find files you opened or added recently. Only you can see it; you can clear it or turn it off.
+- **Search filters**: filter by type, size, date and folder, sort by relevance, date, size or name, and rename, move, share, delete or star right from the results.
+- **Keyboard only**: press Space to preview; arrow keys, Home / End and Page Up / Down all extend the selection with Shift. Press `?` on any page for the list of shortcuts.
+
+**Photos, books and music**
+
+- **Photos by month**: switch a folder to the Photos view to see its images and videos, subfolders included, grouped by the month they were taken. Drag the timeline on the right to jump to a month.
+- **Photo info**: see when a photo was taken, the camera and lens, aperture, shutter speed, ISO, dimensions and coordinates. Share pages and guests never see coordinates.
+- **E-books and comics**: EPUB, CBZ and CBR open in the browser, with a table of contents, text size, page color, paged or scrolling layout, and single-page, double-page, right-to-left and long-strip modes for comics. Your place is remembered.
+- **Music keeps playing** when you close the preview, change folders or switch pages, with repeat all, repeat one, shuffle and lock-screen controls.
+
+**Tidy up and save space**
+
+- **Version history**: when online editing, an upload with the same name or a sync overwrites a file, the old copy is kept. Preview, download or restore it from the file's Details. By default 10 versions per file are kept for 30 days; drives with their own trash don't keep versions.
+- **Space usage**: right-click a folder to see which subfolders take the most space, and select and delete from the 100 largest files.
+- **Find duplicates**: files with identical content are grouped; choose which copy to keep and delete the rest in one go. Nothing is downloaded from online drives; files that can't be compared are only counted.
+- **Compress to a folder**: zip the selected files and folders on the server and save the archive to any folder, with progress and cancel.
+
+**Sharing and transfers**
+
+- **Share visits and QR codes**: see when someone opened a share and which files they downloaded, with daily counts for the last 30 days. Shares and upload links can both show a QR code.
+- **Save from your phone's Share menu**: on Android, install Lumibox to the home screen and pick it from Share in your gallery or file manager. Not available on iPhone.
+- **Checksums and download commands**: compute SHA-256 and MD5 in Details; Copy download command gives you curl, wget and aria2c commands with links that expire.
+
+**Operations**
+
+- **Speed limits**: set separate caps for downloads, uploads and background tasks, all day or only during certain hours. Changes apply at once.
+- **Traffic**: see how much data passes through the server each day, by storage, user and entry point. Set a monthly allowance to be notified when it is nearly used up and when it runs out.
+- **Notifications in the browser**: turn them on on any phone or computer and that device receives them, with no extra app and even when the browser is closed. On iPhone and iPad, add Lumibox to the home screen first.
+- **Safer sync**: write skip rules; preview what will be added, updated and deleted before saving; when a run would delete too much at once, it stops and notifies you to confirm first.
+
+### Improved
+
+- The strip of small images in a shared gallery now loads thumbnails instead of every original.
+- The share page is laid out better on phones: the path sits below the title, and list actions are in a menu.
+- Renamed and moved files can be found at their new location right away, without waiting for the next reindex.
+
+### Fixed
+
+- Audio that was already in the browser cache showed a length of 0:00 and couldn't be seeked.
+- An upload to a WebDAV storage that stopped halfway left a temporary file on the other side.
+- Opening one of the later settings sections on a phone didn't scroll the section bar to the selected item.
+- In English, storage types in the phone list and the names of some background tasks were still in Chinese.
+
+### Before you upgrade
+
+- The first start upgrades the database and keeps your data. If the new version fails to start, going back to v0.2.0 restores the snapshot taken before the upgrade automatically.
+- Version history is on by default. Old versions are kept in the trash folder and take some extra space; change how many and how long, or turn it off, in Settings → Version history.
+- Existing sync tasks that also delete extra files now stop for confirmation when a run would delete more than half of the files in the destination.
+
 ## v0.2.0
 
 ### New
