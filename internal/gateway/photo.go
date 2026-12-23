@@ -12,6 +12,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/auth"
 	"github.com/tsienwan/lumibox/internal/driver"
 	"github.com/tsienwan/lumibox/internal/photo"
+	"github.com/tsienwan/lumibox/internal/rescue"
 	"github.com/tsienwan/lumibox/internal/share"
 )
 
@@ -83,7 +84,15 @@ func (p *peek) ReadAt(b []byte, off int64) (int, error) {
 }
 
 // readPhoto 读一个文件的拍摄信息。不认识的格式返回 photo.ErrFormat。
-func (s *Server) readPhoto(ctx context.Context, g string, size int64) (*photo.Info, error) {
+// 照片视图在自己开的协程里一批一批地读，一个坏文件让解析崩溃时要在这里兜住，不然整个程序都会退出；
+// 也当作认不出，免得每次打开照片视图都再读它，或者连着碰到几个就把别的照片也停了。
+func (s *Server) readPhoto(ctx context.Context, g string, size int64) (in *photo.Info, err error) {
+	defer func() {
+		if errors.Is(err, rescue.ErrBroken) {
+			err = photo.ErrFormat
+		}
+	}()
+	defer rescue.Catch("读拍摄信息", &err, "path", g)
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	rr, _, done, err := s.FS.RangeReaderFor(ctx, g)

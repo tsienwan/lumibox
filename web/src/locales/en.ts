@@ -1387,6 +1387,7 @@ export default {
   "这个下载工具没有启用": "This download tool is not enabled",
   "这个分享编号已经被用了": "This share ID is already taken",
   "这个压缩包有密码，暂不支持在线浏览": "This archive is password-protected and can't be browsed online yet",
+  "这个文件的内容不正常": "The contents of this file are malformed",
   "这个备份来自更新的版本，请先升级程序": "This backup comes from a newer version; please upgrade first",
   "这个账号没有所选的空间": "This account doesn't have the selected space",
   "进度不对": "Invalid progress",

@@ -98,6 +98,12 @@ func mov() []byte {
 	return bytes.Join([][]byte{bx("ftyp", []byte("qt  \x00\x00\x00\x00")), bx("wide"), bx("mdat", make([]byte, 400000)), bx("moov", mvhd, bx("trak", tkhd), meta)}, nil)
 }
 
+// clip 是一段短视频，坐标写在 udta 里；xyz 是坐标那个盒子里的内容。
+func clip(xyz string) []byte {
+	mvhd := bx("mvhd", be32(0, 3800000000, 3800000000, 600, 6000), make([]byte, 80))
+	return append(bx("ftyp", []byte("isom\x00\x00\x00\x00")), bx("moov", mvhd, bx("udta", bx("\xa9xyz", []byte(xyz))))...)
+}
+
 func png(exif []byte) []byte {
 	chunk := func(typ string, d []byte) []byte {
 		b := append([]byte(typ), d...)
@@ -160,6 +166,20 @@ func TestRead(t *testing.T) {
 	}
 }
 
+func TestReadUserData(t *testing.T) {
+	b := clip("\x00\x12\x15\xc7+31.2000+121.5000/")
+	if in, err := Read(bytes.NewReader(b), int64(len(b))); err != nil || in.GPS == nil || in.GPS.Lat != 31.2 || in.GPS.Lon != 121.5 {
+		t.Fatalf("安卓视频的坐标不对：%+v %v", in, err)
+	}
+	// 坐标盒子比它开头固定的 4 个字节还短，后面接着别的内容。
+	for n := range 5 {
+		b := append(clip("\x00\x00\x00\x00"[:n]), make([]byte, 20)...)
+		if in, err := Read(bytes.NewReader(b), int64(len(b))); err != nil || in.GPS != nil || in.Taken == "" {
+			t.Fatalf("坐标只有 %d 个字节时，别的信息应该照常：%+v %v", n, in, err)
+		}
+	}
+}
+
 func TestReadNothing(t *testing.T) {
 	if _, err := Read(bytes.NewReader([]byte("hello world, not a photo")), 24); err != ErrFormat {
 		t.Fatalf("不认识的文件：%v", err)
@@ -181,7 +201,7 @@ func TestReadNothing(t *testing.T) {
 // 截断的、被改坏的文件不能让程序崩溃或读个没完。
 func TestReadBroken(t *testing.T) {
 	r := rand.New(rand.NewSource(1))
-	for _, good := range [][]byte{jpeg(sample(1)), heic(sample(1)), mov(), png(sample(1)), webp(sample(1)), sample(1)} {
+	for _, good := range [][]byte{jpeg(sample(1)), heic(sample(1)), mov(), append(mov()[:16:16], mov()[400032:]...), clip("\x00\x12\x15\xc7+31.2+121.5/"), png(sample(1)), webp(sample(1)), sample(1)} {
 		for i := 0; i < 3000; i++ {
 			b := bytes.Clone(good[:min(len(good), 6000)])
 			if i%3 == 0 {

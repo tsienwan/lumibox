@@ -13,6 +13,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/access"
 	"github.com/tsienwan/lumibox/internal/auth"
 	"github.com/tsienwan/lumibox/internal/driver"
+	"github.com/tsienwan/lumibox/internal/rescue"
 	"github.com/tsienwan/lumibox/internal/task"
 	"github.com/tsienwan/lumibox/internal/transfer"
 )
@@ -129,11 +130,14 @@ func (s *Server) runCompress(ctx context.Context, h *task.Handle) error {
 	written := make(chan struct{})
 	go func() {
 		defer close(written)
-		pw.CloseWithError(s.writeZip(ctx, pw, plan, zipHooks{
+		var err error
+		defer func() { pw.CloseWithError(err) }()
+		defer rescue.Catch("压缩", &err) // 任务只兜得住它自己的协程
+		err = s.writeZip(ctx, pw, plan, zipHooks{
 			read:   h.Bytes(),
 			done:   func(zipEntry) { h.AddDone(1, 0) },
 			failed: func(e zipEntry, err error) { h.Fail(e.g, err) },
-		}))
+		})
 	}()
 	_, err = s.FS.Put(ctx, p.Dst, driver.Upload{Name: name, Size: -1, ModTime: time.Now(), Reader: pr})
 	pr.CloseWithError(context.Canceled) // 没写完就停了的，让压缩那边也停

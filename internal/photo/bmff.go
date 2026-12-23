@@ -286,8 +286,9 @@ func (in *Info) location(s string) {
 func (in *Info) userData(f *file, u box) {
 	boxes(f, u.off, u.end, func(b box) bool {
 		if b.typ == "\xa9xyz" {
-			if v, err := f.at(b.off, 64); err == nil && len(v) > 4 {
-				in.location(text(v[4:min(int64(len(v)), b.end-b.off)]))
+			// 盒子里的内容可能比文字前面那 4 个字节还短。
+			if v, err := f.at(b.off, min(64, b.end-b.off)); err == nil && len(v) > 4 {
+				in.location(text(v[4:]))
 			}
 		}
 		return true
