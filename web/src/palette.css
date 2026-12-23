@@ -1,12 +1,12 @@
-/* 快速跳转（样式搬自 Hostower）：电脑上是浮在中间偏上的一个框，手机上占满整屏 */
+/* 快速跳转（样式搬自 Hostower）：电脑上是浮在中间偏上的一个框；手机上是占满整屏的搜索页，行的样子和文件列表一致 */
 .pal-wrap { position: fixed; inset: 0; z-index: 70; display: grid; place-items: start center; padding: min(14vh, 130px) 24px 24px; background: var(--overlay); animation: fade 0.14s both; }
 .pal { width: min(620px, 100%); max-height: min(560px, 72vh); display: flex; flex-direction: column; overflow: hidden; border-radius: 18px; border: 1px solid var(--glass-edge); background: var(--popover); box-shadow: var(--shadow); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); animation: pal-in 0.16s both; }
 @keyframes pal-in { from { opacity: 0; transform: translateY(-6px) scale(0.99); } }
 .pal-input { display: flex; align-items: center; gap: 12px; height: 54px; padding: 0 18px; border-bottom: 1px solid var(--border); flex: none; }
+.pal-field, .pal-text { display: contents; }
 .pal-input svg { width: 19px; height: 19px; color: var(--text-3); flex: none; }
 .pal-input input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--text); font: inherit; font-size: 16px; }
 .pal-input input::placeholder { color: var(--text-3); }
-.pal-close { display: none; }
 .pal-list { flex: 1; min-height: 0; overflow-y: auto; padding: 6px; overscroll-behavior: contain; }
 .pal-group { padding: 10px 12px 5px; font-size: 11.5px; font-weight: 600; color: var(--text-3); }
 .pal-item { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 5px 12px; border-radius: 10px; color: var(--text); cursor: pointer; }
@@ -16,18 +16,58 @@
 .pal-icon .ficon { width: 24px; height: 24px; border-radius: 8px; }
 .pal-icon .ficon svg { width: 14px; height: 14px; }
 .pal-item.on .pal-icon { color: var(--text-2); }
-.pal-label { flex: 0 1 auto; min-width: 0; font-size: 14px; font-weight: 540; }
-.pal-sub { flex: 1 1 0; min-width: 0; color: var(--text-3); font-size: 12.5px; }
+.pal-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 540; }
+.pal-sub { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: 12.5px; }
 .pal-enter { width: 14px; height: 14px; margin-left: auto; flex: none; color: var(--text-3); opacity: 0; }
 .pal-item.on .pal-enter { opacity: 1; }
 
+/* 用手指点的屏幕没有“当前这一行”，点下去才变色 */
+@media (hover: none) {
+  .pal-item.on { background: transparent; }
+  .pal-item.on .pal-icon { color: var(--text-3); }
+  .pal-item:active { background: var(--hover); }
+}
+
 @media (max-width: 860px) {
-  .pal-wrap { padding: 0; place-items: stretch; background: var(--popover); }
-  .pal { width: 100%; max-height: none; border: 0; border-radius: 0; box-shadow: none; animation: none; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
-  .pal-input { height: 56px; padding: 0 8px 0 16px; }
-  .pal-close { display: inline-flex; }
-  .pal-item { min-height: 50px; }
-  .pal-label { font-size: 15px; flex: 0 1 62%; flex-basis: auto; max-width: 62%; }
-  .pal-item:not(:has(.pal-sub)) .pal-label { max-width: none; }
+  .pal-wrap { display: block; padding: 0; background: var(--bg); }
+  .pal { width: 100%; height: 100%; max-height: none; border: 0; border-radius: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; animation: none;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+  .pal-input { gap: 0; height: 56px; padding: 0 4px 0 16px; border-bottom: 0; }
+  .pal-field { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; height: 42px; padding: 0 6px 0 13px; border-radius: 13px; background: var(--hover); }
+  .pal-field > svg { width: 18px; height: 18px; }
+  .pal-clear { flex: none; display: grid; place-items: center; width: 34px; height: 42px; border: 0; padding: 0; background: transparent; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .pal-clear svg { box-sizing: border-box; width: 18px; height: 18px; padding: 3px; border-radius: 50%; background: var(--text-3); color: var(--bg); stroke-width: 3; }
+  .pal-close { flex: none; height: 44px; padding: 0 12px; border: 0; border-radius: 12px; background: transparent; color: var(--accent); font: inherit; font-size: 15px; font-weight: 550; white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .pal-clear:focus-visible, .pal-close:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  /* 一直滚到屏幕最底下，留白放在内容后面：放在外面会在横条上方把字切掉一截 */
+  .pal-list { padding: 0 0 calc(20px + env(safe-area-inset-bottom)); }
+  .pal-group { padding: 18px 16px 8px; font-size: 13px; }
+  .pal-part:first-child > .pal-group { padding-top: 10px; }
+  .pal-item { gap: 14px; min-height: 60px; padding: 0 16px; border-radius: 0; -webkit-tap-highlight-color: transparent; }
+  .pal-icon { width: 40px; height: 40px; }
+  .pal-icon > svg { width: 21px; height: 21px; }
+  .pal-icon:has(> svg) { border-radius: 11px; background: var(--hover); }
+  .pal-icon .ficon, .pal-icon .sicon { width: 40px !important; height: 40px !important; border-radius: 11px; }
+  .pal-icon .ficon svg { width: 20px; height: 20px; }
+  .pal-text { flex: 1; min-width: 0; align-self: stretch; display: flex; flex-direction: column; justify-content: center; gap: 3px; padding: 10px 0; box-shadow: inset 0 -1px var(--border); } /* 分隔线不占高度，文字才和图标在同一条中线上 */
+  .pal-item:last-child .pal-text { box-shadow: none; }
+  /* 名字和路径各占自己的行，放不下就换行 */
+  .pal-label, .pal-sub { flex: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
+  .pal-label { font-size: 15.5px; -webkit-line-clamp: 3; line-clamp: 3; }
   .pal-enter { display: none; }
+
+  .pal-part.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; padding: 0 16px; }
+  .pal-part.tiles > .pal-group { grid-column: 1 / -1; padding-left: 0; padding-right: 0; padding-bottom: 0; }
+  .tiles .pal-item { gap: 10px; min-height: 60px; padding: 0 10px; border-radius: 14px; background: var(--hover); }
+  .tiles .pal-item.on, .tiles .pal-item:active { background: var(--selected); }
+  .tiles .pal-icon, .tiles .pal-icon .ficon, .tiles .pal-icon .sicon { width: 34px !important; height: 34px !important; }
+  .tiles .pal-text { gap: 1px; padding: 9px 0; box-shadow: none; }
+  .tiles .pal-label { font-size: 14.5px; }
+  .tiles .pal-sub { font-size: 12px; }
+}
+@media (min-width: 600px) and (max-width: 860px) {
+  .pal-part.tiles { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
+}
+@media (max-width: 860px) and (hover: none) {
+  .tiles .pal-item.on:not(:active) { background: var(--hover); }
 }

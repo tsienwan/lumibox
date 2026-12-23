@@ -120,10 +120,11 @@ export default {
   // 快速跳转
   "快速跳转": "Quick jump",
   "快速跳转（{key}）": "Quick jump ({key})",
-  "跳转": "Jump",
   "去哪个目录、文件、页面或设置": "Go to a folder, file, page or setting",
   "页面": "Pages",
+  "搜索文件、页面或设置": "Search files and settings",
   "在全部文件里搜索“{q}”": "Search all files for “{q}”",
+  "在“{dir}”里搜索“{q}”": "Search “{dir}” for “{q}”",
   // 最近
   "最近": "Recent",
   "只有你自己看得到。": "Only you can see this.",

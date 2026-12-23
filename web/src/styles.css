@@ -1303,8 +1303,10 @@ img.site-logo { display: block; flex: none; object-fit: contain; }
 .m-title-wrap .m-here:hover { background: transparent; }
 .m-spin { width: 18px; height: 18px; flex: none; color: var(--text-3); margin: 0 6px; }
 .m-dot { position: absolute; top: 9px; right: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--glass-strong); }
-.m-search { position: relative; display: flex; align-items: center; min-width: 0; margin-left: 6px; }
-.m-search .input, .m-search .input:focus { width: 100%; height: 40px; font-size: 16px; }
+/* 和搜索页（palette.css 的 .pal-field）同一个样子 */
+.m-search { position: relative; display: flex; align-items: center; min-width: 0; margin-left: 10px; }
+.m-search svg { left: 13px; width: 18px; height: 18px; }
+.m-search .input, .m-search .input:focus { width: 100%; height: 42px; padding-left: 40px; border-color: transparent; border-radius: 13px; background: var(--hover); box-shadow: none; font-size: 16px; }
 
 /* ---- 文件列表：没有卡片和表头，每行两行字，右边是 44px 的“⋯” ---- */
 .lb-filebox.m-box { border: 0; background: transparent; box-shadow: none; border-radius: 0; }

@@ -263,19 +263,18 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
           <Route path="/@admin/schedules" element={needAdmin(<Schedules />)} />
           <Route path="/@admin/activity" element={needAdmin(<Activity />)} />
           <Route path="/@admin/*" element={<Navigate to="/@admin/storages" replace />} />
-          <Route path="*" element={<Files guest={!user} admin={user?.role === "admin"} />} />
+          <Route path="*" element={<Files guest={!user} admin={user?.role === "admin"} onFind={() => setJump(true)} />} />
         </Routes>
         <MiniPlayer user={user?.id} />
       </main>
       {narrow && <>
-        {/* 手机：底部只放五个标签；设置、管理、语言、主题和账号都收进“我的” */}
+        {/* 手机：底部只放四个标签；设置、管理、语言、主题和账号都收进“我的”，搜索只在文件页顶上 */}
         <nav className="lb-tabbar" aria-label={t("主导航")}>
           <NavLink to="/" className={() => "tab" + (inFiles ? " active" : "")} aria-current={inFiles ? "page" : undefined}><FolderOpen /><span>{t("文件")}</span></NavLink>
           {user && <>
             <NavLink to="/@tasks" className={({ isActive }) => "tab" + (isActive ? " active" : "")}><ListChecks /><span>{t("任务")}</span></NavLink>
             <NavLink to="/@shares" className={({ isActive }) => "tab" + (isActive ? " active" : "")}><Share2 /><span>{t("分享")}</span></NavLink>
           </>}
-          {user && <button className="tab" onClick={() => setJump(true)} aria-haspopup="dialog" aria-expanded={jump}><Search /><span>{t("跳转")}</span></button>}
           <button className={"tab" + (!inFiles && !loc.pathname.startsWith("/@tasks") && !loc.pathname.startsWith("/@shares") ? " active" : "")} onClick={() => setMeOpen(true)} aria-haspopup="dialog" aria-expanded={meOpen}>
             {user ? <Avatar id={user.id} name={user.name} v={boot.avatar} size={24} /> : <Ellipsis />}<span>{user ? t("我的") : t("更多")}</span>{brokenBadge}
           </button>

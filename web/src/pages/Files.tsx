@@ -58,7 +58,7 @@ const isMedia = (name: string) => /\.(jpe?g|jfif|png|gif|webp|bmp|heic|heif|avif
 /** 不能改名、移动、删除的条目：挂载点和虚拟目录。 */
 const fixed = (it: Item) => !!(it.mount || it.virtual);
 
-export function Files({ guest = false, admin = false }: { guest?: boolean; admin?: boolean }) {
+export function Files({ guest = false, admin = false, onFind }: { guest?: boolean; admin?: boolean; onFind: () => void }) {
   const t = useT();
   const loc = useLocation();
   const nav = useNavigate();
@@ -81,7 +81,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
   const [focusName, setFocusName] = useState<string | undefined>();
   const [query, setQuery] = useState("");
   const search = useMemo(() => parseSearch(loc.search), [loc.search]);
-  // 手机布局：picking 是从“更多”里进入的多选（还没选任何一项时也保持多选状态），mSearch 是顶栏展开成搜索框，sheet 是底部弹出的菜单。
+  // 手机布局：picking 是从“更多”里进入的多选（还没选任何一项时也保持多选状态），mSearch 是没登录的访客把顶栏展开成搜索框（登录了的打开搜索页），sheet 是底部弹出的菜单。
   const narrow = useNarrow();
   const [picking, setPicking] = useState(false);
   const [mSearch, setMSearch] = useState(false);
@@ -457,9 +457,12 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
   const runSearch = (q: string) => {
     q = q.trim();
     const next = { ...(search ?? noQuery), q };
-    nav(q || next.type || next.size || next.time ? searchURL(path, next) : urlFromPath(path));
+    if (q || next.type || next.size || next.time) nav(searchURL(path, next), { state: { from } });
+    else nav(urlFromPath(path));
   };
-  const endSearch = () => { setQuery(""); setMSearch(false); if (search) nav(urlFromPath(path)); };
+  // 从搜索页搜全部文件时范围是最上层，取消要回到原来那个目录。
+  const from = (loc.state as { from?: string } | null)?.from;
+  const endSearch = () => { setQuery(""); setMSearch(false); if (search) nav(urlFromPath(from ?? path)); };
   useEffect(() => { setQuery(search?.q ?? ""); if (!search) setMSearch(false); }, [search, path]);
 
   // ---- 键盘 ----
@@ -634,7 +637,7 @@ export function Files({ guest = false, admin = false }: { guest?: boolean; admin
             </Menu>
           ) : <b className="m-title grow">{t("全部文件")}</b>}
           {loading && <LoaderCircle className="spin m-spin" aria-label={t("加载中")} />}
-          <button className="icon-btn bare m-btn" onClick={() => setMSearch(true)} aria-label={t("搜索")} title={t("搜索")}><Search /></button>
+          <button className="icon-btn bare m-btn" onClick={() => (guest ? setMSearch(true) : onFind())} aria-label={t("搜索")} title={t("搜索")}><Search /></button>
           <button className="icon-btn bare m-btn" onClick={() => setSheet("more")} aria-haspopup="dialog" aria-label={t("更多")} title={t("更多")}>
             <Ellipsis />{canPaste && clip && <span className="m-dot" aria-hidden="true" />}
           </button>

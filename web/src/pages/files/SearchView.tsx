@@ -1,6 +1,6 @@
 // 搜索结果：条件是一排可以点掉的标签，都写在地址栏里（见 search.ts）；结果直接能右键操作、打开所在目录。
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   ArrowLeft, Check, ChevronDown, CircleAlert, ClipboardCopy, Copy, Download, Ellipsis, ExternalLink, Eye, FolderInput, FolderOpen, Info, Link as LinkIcon, Pencil, Scissors, Search, Share2, Star, StarOff, Trash2, X,
 } from "lucide-react";
@@ -11,7 +11,7 @@ import { FileIcon } from "../../fileicon";
 import { isFavorite, toggleFavorites, useFavorites } from "../../favorites";
 import { useT } from "../../i18n";
 import { join, parentOf, urlFromPath } from "../../paths";
-import { noQuery, searchParams, searchURL, sizeChoices, sizeLabel, sortChoices, timeChoices, timeLabel, typeChoices, typeLabel, type Choice, type SearchQuery } from "../../search";
+import { searchParams, searchURL, sizeChoices, sizeLabel, sortChoices, timeChoices, timeLabel, typeChoices, typeLabel, type Choice, type SearchQuery } from "../../search";
 import { DetailsDialog } from "./DetailsDialog";
 import { DirDialog } from "../../components/DirField";
 import { CopyMoveDialog, DeleteDialog, NameDialog } from "./dialogs";
@@ -25,6 +25,7 @@ export function SearchView({ query, path, guest, admin, goTasks, onUndo, onTask,
 }) {
   const t = useT();
   const nav = useNavigate();
+  const { state } = useLocation();
   const narrow = useNarrow();
   const favs = useFavorites();
   const [res, setRes] = useState<SearchReply | null>(null);
@@ -53,7 +54,8 @@ export function SearchView({ query, path, guest, admin, goTasks, onUndo, onTask,
   const set = (part: Partial<SearchQuery>, to = path) => {
     const next = { ...query, ...part };
     // 条件都去掉了，就回到这个目录。
-    nav(searchURL(to, next.q || next.type || next.size || next.time ? next : noQuery));
+    if (next.q || next.type || next.size || next.time) nav(searchURL(to, next), { state }); // 从哪个目录搜过来的一直带着
+    else nav(urlFromPath(to));
   };
   const go = (h: SearchHit, open: boolean) => {
     if (open && h.is_dir) nav(urlFromPath(h.path));
@@ -151,7 +153,8 @@ export function SearchView({ query, path, guest, admin, goTasks, onUndo, onTask,
   return (
     <div className="search-results">
       <div className="search-head">
-        <button className="icon-btn sm bare" onClick={() => nav(urlFromPath(path))} aria-label={t("返回目录")} title={t("返回目录")}><ArrowLeft /></button>
+        {/* 手机上顶栏的“取消”就是返回 */}
+        {!narrow && <button className="icon-btn sm bare" onClick={() => nav(urlFromPath(path))} aria-label={t("返回目录")} title={t("返回目录")}><ArrowLeft /></button>}
         <span className="grow ellipsis" aria-live="polite">
           <b>{query.q ? t("“{q}”的搜索结果", { q: query.q }) : t("搜索结果")}</b>
           {res && <span className="muted"> · {res.more ? t("前 {n} 项", { n: res.hits.length }) : t("{n} 项", { n: res.hits.length })}</span>}
