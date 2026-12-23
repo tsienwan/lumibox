@@ -122,7 +122,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | GET | `/fs/video?path=` | 网盘转码好的清晰度 → `{streams:[{key,label,height,hls,url}]}`，按高度从高到低；存储不支持时是空列表。`url` 是下面的播放地址 |
 | GET | `/fs/video/play?path=&key=` | 某个清晰度：HLS 时返回改写过的播放列表，整段视频时跳到代取地址 |
 | GET | `/fs/video/seg?…` | 代取播放列表里的分片、密钥、子播放列表。地址由服务器生成并签名（绑定请求者、文件、清晰度、上游地址、有效期），不能自己拼；上游内容一律按音视频或二进制返回 |
-| GET | `/fs/archive?path=` | **令牌**。压缩包目录 → `{entries:[{path,size,mtime,is_dir}]}` |
+| GET | `/fs/archive?path=` | **令牌**。压缩包目录 → `{entries:[{path,size,mtime,is_dir}]}`。最多 10 万项、256 层，超过时 400 `bad_target`；有密码、解开要用太多内存的也是 |
 | POST | `/fs/compress` | **令牌**。`{paths:[路径], dst, name}` → `{task}`。压缩成 zip 存到 `dst`；`name` 没有 `.zip` 时补上，同名的加编号 |
 | POST | `/fs/decompress` | **令牌**。`{path, dst, new_dir, conflict}` → `{task}` |
 | GET | `/fs/search?q=&scope=/路径` | **令牌**。可以加条件：`type`（逗号隔开的 image、video、audio、doc、book、archive、other、dir）、`min`（含）和 `max`（不含）是字节数、`after`（含）和 `before`（不含）是秒级时间戳、`sort`（time、size、name，不写是按相关度）、`limit`（最多 300）。`q` 和条件至少给一个。→ `{hits:[{path,name,is_dir,size,mtime,sign,mount}], more, dirs:{目录:{write,perms,delete}}, trash_days, indexed}`；`mtime` 是秒（0 表示不知道），`more` 表示没列完，`dirs` 是结果所在的每个目录里能做什么 |

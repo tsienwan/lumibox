@@ -1,8 +1,10 @@
 package app
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/binary"
+	"hash/crc32"
 	"image"
 	"image/png"
 	"net/http"
@@ -13,6 +15,8 @@ import (
 
 	"github.com/tsienwan/lumibox/internal/access"
 	"github.com/tsienwan/lumibox/internal/auth"
+	"github.com/tsienwan/lumibox/internal/task"
+	"github.com/tsienwan/lumibox/internal/transfer"
 )
 
 // 存心做坏的文件只能让自己打不开，不能让整个程序退出：下面几个都只有几十到一百多字节，
@@ -45,6 +49,41 @@ func TestBrokenFilesDoNotCrash(t *testing.T) {
 			t.Fatalf("坏掉的只是坐标，别的信息应该照常：%d %v", code, out)
 		}
 	})
+
+	t.Run("声明有四十多亿个文件的 7z", func(t *testing.T) {
+		head := []byte{1, 5, 0xF0, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0}
+		le := binary.LittleEndian
+		start := le.AppendUint32(le.AppendUint64(make([]byte, 8), uint64(len(head))), crc32.ChecksumIEEE(head))
+		g.put("/甲", "坏的.7z", "7z\xbc\xaf\x27\x1c\x00\x04"+string(le.AppendUint32(nil, crc32.ChecksumIEEE(start)))+string(start)+string(head))
+		if code, out := bob.do("GET", "/api/v1/fs/archive?path="+url.QueryEscape("/甲/坏的.7z"), nil); code != 400 || out["error"] == nil {
+			t.Fatalf("应该说明打不开：%d %v", code, out)
+		}
+	})
+}
+
+// 路径有几千层的 zip：看目录要很快说明列不出来，解压时只有那一项失败。
+func TestDeepArchive(t *testing.T) {
+	g := newGW(t)
+	admin := g.login("admin")
+	var b bytes.Buffer
+	zw := zip.NewWriter(&b)
+	for _, n := range []string{strings.Repeat("a/", 8000) + "x", "正常/说明.txt"} {
+		w, _ := zw.Create(n)
+		w.Write([]byte("hi"))
+	}
+	zw.Close()
+	g.put("/甲", "deep.zip", b.String())
+	code, out := admin.do("GET", "/api/v1/fs/archive?path="+url.QueryEscape("/甲/deep.zip"), nil)
+	if code != 400 || out["error"].(map[string]any)["message"] != "压缩包里的文件太多，没法列出来" {
+		t.Fatalf("应该说明文件太多：%d %.200v", code, out)
+	}
+	id, _ := g.tasks.Submit(transfer.KindDecompress, g.admin.ID, "解压", transfer.DecompressParams{V: 1, Archive: "/甲/deep.zip", Dst: "/乙", Conflict: "skip"})
+	if tk := g.wait(id); tk.State != task.Failed || tk.Error != "1 项失败" {
+		t.Fatalf("应该只有层数太多的那一项失败：%+v", tk)
+	}
+	if g.read("/乙/正常/说明.txt") != "hi" || g.exists("/乙/a") {
+		t.Fatal("别的文件应该照常解压，层数太多的不建目录")
+	}
 }
 
 // 头像：文件很小、像素很多的拒绝；两个人同时传都成功。

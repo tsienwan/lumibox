@@ -109,6 +109,10 @@ func (s *Service) runDecompress(ctx context.Context, h *task.Handle) error {
 			h.Fail(e.Path, errors.New("路径不合法"))
 			return nil
 		}
+		if archive.Depth(e.Path) > archive.MaxDepth {
+			h.Fail(e.Path, errors.New("目录层数太多"))
+			return nil
+		}
 		if e.IsDir {
 			if err := mkdirs(target); err != nil {
 				h.Fail(e.Path, err)

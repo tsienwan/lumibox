@@ -721,7 +721,8 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
 	case errors.Is(err, driver.ErrNotSupported):
 		writeErr(w, http.StatusNotImplemented, "not_supported", err.Error())
-	case errors.Is(err, vfs.ErrMountPoint), errors.Is(err, vfs.ErrVirtual), errors.Is(err, vfs.ErrTrashName), errors.Is(err, share.ErrBadID), errors.Is(err, archive.ErrUnsupported), errors.Is(err, archive.ErrEncrypted):
+	case errors.Is(err, vfs.ErrMountPoint), errors.Is(err, vfs.ErrVirtual), errors.Is(err, vfs.ErrTrashName), errors.Is(err, share.ErrBadID), errors.Is(err, archive.ErrUnsupported), errors.Is(err, archive.ErrEncrypted),
+		errors.Is(err, archive.ErrTooMany), errors.Is(err, archive.ErrMemory):
 		writeErr(w, http.StatusBadRequest, "bad_target", err.Error())
 	case errors.Is(err, vfs.ErrBroken):
 		writeErr(w, http.StatusBadGateway, "storage_error", err.Error())

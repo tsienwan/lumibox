@@ -22,6 +22,7 @@ import (
 	"golang.org/x/text/encoding/simplifiedchinese"
 
 	"github.com/tsienwan/lumibox/internal/driver"
+	"github.com/tsienwan/lumibox/internal/rescue"
 )
 
 // Entry 是压缩包里的一项。
@@ -37,6 +38,22 @@ var ErrUnsupported = errors.New("不支持这种压缩包格式")
 
 // ErrEncrypted 表示压缩包有密码（暂不支持）。
 var ErrEncrypted = errors.New("这个压缩包有密码，暂不支持在线浏览")
+
+// ErrTooMany 表示压缩包里的文件太多或者目录太深，列不出来。
+var ErrTooMany = errors.New("压缩包里的文件太多，没法列出来")
+
+// ErrMemory 表示解开它要用的内存太多。
+var ErrMemory = errors.New("解开这个压缩包要用太多内存")
+
+// 列目录的上限，补齐的目录也算在内。每一层目录都补成一条，名字的总长会随层数平方增长，所以总长和层数也要限。
+const (
+	listEntries = 100_000
+	listNames   = 32 << 20
+	MaxDepth    = 256 // 最多多少层，解压时也按它
+)
+
+// Depth 返回路径有几层。
+func Depth(p string) int { return strings.Count(p, "/") + 1 }
 
 type kind int
 
@@ -137,21 +154,24 @@ func clean(p string) string {
 // List 列出压缩包里的全部条目（补齐只隐含存在的目录）。
 func List(ctx context.Context, rr driver.RangeReader, size int64, name string) ([]Entry, error) {
 	var out []Entry
-	err := walk(ctx, rr, size, kindOf(name), func(e Entry, _ func() (io.ReadCloser, error)) error {
-		out = append(out, e)
+	seen := map[string]bool{}
+	names := 0
+	add := func(e Entry) error {
+		out, seen[e.Path], names = append(out, e), true, names+len(e.Path)
+		if len(out) > listEntries || names > listNames || Depth(e.Path) > MaxDepth {
+			return ErrTooMany
+		}
 		return nil
-	})
+	}
+	err := walk(ctx, rr, size, kindOf(name), func(e Entry, _ func() (io.ReadCloser, error)) error { return add(e) })
 	if err != nil {
 		return nil, err
 	}
-	seen := map[string]bool{}
-	for _, e := range out {
-		seen[e.Path] = true
-	}
 	for _, e := range out {
 		for d := path.Dir(e.Path); d != "." && d != "/" && !seen[d]; d = path.Dir(d) {
-			seen[d] = true
-			out = append(out, Entry{Path: d, IsDir: true})
+			if err := add(Entry{Path: d, IsDir: true}); err != nil {
+				return nil, err
+			}
 		}
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Path < out[b].Path })
@@ -189,12 +209,56 @@ func Walk(ctx context.Context, rr driver.RangeReader, size int64, name string, f
 	return walk(ctx, rr, size, kindOf(name), fn)
 }
 
-func walk(ctx context.Context, rr driver.RangeReader, size int64, k kind, fn func(Entry, func() (io.ReadCloser, error)) error) error {
+// safely 调用读压缩包的库，它碰到坏内容崩溃时当作读不了。
+func safely[T any](fn func() (T, error)) (v T, err error) {
+	defer rescue.Catch("读压缩包", &err)
+	return fn()
+}
+
+// safeReader 读包里一个文件的内容。解压时上传的程序可能在它自己的协程里读，那里的崩溃没有人接。
+type safeReader struct{ rc io.ReadCloser }
+
+func (r safeReader) Read(p []byte) (n int, err error) {
+	defer rescue.Catch("读压缩包里的文件", &err)
+	return r.rc.Read(p)
+}
+
+func (r safeReader) Close() (err error) {
+	defer rescue.Catch("读压缩包里的文件", &err)
+	return r.rc.Close()
+}
+
+// unreadable 把库返回的错误换成能看懂的。
+func unreadable(err error) error {
+	var re *sevenzip.ReadError
+	switch {
+	case errors.Is(err, ErrTooMany), errors.Is(err, ErrMemory), errors.Is(err, ErrEncrypted):
+		return err
+	case errors.Is(err, rardecode.ErrDictionaryTooLarge):
+		return ErrMemory
+	case errors.As(err, &re) && re.Encrypted, strings.Contains(strings.ToLower(err.Error()), "password"):
+		return ErrEncrypted
+	}
+	return fmt.Errorf("读不了压缩包：%w", err)
+}
+
+func walk(ctx context.Context, rr driver.RangeReader, size int64, k kind, visit func(Entry, func() (io.ReadCloser, error)) error) error {
+	fn := func(e Entry, open func() (io.ReadCloser, error)) error {
+		return visit(e, func() (io.ReadCloser, error) {
+			rc, err := safely(open)
+			if err != nil {
+				return nil, err
+			}
+			return safeReader{rc}, nil
+		})
+	}
 	switch k {
 	case kZip:
-		zr, err := zip.NewReader(&readerAt{ctx: ctx, rr: rr, size: size, cache: map[int64][]byte{}}, size)
+		zr, err := safely(func() (*zip.Reader, error) {
+			return zip.NewReader(&readerAt{ctx: ctx, rr: rr, size: size, cache: map[int64][]byte{}}, size)
+		})
 		if err != nil {
-			return fmt.Errorf("读不了压缩包：%w", err)
+			return unreadable(err)
 		}
 		for _, f := range zr.File {
 			if f.Flags&0x1 != 0 {
@@ -210,19 +274,29 @@ func walk(ctx context.Context, rr driver.RangeReader, size int64, k kind, fn fun
 		}
 		return nil
 	case k7z:
-		zr, err := sevenzip.NewReader(&readerAt{ctx: ctx, rr: rr, size: size, cache: map[int64][]byte{}}, size)
+		var folders []folder7
+		zr, err := safely(func() (zr *sevenzip.Reader, err error) {
+			zr, folders, err = open7z(&readerAt{ctx: ctx, rr: rr, size: size, cache: map[int64][]byte{}}, size)
+			return zr, err
+		})
 		if err != nil {
-			if strings.Contains(strings.ToLower(err.Error()), "password") {
-				return ErrEncrypted
-			}
-			return fmt.Errorf("读不了压缩包：%w", err)
+			return unreadable(err)
 		}
 		for _, f := range zr.File {
 			e := Entry{Path: clean(f.Name), Size: int64(f.UncompressedSize), ModTime: f.Modified, IsDir: f.FileInfo().IsDir()}
 			if e.Path == "" {
 				continue
 			}
-			if err := fn(e, f.Open); err != nil {
+			open := func() (io.ReadCloser, error) {
+				if e.Size == 0 {
+					return io.NopCloser(strings.NewReader("")), nil
+				}
+				if err := folders[f.Stream].check(); err != nil {
+					return nil, err
+				}
+				return f.Open()
+			}
+			if err := fn(e, open); err != nil {
 				return err
 			}
 		}
@@ -238,7 +312,7 @@ func walk(ctx context.Context, rr driver.RangeReader, size int64, k kind, fn fun
 		case kTarGz:
 			gz, err := gzip.NewReader(rc)
 			if err != nil {
-				return fmt.Errorf("读不了压缩包：%w", err)
+				return unreadable(err)
 			}
 			r = gz
 		case kTarBz2:
@@ -246,12 +320,12 @@ func walk(ctx context.Context, rr driver.RangeReader, size int64, k kind, fn fun
 		}
 		tr := tar.NewReader(r)
 		for {
-			h, err := tr.Next()
+			h, err := safely(tr.Next)
 			if err == io.EOF {
 				return nil
 			}
 			if err != nil {
-				return fmt.Errorf("读不了压缩包：%w", err)
+				return unreadable(err)
 			}
 			if h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeDir {
 				continue // 链接、设备文件之类跳过
@@ -270,20 +344,19 @@ func walk(ctx context.Context, rr driver.RangeReader, size int64, k kind, fn fun
 			return err
 		}
 		defer rc.Close()
-		ar, err := rardecode.NewReader(rc)
+		ar, err := safely(func() (*rardecode.Reader, error) {
+			return rardecode.NewReader(rc, rardecode.MaxDictionarySize(maxDict))
+		})
 		if err != nil {
-			return fmt.Errorf("读不了压缩包：%w", err)
+			return unreadable(err)
 		}
 		for {
-			h, err := ar.Next()
+			h, err := safely(ar.Next)
 			if err == io.EOF {
 				return nil
 			}
 			if err != nil {
-				if strings.Contains(strings.ToLower(err.Error()), "password") {
-					return ErrEncrypted
-				}
-				return fmt.Errorf("读不了压缩包：%w", err)
+				return unreadable(err)
 			}
 			e := Entry{Path: clean(h.Name), Size: h.UnPackedSize, ModTime: h.ModificationTime, IsDir: h.IsDir}
 			if e.Path == "" {
