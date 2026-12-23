@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -338,5 +339,125 @@ func TestMCPSharesInScope(t *testing.T) {
 	}
 	if isErr, text := all("delete_share", map[string]any{"id": out}); isErr {
 		t.Errorf("不限目录的令牌应该删得掉：%s", text)
+	}
+}
+
+// 限定了目录的令牌，只看得到、动得了路径都在范围里的任务：标题和失败项里写着文件名。HTTP 接口和 MCP 一样。
+func TestTasksInScope(t *testing.T) {
+	g := newGW(t)
+	add := func(kind, state, title, params string) int64 {
+		t.Helper()
+		res, err := g.db.Exec(`INSERT INTO tasks(kind, state, creator_id, title, params, created_at) VALUES (?, ?, ?, ?, ?, 1)`, kind, state, g.admin.ID, title, params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _ := res.LastInsertId()
+		return id
+	}
+	const done, waiting = "succeeded", "waiting" // 离线下载在测试里没有注册，会一直等着
+	inside := map[string]int64{}
+	outside := map[string]int64{}
+	for _, x := range [][3]string{ // 种类、都在 /甲 里的参数、有一处不在 /甲 里的参数
+		{"copy", `{"src":["/甲/a"],"dst":"/甲/b"}`, `{"src":["/甲/a","/乙/a"],"dst":"/甲/b"}`},
+		{"move", `{"src":["/甲/a"],"dst":"/甲/b"}`, `{"src":["/甲/a"],"dst":"/乙"}`},
+		{"rename", `{"dir":"/甲/a","pairs":[{"from":"x","to":"y"}]}`, `{"dir":"/","pairs":[{"from":"甲","to":"y"}]}`},
+		{"decompress", `{"archive":"/甲/a.zip","dst":"/甲"}`, `{"archive":"/乙/a.zip","dst":"/甲"}`},
+		{"compress", `{"src":["/甲/a"],"dst":"/甲","name":"a.zip"}`, `{"src":["/乙/a"],"dst":"/甲","name":"a.zip"}`},
+		{"sync", `{"src":"/甲/a","dst":"/甲/b"}`, `{"src":"/甲/a","dst":"/甲乙"}`},
+		{"usage", `{"path":"/甲/a"}`, `{"path":"/乙"}`},
+		{"duplicates", `{"path":"/甲"}`, `{"path":"/"}`},
+		{"hash", `{"path":"/甲/a"}`, `{"path":"/乙/a"}`},
+		{"index", `{"paths":["/甲"]}`, `{"paths":[]}`},
+	} {
+		inside[x[0]] = add(x[0], done, "里面的"+x[0], x[1])
+		outside[x[0]] = add(x[0], done, "外面的"+x[0], x[2])
+	}
+	outside["backup"] = add("backup", done, "外面的backup", `{"dst":"/甲"}`) // 备份的是整个站点
+	outside["trash"] = add("trash", done, "外面的trash", `{"ids":[1]}`)
+	inside["offline"] = add("offline", waiting, "里面的offline", `{"url":"https://example.com/a","dst":"/甲"}`)
+	outside["offline"] = add("offline", waiting, "外面的offline", `{"url":"https://example.com/a","dst":"/乙"}`)
+	g.db.Exec(`UPDATE tasks SET state = 'failed' WHERE id IN (?, ?)`, inside["hash"], outside["hash"])
+
+	api, tool := g.token(g.admin, false, "/甲")
+	state := func(id int64) string {
+		tk, err := g.tasks.Get(id)
+		if err != nil {
+			return ""
+		}
+		return tk.State
+	}
+	at := func(id int64, what string) string { return "/tasks/" + strconv.FormatInt(id, 10) + what }
+	for what, text := range map[string]string{
+		"HTTP": func() string { _, s := api("GET", "/tasks"); return s }(),
+		"全部":   func() string { _, s := api("GET", "/tasks?all=1"); return s }(),
+		"MCP":  func() string { _, s := tool("list_tasks", map[string]any{}); return s }(),
+	} {
+		if strings.Contains(text, "外面的") || strings.Count(text, "里面的") != len(inside) {
+			t.Errorf("%s 只该列出范围里的 %d 个任务：%s", what, len(inside), text)
+		}
+	}
+	for kind, id := range outside {
+		if code, s := api("GET", at(id, "")); code != 404 {
+			t.Errorf("范围外的 %s 任务不该看得到：%d %s", kind, code, s)
+		}
+		if isErr, s := tool("get_task", map[string]any{"id": id}); !isErr {
+			t.Errorf("范围外的 %s 任务经 MCP 不该看得到：%s", kind, s)
+		}
+	}
+	for kind, id := range inside {
+		if code, s := api("GET", at(id, "")); code != 200 {
+			t.Errorf("范围里的 %s 任务应该看得到：%d %s", kind, code, s)
+		}
+		if isErr, s := tool("get_task", map[string]any{"id": id}); isErr {
+			t.Errorf("范围里的 %s 任务经 MCP 应该看得到：%s", kind, s)
+		}
+	}
+
+	// 取消、重试、删除、清空也一样。
+	if code, _ := api("POST", at(outside["offline"], "/cancel")); code != 404 || state(outside["offline"]) != waiting {
+		t.Errorf("范围外的任务不该取消得了：%d", code)
+	}
+	if isErr, _ := tool("cancel_task", map[string]any{"id": outside["offline"]}); !isErr || state(outside["offline"]) != waiting {
+		t.Error("范围外的任务经 MCP 不该取消得了")
+	}
+	if code, _ := api("POST", at(outside["hash"], "/retry")); code != 404 || state(outside["hash"]) != "failed" {
+		t.Errorf("范围外的任务不该能重试：%d", code)
+	}
+	if code, _ := api("DELETE", at(outside["copy"], "")); code != 404 || state(outside["copy"]) == "" {
+		t.Errorf("范围外的任务不该删得掉：%d", code)
+	}
+	if isErr, s := tool("cancel_task", map[string]any{"id": inside["offline"]}); isErr || state(inside["offline"]) != "canceled" {
+		t.Errorf("范围里的任务应该取消得了：%s", s)
+	}
+	if code, s := api("DELETE", at(inside["copy"], "")); code != 200 || state(inside["copy"]) != "" {
+		t.Errorf("范围里的任务应该删得掉：%d %s", code, s)
+	}
+	if code, s := api("POST", "/tasks/clear"); code != 200 {
+		t.Errorf("清空失败：%d %s", code, s)
+	}
+	for kind, id := range inside {
+		if state(id) != "" {
+			t.Errorf("范围里的 %s 任务应该清掉", kind)
+		}
+	}
+	for kind, id := range outside {
+		if state(id) == "" {
+			t.Errorf("范围外的 %s 任务不该被清掉", kind)
+		}
+	}
+
+	// 不限目录的令牌和网页上一样，什么任务都有；根目录在下面的用户，令牌覆盖了他的根目录也算不限。
+	all, _ := g.token(g.admin, false, "/")
+	if _, s := all("GET", "/tasks"); strings.Count(s, "外面的") != len(outside) {
+		t.Errorf("不限目录的令牌应该都看得到：%s", s)
+	}
+	if code, s := all("POST", "/tasks/clear"); code != 200 || state(outside["trash"]) != "" || state(outside["offline"]) != waiting {
+		t.Errorf("不限目录的令牌应该能清掉已经结束的：%d %s", code, s)
+	}
+	bob := g.user("bob", "/乙")
+	g.db.Exec(`INSERT INTO tasks(kind, state, creator_id, title, params, created_at) VALUES ('trash', 'succeeded', ?, '清空回收站', '{"ids":[1]}', 1)`, bob.ID)
+	own, _ := g.token(bob, false, "/乙")
+	if _, s := own("GET", "/tasks"); !strings.Contains(s, "清空回收站") {
+		t.Errorf("令牌能访问用户的全部目录时，应该和网页上一样：%s", s)
 	}
 }

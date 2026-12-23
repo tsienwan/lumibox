@@ -816,9 +816,7 @@ var mcpTools = map[string]mcpTool{
 			if err != nil {
 				return nil, err
 			}
-			for _, t := range list {
-				taskView(t)
-			}
+			list = visibleTasks(c.Limited(), list)
 			if len(list) > 50 {
 				list = list[:50]
 			}
@@ -833,9 +831,9 @@ var mcpTools = map[string]mcpTool{
 			if err != nil {
 				return nil, err
 			}
-			t, err := s.Tasks.Get(a.ID)
-			if err != nil || (t.CreatorID != c.User.ID && !c.User.IsAdmin()) {
-				return nil, errors.New("任务不存在")
+			t, err := s.taskOf(c.Limited(), a.ID)
+			if err != nil {
+				return nil, err
 			}
 			return map[string]any{"task": taskView(t)}, nil
 		}},
@@ -848,9 +846,9 @@ var mcpTools = map[string]mcpTool{
 			if err != nil {
 				return nil, err
 			}
-			t, err := s.Tasks.Get(a.ID)
-			if err != nil || (t.CreatorID != c.User.ID && !c.User.IsAdmin()) {
-				return nil, errors.New("任务不存在")
+			t, err := s.taskOf(c.Limited(), a.ID)
+			if err != nil {
+				return nil, err
 			}
 			noteTask(r, t)
 			return map[string]any{"canceled": a.ID}, s.Tasks.Cancel(a.ID)

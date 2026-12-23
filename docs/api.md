@@ -22,7 +22,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 - **只能走 HTTPS**：令牌只在加密连接上被接受——直接的 TLS 连接、反向代理用 `X-Forwarded-Proto: https`（或 `Forwarded` 里的 `proto=https`）说明客户端用的是 https，或者本机回环地址的直连（没有经过代理）。其余情况（包括代理说是 http、经过代理却没说明协议）一律返回 403，`code` 为 `insecure_transport`，令牌不会被校验。MCP 也一样。Caddy 默认会带上这个头；nginx 要加 `proxy_set_header X-Forwarded-Proto $scheme;`。令牌如果已经在明文连接上发出过，请吊销后重建。
 - 带令牌的响应都带 `Cache-Control: no-store`，中间的代理和缓存不会留副本。
 - 带了 `Authorization: Bearer` 的请求只按令牌认证：不看 cookie，也不做来源校验。令牌无效、过期或已吊销时返回 401，认证失败太多次会暂时返回 429。
-- 令牌的限制和用户自己的授权规则同时生效：只能访问令牌限定的目录（可以有多个；它们的上级目录只看得到通往它们的那几条路），只读令牌只能用 GET、HEAD、`POST /fs/unlock`、`POST /fs/zip` 和 `POST /fs/links`。管理员的令牌也受这些限制。有一个路径在范围外的分享，令牌看不到、改不了也删不掉，HTTP 接口和 MCP 都一样。
+- 令牌的限制和用户自己的授权规则同时生效：只能访问令牌限定的目录（可以有多个；它们的上级目录只看得到通往它们的那几条路），只读令牌只能用 GET、HEAD、`POST /fs/unlock`、`POST /fs/zip` 和 `POST /fs/links`。管理员的令牌也受这些限制。有一个路径在范围外的分享和任务，令牌看不到、改不了也删不掉，HTTP 接口和 MCP 都一样；说不清涉及哪些目录的任务（清空回收站、备份、重建全部索引）也不给限定了目录的令牌看。
 - **令牌** 标记之外的接口（登录、个人设置、两步验证、Passkey、令牌和应用密码管理、用户和组、授权规则、存储、备份还原、升级等）一律返回 403，`code` 为 `token_not_allowed`，只能在网页上操作。
 - 标了 **设置令牌** 的接口只接受管理员在创建时勾了“允许修改设置”的令牌。
 - 范围外的分享不会出现在列表里，也不能修改和删除。
@@ -163,7 +163,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | GET | `/tasks/{id}` | **令牌**。同上，多一个 `failures:[{path,error}]` |
 | POST | `/tasks/{id}/cancel` / `/tasks/{id}/retry` | **令牌**。|
 | DELETE | `/tasks/{id}` | **令牌**。删除已结束的任务 |
-| POST | `/tasks/clear` | **令牌**。清掉自己已结束的任务（管理员加 `?all=1`） |
+| POST | `/tasks/clear` | **令牌**。清掉自己已结束的任务（管理员加 `?all=1`）；限定了目录的令牌只清掉它看得到的 |
 
 ## 分享
 
