@@ -398,7 +398,7 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 .menu-sep { height: 1px; background: var(--border); margin: 5px 6px; }
 .menu-label { font-size: 11.5px; color: var(--text-3); padding: 6px 10px 4px; font-weight: 600; }
 
-.modal-wrap { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center;
+.modal-wrap { position: fixed; inset: 0; z-index: 50; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center;
   padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left)); background: var(--overlay); animation: fade 0.18s both;
   -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
 .modal { width: min(440px, 100%); max-height: calc(100vh - 40px); display: flex; flex-direction: column; border-radius: 20px; background: var(--glass-strong); border: 1px solid var(--glass-edge); box-shadow: var(--shadow); animation: pop 0.25s var(--ease) both;

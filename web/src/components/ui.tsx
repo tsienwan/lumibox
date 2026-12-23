@@ -112,7 +112,7 @@ export function useFocusTrap(ref: React.RefObject<HTMLElement | null>) {
   }, [ref]);
 }
 
-/** 对话框。 */
+/** 对话框。挂到页面最外层：卡片和对话框都带背景模糊，留在它们里面的浮层会被框住、裁掉。 */
 /** onBack：多步流程里回到上一步，标题左边出现返回按钮，backLabel 说明回到哪里。 */
 export function Modal({ title, onClose, children, foot, wide, onBack, backLabel, className }: { title: string; onClose: () => void; children: ReactNode; foot?: ReactNode; wide?: boolean; onBack?: () => void; backLabel?: string; className?: string }) {
   const t = useT();
@@ -140,15 +140,14 @@ export function Modal({ title, onClose, children, foot, wide, onBack, backLabel,
     return () => { if (prev && document.contains(prev)) prev.focus(); };
   }, []);
   useFocusTrap(ref);
-  return (
+  return createPortal(
     <div className="modal-wrap" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div ref={ref} className={"modal" + (wide ? " wide" : "") + (className ? " " + className : "")} role="dialog" aria-modal="true" aria-label={title}>
         <div className="modal-head">{onBack && <button className="icon-btn sm bare modal-back" onClick={onBack} aria-label={backLabel ?? t("返回")} title={backLabel ?? t("返回")}><ArrowLeft /></button>}<h2>{title}</h2><button className="icon-btn sm bare modal-x" onClick={onClose} aria-label={t("关闭")}><X /></button></div>
         <div className="modal-body">{children}</div>
         {foot && <div className="modal-foot">{foot}</div>}
       </div>
-    </div>
-  );
+    </div>, document.body);
 }
 
 // ---- 提示 ----
