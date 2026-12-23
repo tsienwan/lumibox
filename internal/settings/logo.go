@@ -16,11 +16,7 @@ var ErrNoLogo = errors.New("没有设置站点标志")
 
 // SetLogo 解码上传的图片，等比缩进 LogoSize 的正方形、重新编码成 PNG 后保存，返回更新时间（也是版本号）。
 func (s *Store) SetLogo(raw []byte) (int64, error) {
-	img, err := imgthumb.Decode(raw)
-	if err != nil {
-		return 0, err
-	}
-	data, err := imgthumb.EncodePNG(imgthumb.Contain(img, LogoSize))
+	data, err := imgthumb.PNG(raw, imgthumb.Contain, LogoSize)
 	if err != nil {
 		return 0, err
 	}

@@ -4,8 +4,8 @@
 // 这里把原图解码、按 EXIF 方向转正、缩到长边 Size 像素、编码成 JPEG，存进数据目录下的缓存，
 // 以后同一个文件（路径、大小、修改时间都没变）直接读缓存。
 //
-// 生成很吃 CPU 和内存，所以同时生成的数量有上限，同一个文件同时被要几次时只生成一次，
-// 生成失败的文件在一段时间内不再重试。缓存超过上限时删掉最久没用过的。
+// 生成很吃 CPU 和内存，所以同时生成的数量有上限，解码要占的内存也有上限（见 imgload），
+// 同一个文件同时被要几次时只生成一次，生成失败的文件在一段时间内不再重试。缓存超过上限时删掉最久没用过的。
 package thumb
 
 import (
@@ -14,11 +14,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
-	_ "image/gif" // 注册 GIF 解码
 	"image/jpeg"
-	_ "image/png" // 注册 PNG 解码
 	"io"
 	"io/fs"
 	"os"
@@ -30,10 +29,11 @@ import (
 	"sync"
 	"time"
 
-	_ "golang.org/x/image/bmp" // 注册 BMP 解码
 	"golang.org/x/image/draw"
-	_ "golang.org/x/image/webp" // 注册 WebP 解码
 	"golang.org/x/sync/singleflight"
+
+	"github.com/tsienwan/lumibox/internal/imgload"
+	"github.com/tsienwan/lumibox/internal/rescue"
 )
 
 const (
@@ -169,6 +169,9 @@ func (s *Store) get(ctx context.Context, key string, src Source) ([]byte, error)
 			return nil, gctx.Err()
 		}
 		b, err := s.generate(gctx, src)
+		if errors.Is(err, rescue.ErrBroken) {
+			err = fmt.Errorf("%w：%w", ErrUnsupported, err)
+		}
 		if err != nil {
 			if errors.Is(err, ErrUnsupported) {
 				s.mu.Lock()
@@ -287,8 +290,9 @@ func (s *Store) Prune() {
 	}
 }
 
-// generate 读原图、转正、缩小、编码。
-func (s *Store) generate(ctx context.Context, src Source) ([]byte, error) {
+// generate 读原图、转正、缩小、编码。它在 singleflight 自己开的协程里运行，崩溃要在这里兜住，不然整个程序都会退出。
+func (s *Store) generate(ctx context.Context, src Source) (b []byte, err error) {
+	defer rescue.Catch("生成缩略图", &err)
 	rc, err := src(ctx)
 	if err != nil {
 		return nil, err
@@ -301,19 +305,19 @@ func (s *Store) generate(ctx context.Context, src Source) ([]byte, error) {
 	if len(raw) > MaxSource {
 		return nil, ErrUnsupported
 	}
-	return Make(raw)
+	return Make(ctx, raw)
 }
 
-// Make 把一张图的原始字节做成缩略图。
-func Make(raw []byte) ([]byte, error) {
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
-	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > maxPixels {
-		return nil, ErrUnsupported
-	}
-	img, _, err := image.Decode(bytes.NewReader(raw))
+// Make 把一张图的原始字节做成缩略图。排队等内存时 ctx 结束的，返回它的错误，不算这个文件不能生成。
+func Make(ctx context.Context, raw []byte) ([]byte, error) {
+	img, done, err := imgload.Decode(ctx, raw, maxPixels, 0)
 	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, rescue.ErrBroken) {
+			return nil, err
+		}
 		return nil, ErrUnsupported
 	}
+	defer done()
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
 	tw, th := w, h

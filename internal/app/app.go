@@ -30,6 +30,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/settings"
 	"github.com/tsienwan/lumibox/internal/share"
 	"github.com/tsienwan/lumibox/internal/store"
+	"github.com/tsienwan/lumibox/internal/sysmem"
 	"github.com/tsienwan/lumibox/internal/task"
 	"github.com/tsienwan/lumibox/internal/transfer"
 	"github.com/tsienwan/lumibox/internal/update"
@@ -90,6 +91,7 @@ func OpenDB(dataDir string) (*sql.DB, error) {
 func Run(cfg Config, static fs.FS) error {
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(log)
+	sysmem.Protect()
 	if cfg.Dev {
 		if err := loopbackOnly(cfg.Listen); err != nil {
 			return err

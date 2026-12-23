@@ -96,6 +96,7 @@ chmod +x lumibox_linux_amd64
 | `-trusted-proxies` | `LUMIBOX_TRUSTED_PROXIES` | 信任的反向代理地址或网段，逗号分隔；只采信它们的 `X-Forwarded-For` |
 | | `LUMIBOX_MANAGED_BY` | 管理这个实例的部署工具（Hostower 装的是 `hostower`）。设了以后 Lumibox 只检查新版本，升级交给部署工具 |
 | | `LUMIBOX_MASTER_KEY_FILE` | 凭据库主密钥文件。不设置时自动生成在数据目录里，建议移到别处 |
+| | `GOMEMLIMIT` | 内存用到多少时开始抓紧回收，例如 `900MiB`。不设置时是容器内存限额（没有限额时是机器内存）的四分之三 |
 
 发布页上的 `SHA256SUMS` 列出了每个文件的校验值。忘了密码：`lumibox admin -data ./data reset-password <用户名>`。
 

@@ -96,6 +96,7 @@ chmod +x lumibox_linux_amd64
 | `-trusted-proxies` | `LUMIBOX_TRUSTED_PROXIES` | Trusted reverse proxy addresses or ranges, comma separated; only their `X-Forwarded-For` is honored |
 | | `LUMIBOX_MANAGED_BY` | Name of the deployment tool that manages this instance (Hostower sets `hostower`). When set, Lumibox only checks for new versions and leaves updating to that tool |
 | | `LUMIBOX_MASTER_KEY_FILE` | Master key file for the credential store. If unset it is generated in the data directory; moving it elsewhere is recommended |
+| | `GOMEMLIMIT` | Memory use at which Lumibox starts reclaiming memory aggressively, such as `900MiB`. Defaults to three quarters of the container's memory limit, or of the machine's memory when there is none |
 
 `SHA256SUMS` on the releases page lists the checksums of every file. Forgot the password: `lumibox admin -data ./data reset-password <username>`.
 

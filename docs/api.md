@@ -87,7 +87,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | POST | `/me/favorites` | `{paths:[…]}` 加到最后面（已经收藏的不动；一共最多 200 项）→ 同上 |
 | POST | `/me/favorites/remove` | `{ids:[…]}` → 同上 |
 | PUT | `/me/favorites/order` | `{ids:[…]}` 按这个顺序排，没提到的排在后面 → 同上 |
-| PUT | `/me/avatar` | 请求体是图片（PNG、JPEG、GIF，不超过 1 MiB）→ `{avatar}`（更新时间）。服务器居中裁成 256×256 并重新编码成 PNG |
+| PUT | `/me/avatar` | 请求体是图片（PNG、JPEG、GIF，不超过 1 MiB、2400 万像素）→ `{avatar}`（更新时间）。服务器居中裁成 256×256 并重新编码成 PNG |
 | DELETE | `/me/avatar` | 移除头像 |
 | GET | `/manifest` | 装到主屏幕用的应用说明（要求登录，用 Cookie）：站点名、图标、启动画面颜色和系统分享的登记 |
 | GET | `/avatars/{id}?v=` | 头像 PNG（要求登录）；`v` 取 `/boot` 或用户列表里的 `avatar`，为 0 表示没有头像 |

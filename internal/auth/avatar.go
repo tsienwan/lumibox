@@ -17,11 +17,7 @@ var ErrNoAvatar = errors.New("没有头像")
 // SetAvatar 解码上传的图片，居中裁成正方形、缩到 AvatarSize，重新编码成 PNG 后保存。
 // 重新编码是为了只留像素：原文件里的元数据、多余的块和任何夹带的内容都不会再发出去。
 func (s *Service) SetAvatar(uid int64, raw []byte) (int64, error) {
-	img, err := imgthumb.Decode(raw)
-	if err != nil {
-		return 0, err
-	}
-	data, err := imgthumb.EncodePNG(imgthumb.Square(img, AvatarSize))
+	data, err := imgthumb.PNG(raw, imgthumb.Square, AvatarSize)
 	if err != nil {
 		return 0, err
 	}

@@ -4,38 +4,34 @@ package imgthumb
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"image"
 	"image/color"
 	"image/draw"
-	_ "image/gif" // 允许上传 GIF（只取第一帧）
-	_ "image/jpeg"
 	"image/png"
+
+	"github.com/tsienwan/lumibox/internal/imgload"
 )
 
-// MaxSide 是接受的图片最大边长（像素），防止解码超大图片耗尽内存。
-const MaxSide = 8192
+// maxPixels 是接受的图片最多有多少像素。文件大小挡不住它：几百 KB 的图片也能有几千万像素。
+const maxPixels = 24_000_000
 
-// Decode 检查尺寸后解码 PNG、JPEG、GIF。
-func Decode(raw []byte) (image.Image, error) {
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
-	if err != nil {
+// PNG 解码 PNG、JPEG、GIF，用 fit（Square 或 Contain）缩到 size，再编码成 PNG。
+// 从解码到缩小完都占着解码图片的额度，几个人同时上传大图时一张一张来，免得内存用光。
+func PNG(raw []byte, fit func(src image.Image, size int) *image.NRGBA, size int) ([]byte, error) {
+	img, done, err := imgload.Decode(context.Background(), raw, maxPixels, 4) // 缩小之前要先复制成每像素 4 字节的
+	switch {
+	case errors.Is(err, imgload.ErrTooLarge):
+		return nil, errors.New("图片太大了，最多 2400 万像素")
+	case errors.Is(err, imgload.ErrFormat):
 		return nil, errors.New("只支持 PNG、JPEG、GIF 图片")
-	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > MaxSide || cfg.Height > MaxSide {
-		return nil, errors.New("图片尺寸不对，边长不能超过 8192 像素")
-	}
-	img, _, err := image.Decode(bytes.NewReader(raw))
-	if err != nil {
+	case err != nil:
 		return nil, errors.New("图片读不出来")
 	}
-	return img, nil
-}
-
-// EncodePNG 编码成 PNG。
-func EncodePNG(img image.Image) ([]byte, error) {
+	defer done()
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
+	if err := png.Encode(&buf, fit(img, size)); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil

@@ -61,7 +61,7 @@ func dims(t *testing.T, b []byte) (int, int) {
 
 func TestMakeScalesAndOrients(t *testing.T) {
 	raw := testJPEG(t, 1600, 1200)
-	out, err := Make(raw)
+	out, err := Make(context.Background(), raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestMakeScalesAndOrients(t *testing.T) {
 		t.Fatalf("横图缩成 %dx%d，应该是 %dx240", w, h, Size)
 	}
 	// 方向 6：竖着拍的照片，缩略图要转成竖的。
-	out, err = Make(withOrientation(raw, 6))
+	out, err = Make(context.Background(), withOrientation(raw, 6))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestMakeScalesAndOrients(t *testing.T) {
 		t.Fatalf("方向 6 缩成 %dx%d，应该是 240x%d", w, h, Size)
 	}
 	// 小图不放大。
-	out, err = Make(testJPEG(t, 100, 50))
+	out, err = Make(context.Background(), testJPEG(t, 100, 50))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestMakePNGTransparent(t *testing.T) {
 	img := image.NewNRGBA(image.Rect(0, 0, 400, 400)) // 全透明
 	var buf bytes.Buffer
 	png.Encode(&buf, img)
-	out, err := Make(buf.Bytes())
+	out, err := Make(context.Background(), buf.Bytes())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestMakePNGTransparent(t *testing.T) {
 }
 
 func TestMakeRejects(t *testing.T) {
-	if _, err := Make([]byte("不是图片")); err != ErrUnsupported {
+	if _, err := Make(context.Background(), []byte("不是图片")); err != ErrUnsupported {
 		t.Fatalf("坏数据应该返回 ErrUnsupported，得到 %v", err)
 	}
 	// 声称有很多像素的 PNG（只看头，不真的解码）。
@@ -113,7 +113,7 @@ func TestMakeRejects(t *testing.T) {
 	b := buf.Bytes()
 	binary.BigEndian.PutUint32(b[16:], 100000)
 	binary.BigEndian.PutUint32(b[20:], 100000)
-	if _, err := Make(b); err != ErrUnsupported {
+	if _, err := Make(context.Background(), b); err != ErrUnsupported {
 		t.Fatalf("像素太多应该拒绝，得到 %v", err)
 	}
 }
@@ -208,7 +208,7 @@ func BenchmarkMake12MP(b *testing.B) {
 	raw := testJPEG(b, 4000, 3000)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if _, err := Make(raw); err != nil {
+		if _, err := Make(context.Background(), raw); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -241,5 +241,34 @@ func TestStoreDropsAbandoned(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if calls.Load() != 0 {
 		t.Fatalf("没人等的缩略图不应该生成，读了 %d 次原图", calls.Load())
+	}
+}
+
+// brokenGIF 是开头写着 10×10、第一帧却写着 w×h 的 GIF。
+func brokenGIF(w, h byte) []byte {
+	return bytes.Join([][]byte{[]byte("GIF89a"), {10, 0, 10, 0, 0x80, 0, 0}, make([]byte, 6), {0x2C, 0, 0, 0, 0, w, 0, h, 0, 0}, {2, 1, 0x2C, 0, 0x3B}}, nil)
+}
+
+// 帧的宽或高是 0 时，缩小时除以零。生成是在另外的协程里做的，那里的崩溃没有人接，34 个字节就能让整个程序退出。
+func TestStoreSurvivesEmptyFrames(t *testing.T) {
+	s := New(t.TempDir(), 1<<30)
+	for i, wh := range [][2]byte{{0, 0}, {10, 0}, {0, 10}} {
+		raw := brokenGIF(wh[0], wh[1])
+		if len(raw) != 34 {
+			t.Fatalf("应该是 34 字节，得到 %d", len(raw))
+		}
+		src := func(context.Context) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(raw)), nil }
+		if _, err := s.Get(context.Background(), "ee0"+string(rune('0'+i)), src); err != ErrUnsupported {
+			t.Fatalf("%v 的帧应该返回 ErrUnsupported，得到 %v", wh, err)
+		}
+	}
+}
+
+// 排队等内存时等的人走了，不能记成“这个文件做不了缩略图”。
+func TestMakeCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := Make(ctx, testJPEG(t, 100, 50)); err != context.Canceled {
+		t.Fatalf("应该返回 ctx 的错误，得到 %v", err)
 	}
 }

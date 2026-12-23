@@ -14,6 +14,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/access"
 	"github.com/tsienwan/lumibox/internal/auth"
 	"github.com/tsienwan/lumibox/internal/flow"
+	"github.com/tsienwan/lumibox/internal/rescue"
 	"github.com/tsienwan/lumibox/internal/thumb"
 )
 
@@ -94,6 +95,9 @@ func (s *Server) serveThumb(w http.ResponseWriter, r *http.Request, g string) er
 	}
 	b, err := s.thumbStore().Get(r.Context(), key, src)
 	if err != nil {
+		if errors.Is(err, rescue.ErrBroken) {
+			s.Log.Error("这个文件让生成缩略图的程序崩溃了", "path", g)
+		}
 		if errors.Is(err, thumb.ErrUnsupported) {
 			return errNoThumb
 		}
