@@ -57,11 +57,7 @@ func (m *Manager) Moving(ctx context.Context, from, to string, at Target) (func(
 
 // vacant 确认 to 那里没有东西。
 func (m *Manager) vacant(ctx context.Context, from, to string) error {
-	if strings.EqualFold(from, to) { // 只改大小写：有的存储不分大小写，直接问 to 会问到它自己，要看列表里是不是真有另一个
-		its, err := m.List(ctx, path.Dir(to), false)
-		if err == nil && slices.ContainsFunc(its, func(it Item) bool { return it.Name == path.Base(to) }) {
-			err = driver.ErrExists
-		}
+	if same, err := m.SameButCase(ctx, from, to); err != nil || same {
 		return err
 	}
 	_, err := m.Stat(ctx, to)
@@ -72,6 +68,33 @@ func (m *Manager) vacant(ctx context.Context, from, to string) error {
 		return nil
 	}
 	return err
+}
+
+// SameButCase 报告 a 和 b 是不是同一个东西的两种大小写写法。有的存储不分大小写，存着 a.txt 时问 A.txt 也有，就是它自己；
+// 分大小写的存储上那是另一个文件。看不一样的那几段在目录列表里是不是真有。
+func (m *Manager) SameButCase(ctx context.Context, a, b string) (bool, error) {
+	a, b = Clean(a), Clean(b)
+	if a == b || !strings.EqualFold(a, b) {
+		return false, nil
+	}
+	as, bs := strings.Split(a, "/"), strings.Split(b, "/")
+	for i, seg := range bs {
+		if seg == as[i] {
+			continue
+		}
+		its, err := m.List(ctx, strings.Join(bs[:i], "/"), true)
+		if err == nil && slices.ContainsFunc(its, func(it Item) bool { return it.Name == seg }) {
+			continue
+		}
+		if err == nil {
+			_, err = m.Stat(ctx, b) // 列表里没有，却问得到：就是 a
+		}
+		if errors.Is(err, driver.ErrNotFound) {
+			return false, nil
+		}
+		return err == nil, err
+	}
+	return false, nil
 }
 
 // outcome 判断动文件的结果。出错时看看原处的还在不在：有的网盘是做成了、回话时才断的，

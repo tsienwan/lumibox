@@ -8,8 +8,10 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
+	"strings"
 	"sync"
 	"time"
 
@@ -76,11 +78,19 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "用户名或应用密码不对（WebDAV 只能用在个人设置里生成的应用密码）", http.StatusUnauthorized)
 		return
 	}
-	h := &webdav.Handler{
-		Prefix:     Prefix,
-		FileSystem: &fsys{s: s, cred: cred, ip: s.ClientIP(r), inside: r.Method == "COPY"},
-		LockSystem: s.locks,
+	f := &fsys{s: s, cred: cred, ip: s.ClientIP(r), inside: r.Method == "COPY"}
+	if r.Method == "MOVE" || r.Method == "COPY" {
+		if to, same, err := f.onlyCase(r); err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		} else if same && r.Method == "COPY" {
+			http.Error(w, "源和目标是同一个", http.StatusForbidden)
+			return
+		} else if same {
+			f.recase = to
+		}
 	}
+	h := &webdav.Handler{Prefix: Prefix, FileSystem: f, LockSystem: s.locks}
 	h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), credKey, cred)))
 }
 
@@ -90,6 +100,24 @@ type fsys struct {
 	ip   string
 	// inside 表示内容不经过客户端：COPY 是服务器自己读出来再写进去。
 	inside bool
+	// recase 是这次移动的目标，它和源是同一个东西，只换大小写写法。x/net/webdav 覆盖时会先删掉目标，那就把自己删了，
+	// 所以让它以为目标不存在。
+	recase string
+}
+
+// onlyCase 报告移动、复制的目标是不是就是源自己的另一种大小写写法，返回目标的全局路径。
+func (f *fsys) onlyCase(r *http.Request) (string, bool, error) {
+	u, err := url.Parse(r.Header.Get("Destination"))
+	if err != nil {
+		return "", false, nil // 交给 x/net/webdav 报错，下同
+	}
+	src, err1 := f.global(strings.TrimPrefix(r.URL.Path, Prefix), access.List)
+	dst, err2 := f.global(strings.TrimPrefix(u.Path, Prefix), access.List)
+	if err1 != nil || err2 != nil {
+		return "", false, nil
+	}
+	same, err := f.s.FS.SameButCase(r.Context(), src, dst)
+	return dst, same, err
 }
 
 // done 在写操作之后调用：通知改动，做成了的写一条操作记录。
@@ -239,6 +267,9 @@ func (f *fsys) Stat(ctx context.Context, name string) (os.FileInfo, error) {
 	g, err := f.global(name, access.List)
 	if err != nil {
 		return nil, err
+	}
+	if g == f.recase {
+		return nil, os.ErrNotExist
 	}
 	it, err := f.s.FS.Stat(ctx, g)
 	if err != nil {
