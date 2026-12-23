@@ -9,7 +9,7 @@ import { DirField } from "../components/DirField";
 import { NamedDirs } from "../components/NamedDirs";
 import { useT } from "../i18n";
 import { baseName, join, parentOf } from "../paths";
-import { Modal, Pills, SwitchRow, copyText, toast, toastErr } from "../components/ui";
+import { CheckChip, Modal, Pills, SwitchRow, copyText, toast, toastErr } from "../components/ui";
 
 
 /** 选择存储类型时的分组和先后；服务器给的 category 不在这里的归到“其他”。 */
@@ -386,9 +386,7 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
               {groups.map((g) => {
                 const on = limit.includes(g.id);
                 return (
-                  <label key={g.id} className={"chip-check" + (on ? " on" : "")}>
-                    <input type="checkbox" checked={on} onChange={() => setLimit(on ? limit.filter((x) => x !== g.id) : [...limit, g.id])} />{g.name}
-                  </label>
+                  <CheckChip key={g.id} checked={on} onChange={() => setLimit(on ? limit.filter((x) => x !== g.id) : [...limit, g.id])}>{g.name}</CheckChip>
                 );
               })}
             </div>

@@ -5,7 +5,7 @@ import { Ban, Check, CircleAlert, Info, Pencil, Plus, ShieldCheck, Trash2 } from
 import { api, type AdminUser, type Group, type Rule, type RuleInput, type SubjectKind } from "../api";
 import { t, useT } from "../i18n";
 import { DirField } from "../components/DirField";
-import { Confirm, Empty, Modal, PageHead, Pills, toast, toastErr } from "../components/ui";
+import { CheckChip, Confirm, Empty, Modal, PageHead, Pills, toast, toastErr } from "../components/ui";
 
 /** 动作的中文名；服务器新增的动作没有对应名字时显示原名。 */
 export function actionLabel(a: string): string {
@@ -198,11 +198,7 @@ function RuleForm({ rule, users, groups, actions, onClose, onSaved }: { rule?: R
                     <span>{g.label()}</span><span className="muted rf-count">{n}/{acts.length}</span>
                   </label>
                   <div className="chips">
-                    {acts.map((a) => (
-                      <label key={a} className={"chip-check" + (has(a) ? " on" : "")}>
-                        <input type="checkbox" checked={has(a)} onChange={() => toggle(a)} />{actionLabel(a)}
-                      </label>
-                    ))}
+                    {acts.map((a) => <CheckChip key={a} checked={has(a)} onChange={() => toggle(a)}>{actionLabel(a)}</CheckChip>)}
                   </div>
                 </fieldset>
               );

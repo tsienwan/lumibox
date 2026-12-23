@@ -85,8 +85,8 @@ export function Metas() {
 /** 常用的隐藏规则。写法要让浏览器和服务器的正则都认。 */
 const hidePresets = (t: ReturnType<typeof useT>): Preset[] => [
   { label: t("点开头的文件"), items: ["^\\."] },
-  { label: t("临时文件和没下载完的"), items: ["\\.(tmp|temp|part|crdownload)$", "^~\\$"] },
   { label: t("系统自动生成的"), items: ["^([Tt]humbs\\.db|[Dd]esktop\\.ini|\\.DS_Store|__MACOSX|@eaDir|#recycle|\\$RECYCLE\\.BIN|System Volume Information)$"] },
+  { label: t("临时文件和没下载完的"), items: ["\\.(tmp|temp|part|crdownload)$", "^~\\$"] },
 ];
 
 interface FieldState<T> { on: boolean; value: T; self: boolean }

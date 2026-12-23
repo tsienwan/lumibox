@@ -254,15 +254,29 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 .field > label, .field > .label { font-size: 12.5px; color: var(--text-2); font-weight: 560; }
 .field .hint { font-size: 12.5px; color: var(--text-3); }
 .field .req { color: var(--crit); margin-left: 3px; }
-.check { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; user-select: none; }
-.check input { appearance: none; width: 18px; height: 18px; margin: 0; border-radius: 6px; border: 1.5px solid var(--border-strong); background: var(--field); cursor: pointer; display: grid; place-items: center; transition: background 0.15s, border-color 0.15s; flex: none; }
-.check input:checked { background: var(--primary); border-color: var(--primary); }
-.check input:checked::after { content: ""; width: 5px; height: 9px; border: solid #fff; border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); }
-.check input:indeterminate { background: var(--primary); border-color: var(--primary); }
+/* 勾选框全站一套，自己画：没选是空的圆角方块，选中填主题色加白对勾，半选是一横。开关（.switch）另有样式 */
+:root {
+  --tick: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M2.25 6.4 4.8 8.9 9.75 3.4'/></svg>");
+  --dash: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'><path d='M2.75 6h6.5'/></svg>");
+}
+input[type="checkbox"]:where(:not(.switch)) { appearance: none; display: inline-grid; place-items: center; flex: none; box-sizing: border-box; width: 18px; height: 18px; margin: 0; border: 1.5px solid color-mix(in srgb, var(--text-3) 60%, transparent); border-radius: 6px; background: var(--field); cursor: pointer; transition: background 0.15s, border-color 0.15s; }
+input[type="checkbox"]:where(:not(.switch))::before { content: ""; width: 12px; height: 12px; background: var(--on-primary); -webkit-mask: var(--tick) center / contain no-repeat; mask: var(--tick) center / contain no-repeat; opacity: 0; transform: scale(0.6); transition: opacity 0.12s, transform 0.18s var(--ease); }
+input[type="checkbox"]:where(:not(.switch)):is(:checked, :indeterminate) { background: var(--primary); border-color: var(--primary); }
+input[type="checkbox"]:where(:not(.switch)):is(:checked, :indeterminate)::before { opacity: 1; transform: none; }
+input[type="checkbox"]:where(:not(.switch)):indeterminate::before { -webkit-mask-image: var(--dash); mask-image: var(--dash); }
+input[type="checkbox"]:where(:not(.switch)):disabled { opacity: 0.45; cursor: default; }
+@media (forced-colors: active) { input[type="checkbox"]:where(:not(.switch)) { appearance: auto; } }
+.check { position: relative; display: inline-flex; align-items: center; gap: 10px; cursor: pointer; user-select: none; }
+.check:has(input:disabled) { cursor: default; color: var(--text-3); }
+@media (hover: hover) { .check:hover input:not(:checked, :indeterminate, :disabled) { border-color: var(--accent); } }
+/* 手指点的范围比看到的大一圈 */
+@media (pointer: coarse) { .check::before { content: ""; position: absolute; inset: -11px -8px; } }
 .check.remember { align-items: flex-start; }
 .check.remember input { margin-top: 2px; }
 .check.remember .muted { font-size: 12.5px; }
-.check input:indeterminate::after { content: ""; width: 8px; height: 2px; background: #fff; border-radius: 1px; }
+/* 鼠标或手指点过的不留焦点框，用键盘走到才有（data-pointer 见 focus.ts） */
+input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:root[data-pointer] input[type="checkbox"]:focus-visible { outline: none; }
 .switch { position: relative; width: 40px; height: 24px; flex: none; appearance: none; margin: 0; border-radius: 999px; background: var(--border-strong); cursor: pointer; transition: background 0.2s; }
 .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); transition: transform 0.2s var(--ease); }
 .switch:checked { background: var(--ok); }
@@ -700,9 +714,18 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 .table tr.bad td { background: var(--crit-soft); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 550; background: var(--hover); color: var(--text-2); border: 1px solid var(--border); white-space: nowrap; }
-.chip-check { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--field); color: var(--text-2); font-size: 13px; cursor: pointer; user-select: none; transition: background 0.15s, border-color 0.15s, color 0.15s; }
-.chip-check input { width: 14px; height: 14px; margin: 0; accent-color: var(--primary); }
-.chip-check.on { border-color: color-mix(in srgb, var(--accent) 55%, transparent); background: var(--accent-soft); color: var(--text); }
+/* 能多选的胶囊（CheckChip）。对勾出现时左右留白让出同样的宽度：选中前后一样宽，旁边的不会挪 */
+.chips:has(> .chip-check) { gap: 8px; }
+.chip-check { position: relative; display: inline-flex; align-items: center; max-width: 100%; min-height: 32px; padding: 5px 19.5px; border-radius: 19px; border: 1px solid var(--border-strong); background: var(--field); color: var(--text-2); font-size: 13px; font-weight: 550; line-height: 20px; cursor: pointer; user-select: none; transition: background 0.15s, border-color 0.15s, color 0.15s, padding 0.15s; }
+.chip-check input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+.chip-check svg { flex: none; width: 0; height: 14px; margin-right: 0; stroke-width: 2.75; opacity: 0; transition: width 0.15s, margin 0.15s, opacity 0.15s; }
+.chip-check.on { padding-inline: 10px; border-color: color-mix(in srgb, var(--accent) 35%, transparent); background: var(--accent-soft); color: var(--accent); }
+.chip-check.on svg { width: 14px; margin-right: 5px; opacity: 1; }
+.chip-check:has(input:disabled) { opacity: 0.45; }
+.chip-check:has(input:disabled), .chip-check input:disabled { cursor: default; }
+.chip-check input:disabled { opacity: 0; }
+@media (hover: hover) { .chip-check:not(.on):not(:has(input:disabled)):hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong)); color: var(--text); } }
+:root:not([data-pointer]) .chip-check:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* 压缩包浏览 */
 .arc-list { max-height: min(52vh, 460px); overflow: auto; padding: 4px; }
@@ -1198,6 +1221,7 @@ img.site-logo { display: block; flex: none; object-fit: contain; }
   .icon-btn.sm { width: 36px; height: 36px; }
   .icon-btn.sm svg { width: 17px; height: 17px; }
   .dir-find .icon-btn { right: 2px; top: 2px; }
+  .chip-check { min-height: 38px; }
   .tree-name { min-height: 42px; }
   .tree-tog { width: 36px; height: 42px; }
   /* 表格在手机上收紧左右留白，常见的几列不用横向滚动就放得下 */
@@ -1304,9 +1328,10 @@ img.site-logo { display: block; flex: none; object-fit: contain; }
 .lb-mrow:last-child .acts { border-bottom-color: transparent; }
 .lb-mrow .acts .icon-btn { width: 44px; height: 44px; color: var(--text-3); }
 .lb-mrow .acts .icon-btn svg { width: 20px; height: 20px; }
-.m-check { flex: none; width: 24px; height: 24px; margin-right: 10px; border-radius: 50%; border: 1.5px solid var(--border-strong); display: grid; place-items: center; }
-.lb-mrow.selected .m-check { background: var(--accent); border-color: var(--accent); color: #fff; }
-.m-check svg { width: 15px; height: 15px; stroke-width: 3; }
+/* 整行都能点，这里只是样子，和勾选框同一套，大一号 */
+.m-check { flex: none; display: grid; place-items: center; box-sizing: border-box; width: 22px; height: 22px; margin-right: 12px; border: 1.5px solid color-mix(in srgb, var(--text-3) 60%, transparent); border-radius: 7px; background: var(--field); }
+.lb-mrow.selected .m-check { background: var(--primary); border-color: var(--primary); }
+.lb-mrow.selected .m-check::before { content: ""; width: 14px; height: 14px; background: var(--on-primary); -webkit-mask: var(--tick) center / contain no-repeat; mask: var(--tick) center / contain no-repeat; }
 .lb-mrow.picking .name { padding-right: 10px; }
 .m-tile { -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 .m-tile .check { opacity: 1; }

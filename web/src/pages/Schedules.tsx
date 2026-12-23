@@ -113,8 +113,8 @@ export function Schedules() {
 /** 同步常要跳过的，写法见 internal/transfer/exclude.go。 */
 const skipPresets = (t: ReturnType<typeof useT>): Preset[] => [
   { label: t("点开头的文件"), items: [".*"] },
-  { label: t("临时文件和没下载完的"), items: ["*.tmp", "*.temp", "*.part", "*.crdownload", "~$*"] },
   { label: t("系统自动生成的"), items: ["Thumbs.db", "desktop.ini", ".DS_Store", "__MACOSX/", "@eaDir/", "[#]recycle/", "$RECYCLE.BIN/", "System Volume Information/"] },
+  { label: t("临时文件和没下载完的"), items: ["*.tmp", "*.temp", "*.part", "*.crdownload", "~$*"] },
 ];
 
 function EditDialog({ s, onClose, onSaved }: { s: Schedule | null; onClose: () => void; onSaved: (l: Schedule[]) => void }) {

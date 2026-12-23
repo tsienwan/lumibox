@@ -1,5 +1,6 @@
 // 要写规则的文本框上面的一排常用项：点一下加进去，再点一下去掉，不会写规则也能用。文本框照样能手改。
 import { useT } from "../i18n";
+import { CheckChip } from "./ui";
 
 export interface Preset { label: string; items: string[] }
 
@@ -11,9 +12,7 @@ export function Presets({ options, list, onChange }: { options: Preset[]; list: 
       {options.map((o) => {
         const on = o.items.every((x) => list.includes(x));
         return (
-          <label key={o.label} className={"chip-check" + (on ? " on" : "")}>
-            <input type="checkbox" checked={on} onChange={() => onChange(on ? list.filter((x) => !o.items.includes(x)) : [...list, ...o.items.filter((x) => !list.includes(x))])} />{o.label}
-          </label>
+          <CheckChip key={o.label} checked={on} onChange={() => onChange(on ? list.filter((x) => !o.items.includes(x)) : [...list, ...o.items.filter((x) => !list.includes(x))])}>{o.label}</CheckChip>
         );
       })}
     </div>

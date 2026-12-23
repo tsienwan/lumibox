@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, CircleAlert, CircleCheck, Copy, Languages, LoaderCircle, Monitor, Moon, Sun, X } from "lucide-react";
+import { ArrowLeft, Check, CircleAlert, CircleCheck, Copy, Languages, LoaderCircle, Monitor, Moon, Sun, X } from "lucide-react";
 import { setTheme, useTheme, type ThemeMode } from "../theme";
 import { languages, langMode, setLang, t, useT, type LangMode } from "../i18n";
 import { avatarURL, logoURL } from "../api";
@@ -293,6 +293,15 @@ export function SwitchRow({ checked, onChange, label, hint, disabled }: { checke
     <label className="switch-row">
       <input type="checkbox" className="switch" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
       <span className="col" style={{ gap: 0 }}><span className="switch-label">{label}</span>{hint && <span className="muted" style={{ fontSize: 12.5 }}>{hint}</span>}</span>
+    </label>
+  );
+}
+
+/** 能多选的胶囊：选中时变成主题色，前面有对勾。里面是真的勾选框（看不见），键盘和读屏照常用。 */
+export function CheckChip({ checked, onChange, disabled, children }: { checked: boolean; onChange: () => void; disabled?: boolean; children: ReactNode }) {
+  return (
+    <label className={"chip-check" + (checked ? " on" : "")}>
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={onChange} /><Check aria-hidden="true" />{children}
     </label>
   );
 }

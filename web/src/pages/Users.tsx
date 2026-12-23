@@ -5,7 +5,7 @@ import { CircleAlert, Pencil, Plus, Trash2, Users as UsersIcon } from "lucide-re
 import { api, type AdminUser, type Group, type UserInput } from "../api";
 import { useT } from "../i18n";
 import { DirField } from "../components/DirField";
-import { Confirm, Empty, Modal, PageHead, Pills, SwitchRow, fmtUnix, toast, toastErr } from "../components/ui";
+import { CheckChip, Confirm, Empty, Modal, PageHead, Pills, SwitchRow, fmtUnix, toast, toastErr } from "../components/ui";
 
 export function Users() {
   const t = useT();
@@ -157,11 +157,7 @@ function UserForm({ user, groups, onClose, onSaved }: { user?: AdminUser; groups
           <legend className="label">{t("所属的组")}</legend>
           {groups.length === 0 ? <span className="muted">{t("还没有组，可以在“组”里新建。")}</span> : (
             <div className="chips">
-              {groups.map((g) => (
-                <label key={g.id} className={"chip-check" + (f.groups.includes(g.id) ? " on" : "")}>
-                  <input type="checkbox" checked={f.groups.includes(g.id)} onChange={() => toggleGroup(g.id)} />{g.name}
-                </label>
-              ))}
+              {groups.map((g) => <CheckChip key={g.id} checked={f.groups.includes(g.id)} onChange={() => toggleGroup(g.id)}>{g.name}</CheckChip>)}
             </div>
           )}
         </fieldset>

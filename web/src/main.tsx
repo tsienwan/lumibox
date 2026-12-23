@@ -6,6 +6,7 @@ import "@fontsource-variable/geist-mono";
 import "@fontsource-variable/noto-sans-sc";
 import "./styles.css";
 import "./personal.css";
+import "./focus";
 import { App } from "./App";
 import { initTheme } from "./theme";
 import { initI18n } from "./i18n";

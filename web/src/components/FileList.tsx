@@ -3,7 +3,7 @@
 // 打开文件或文件夹都要双击（或在名字上按回车）；单击名字和单击这一行一样，只是选择。
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, ArrowUp, Check } from "lucide-react";
+import { ArrowDown, ArrowUp } from "lucide-react";
 import type { Item } from "../api";
 import { useT } from "../i18n";
 import { FileIcon, kindLabel } from "../fileicon";
@@ -198,7 +198,7 @@ export function ListView({ items, sel, click, toggle, allSelected, selectAll, op
                 onClick={(e) => { if (lp.consumed()) return; click?.(e, r.index); }}
                 onContextMenu={onMenu ? (e) => { e.preventDefault(); if (!lp.touching.current && !selecting) onMenu(it, e.clientX, e.clientY); } : undefined}
                 onKeyDown={(e) => menuKey(e, it, onMenu)}>
-                {selecting && <span className="m-check" role="gridcell" aria-hidden="true">{on && <Check />}</span>}
+                {selecting && <span className="m-check" role="gridcell" aria-hidden="true" />}
                 <span className="name" role="gridcell">
                   {thumb ? <TileMedia item={it} src={thumb(it)} small /> : <FileIcon item={it} />}
                   <span className="m-text">
