@@ -36,7 +36,7 @@ export function Metas() {
           <div className="note"><Info /><span>
             {t("逐字段继承：每个字段从当前目录往上找，取最近一个设置了这个字段的上级目录。子目录只设了 readme 时，上级目录的密码照样生效。勾上“只作用于本目录”的字段不往下继承。")}
             {" "}{t("隐藏只影响列表显示，知道路径的人仍然能访问；要禁止访问请用“权限”。")}
-            {" "}{t("在 Lumibox 里给目录改名、移动时，这些设置跟着走；在别处（网盘的客户端、电脑上）改的跟不上，要到这里改路径。")}
+            {" "}{t("在 Lumibox 里给目录改名、移动时，这些设置跟着走；在别处（网盘的客户端、电脑上）改的跟不上，要按新路径新建一份，再删掉旧的。")}
           </span></div>
           {err && <div className="note crit" role="alert"><CircleAlert /><span>{err}</span></div>}
           <section className="glass">

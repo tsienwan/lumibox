@@ -1170,7 +1170,7 @@ export default {
   "随机生成": "Generate randomly",
   "隐藏": "Hide",
   "隐藏只影响列表显示，知道路径的人仍然能访问；要禁止访问请用“权限”。": "Hiding only affects listings; people who know the path can still open it. Use Permissions to block access.",
-  "在 Lumibox 里给目录改名、移动时，这些设置跟着走；在别处（网盘的客户端、电脑上）改的跟不上，要到这里改路径。": "When you rename or move a folder in Lumibox, its settings go with it. Changes made elsewhere (a cloud drive's own app, your computer) can't be followed, so update the path here.",
+  "在 Lumibox 里给目录改名、移动时，这些设置跟着走；在别处（网盘的客户端、电脑上）改的跟不上，要按新路径新建一份，再删掉旧的。": "When you rename or move a folder in Lumibox, its settings go with it. Changes made elsewhere (a cloud drive's own app, your computer) can't be followed: create settings for the new path, then delete the old ones.",
   "隐藏规则": "Hide rules",
   "需要密码": "Password required",
   "顺序": "Order",
