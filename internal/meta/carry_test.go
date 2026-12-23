@@ -137,6 +137,37 @@ func TestPasswordFoldsCase(t *testing.T) {
 		t.Error("正好写着旧路径的设置应该搬走了")
 	}
 
+	// 改回去：那里已经有同一个密码的，不再添一份；自己的说明照旧跟着走。
+	settle, err := s.Carry(follow.Move{From: "/n/New", To: "/n/big"})
+	if err != nil || settle == nil || settle(follow.Done) != nil {
+		t.Fatal(err)
+	}
+	if m, _ := s.Get("/n/big"); m.Password != nil || m.Readme == nil {
+		t.Errorf("密码不用再带一份，说明要带上：%+v", m)
+	}
+	if _, ok := s.Get("/n/big/In"); ok {
+		t.Error("没有别的设置要带，不该留下一条空的")
+	}
+	want("/n/big/x", "big@/n/Big")
+	want("/n/big/In/x", "in@/n/Big/In")
+	// 途中换过密码的，两边不一样了，要带上。
+	if settle, err = s.Carry(follow.Move{From: "/n/big", To: "/n/New"}); err != nil || settle == nil || settle(follow.Done) != nil {
+		t.Fatal(err)
+	}
+	set("/n/New", "changed", "", false)
+	if settle, err = s.Carry(follow.Move{From: "/n/New", To: "/n/big"}); err != nil || settle == nil || settle(follow.Done) != nil {
+		t.Fatal(err)
+	}
+	want("/n/big/x", "changed@/n/big")
+	want("/n/Big/x", "big@/n/Big")
+	s.Delete("/n/big")
+	// 只改大小写：密码跟着换成新的写法，不能把正在搬走的那一份当成已经有了。
+	set("/m/Only", "only", "", false)
+	if settle, err = s.Carry(follow.Move{From: "/m/Only", To: "/m/only"}); err != nil || settle == nil || settle(follow.Done) != nil {
+		t.Fatal(err)
+	}
+	want("/m/only/x", "only@/m/only")
+
 	// 并进已有的目录：两边的密码按同样的办法比。
 	set("/t/box", "other", "", false)
 	if _, err := s.Carry(follow.Move{From: "/n/BIG", To: "/t/Box", Merge: true}); !errors.Is(err, ErrPasswords) {
@@ -144,7 +175,7 @@ func TestPasswordFoldsCase(t *testing.T) {
 	}
 	set("/t/box", "big", "", false)
 	s.Delete("/n/Big/In")
-	settle, err := s.Carry(follow.Move{From: "/n/BIG", To: "/t/Box", Merge: true})
+	settle, err = s.Carry(follow.Move{From: "/n/BIG", To: "/t/Box", Merge: true})
 	if err != nil || settle == nil {
 		t.Fatalf("两边的密码一样，应该能合：%v", err)
 	}

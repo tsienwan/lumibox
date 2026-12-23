@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/tsienwan/lumibox/internal/fold"
 	"github.com/tsienwan/lumibox/internal/follow"
 )
 
@@ -22,18 +23,35 @@ func (e *Engine) Carry(mv follow.Move) (func(follow.Result) error, error) {
 	}
 	var move []rule
 	all := e.Rules()
+	var still, there []Rule // 做完之后还在原处的；要带到新位置的（路径已经换成新的）
+	for _, r := range all {
+		if _, ok := mv.New(r.Path); !ok {
+			still = append(still, r)
+		}
+	}
 	for _, r := range all {
 		np, ok := mv.New(r.Path)
-		stay := !ok
-		if stay && r.Effect != "allow" {
-			np, ok = mv.NewFolded(r.Path)
-		}
 		if !ok || r.Effect == "allow" && !mv.Renamed() {
 			continue
 		}
-		move = append(move, rule{id: r.ID, old: r.Path, new: np, stay: stay, twin: slices.ContainsFunc(all, func(x Rule) bool {
-			return x.Path == np && x.Effect == r.Effect && x.SubjectKind == r.SubjectKind && x.SubjectID == r.SubjectID && sameActions(x, r)
-		})})
+		old := r.Path
+		r.Path = np
+		there = append(there, r)
+		move = append(move, rule{id: r.ID, old: old, new: np, twin: slices.ContainsFunc(still, func(x Rule) bool { return same(x, r) })})
+	}
+	// 新位置上已经有一样的，或者这一次已经带过去一条一样的，就不再复制：不然来回改名一次就多一条。
+	for _, r := range still {
+		np, ok := mv.NewFolded(r.Path)
+		if !ok || r.Effect == "allow" {
+			continue
+		}
+		old := r.Path
+		r.Path = np
+		if slices.ContainsFunc(slices.Concat(still, there), func(x Rule) bool { return same(x, r) }) {
+			continue
+		}
+		there = append(there, r)
+		move = append(move, rule{id: r.ID, old: old, new: np, stay: true})
 	}
 	if len(move) == 0 {
 		return nil, nil
@@ -90,6 +108,12 @@ func (e *Engine) Carry(mv follow.Move) (func(follow.Result) error, error) {
 			return nil
 		})
 	}, nil
+}
+
+// same 报告两条规则管的地方和内容是不是一样。拒绝规则只差大小写这类写法时管的是同一处（见 fold），允许规则要原样一样。
+func same(a, b Rule) bool {
+	at := a.Path == b.Path || a.Effect != "allow" && fold.Path(a.Path) == fold.Path(b.Path)
+	return at && a.Effect == b.Effect && a.SubjectKind == b.SubjectKind && a.SubjectID == b.SubjectID && sameActions(a, b)
 }
 
 func sameActions(a, b Rule) bool {

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/tsienwan/lumibox/internal/fold"
 	"github.com/tsienwan/lumibox/internal/follow"
 )
 
@@ -59,6 +60,11 @@ func (s *Store) Carry(mv follow.Move) (func(follow.Result) error, error) {
 	}
 	var to []carried
 	for np, m := range take {
+		if s.already(np, m.Password, mv) {
+			x := *m
+			x.Password = nil
+			m = &x
+		}
 		c := carried{path: np}
 		if there := s.m[np]; there != nil {
 			c.old = encode(*there)
@@ -116,6 +122,21 @@ func (s *Store) Carry(mv follow.Move) (func(follow.Result) error, error) {
 			return nil
 		})
 	}, nil
+}
+
+// already 报告新位置 p 上是不是已经要同一个密码，只是设在只差大小写这类写法的路径上，而且做完之后还在那里。
+// 是的话不用再带一份过去：不然来回改名一次就多一份，管理员在原来那一份上换了新密码，这里要的还是旧的。
+// 哈希带着随机的盐，一样就说明本来就是从那里复制来的。
+func (s *Store) already(p string, pwd *Field[string], mv follow.Move) bool {
+	if m := s.m[p]; pwd == nil || m != nil && m.Password != nil { // 正好写着 p 的有自己的密码时，要换成带过去的
+		return false
+	}
+	for _, m := range s.locks[fold.Path(p)] {
+		if _, moves := mv.New(m.Path); !moves {
+			return *m.Password == *pwd // 几个写法都有时生效的是第一个，见 lockOf
+		}
+	}
+	return false
 }
 
 // touches 报告有没有设置要跟着走。

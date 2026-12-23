@@ -312,8 +312,68 @@ func TestCarryFoldsCase(t *testing.T) {
 			t.Errorf("结果 %v：%s\n应为 %s", c.res, got, c.want)
 		}
 	}
+	// 改回去：新位置那里已经有只差大小写、内容一样的，不再添一条；写法不同、内容也不同的要带上。
+	settle, err := e.Carry(follow.Move{From: "/a/x", To: "/a/big"})
+	if err != nil || settle == nil {
+		t.Fatal(err)
+	}
+	if err := settle(follow.Done); err != nil {
+		t.Fatal(err)
+	}
+	if got := paths(); got != "allow /a/Big，deny /a/Big，deny /a/Big/Sub，deny /a/big/own" {
+		t.Errorf("改回去之后应该和原来一样：%s", got)
+	}
+	if _, err := e.SaveRule(Rule{SubjectKind: SubjectEveryone, Path: "/a/y", Effect: "deny", Actions: []Action{Read, List}}); err != nil {
+		t.Fatal(err)
+	}
+	if settle, err = e.Carry(follow.Move{From: "/a/y", To: "/a/big"}); err != nil || settle == nil || settle(follow.Done) != nil {
+		t.Fatal(err)
+	}
+	if got := paths(); got != "allow /a/Big，deny /a/Big，deny /a/Big/Sub，deny /a/big，deny /a/big/own" {
+		t.Errorf("限制的内容不一样，两条都要在：%s", got)
+	}
 	// 只是换个大小写写法：不用再复制一份。
 	if settle, err := e.Carry(follow.Move{From: "/a/BIG", To: "/a/bIG"}); err != nil || settle != nil {
 		t.Errorf("本来就管着新的写法，不该再动：%v", err)
+	}
+	// 几条只差大小写的规则带到同一处，只要一条。
+	if _, err := e.SaveRule(Rule{SubjectKind: SubjectEveryone, Path: "/a/BIG", Effect: "deny", Actions: []Action{Read}}); err != nil {
+		t.Fatal(err)
+	}
+	if settle, err = e.Carry(follow.Move{From: "/a/biG", To: "/a/z"}); err != nil || settle == nil || settle(follow.Done) != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(paths()+"，", "deny /a/z，"); got != 2 { // 内容有两种
+		t.Errorf("应该只带两条：%s", paths())
+	}
+}
+
+// 只改大小写、换到自己下面：新位置上那条自己也在动，不能算“已经有了”而把它去掉。
+func TestCarryOntoMoving(t *testing.T) {
+	for _, c := range []struct{ name, from, to, want string }{
+		{"只改大小写", "/a/Big", "/a/big", "/a/big，/a/big/Big"},
+		{"换到自己下面", "/a/Big", "/a/Big/Big", "/a/Big/Big，/a/Big/Big/Big"},
+	} {
+		e, _ := newEngine(t)
+		for _, p := range []string{"/a/Big", "/a/Big/Big"} {
+			if _, err := e.SaveRule(Rule{SubjectKind: SubjectEveryone, Path: p, Effect: "deny", Actions: []Action{Read}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		settle, err := e.Carry(follow.Move{From: c.from, To: c.to})
+		if err != nil || settle == nil {
+			t.Fatal(err)
+		}
+		if err := settle(follow.Done); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, r := range e.Rules() {
+			got = append(got, r.Path)
+		}
+		slices.Sort(got)
+		if strings.Join(got, "，") != c.want {
+			t.Errorf("%s：%v，应为 %s", c.name, got, c.want)
+		}
 	}
 }

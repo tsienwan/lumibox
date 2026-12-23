@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -584,5 +585,56 @@ func TestPasswordUnderMount(t *testing.T) {
 	g.wantLocked("bob", "/甲/锁", "opensesame")
 	if g.read("/甲/锁/a.txt") != "secret" {
 		t.Fatal("盖住的目录应该又露出来了")
+	}
+}
+
+// 规则、密码写的大小写和目录实际的不一样时，来回改名不能越改越多；改名途中照样管着，改回来之后换的新密码要算数。
+func TestRoundTripKeepsLimits(t *testing.T) {
+	g := newGW(t)
+	os.MkdirAll(filepath.Join(g.dir, "c"), 0o755)
+	g.storage("/云", "test-nocase", map[string]any{"root": filepath.Join(g.dir, "c")})
+	g.dirs("/云/照片", "/云/照片/private", "/云/照片/private/x", "/甲/Secret", "/甲/secret")
+	g.put("/云/照片/private", "a.txt", "X")
+	bob := g.user("bob", "/")
+	g.rule("/", "allow", access.List, access.Read)
+	g.rule("/云/照片/Private", "deny", access.Read)
+	g.rule("/云/照片/Private/X", "deny", access.Read)
+	g.rule("/甲/Secret", "deny", access.Read) // 分大小写的存储上是另一个目录
+	g.lock("/云/照片/Private", "old-pass-1")
+	state := func() string {
+		var out []string
+		for _, r := range g.acc.Rules() {
+			out = append(out, r.Effect+" "+r.Path)
+		}
+		for _, m := range g.metas.List() {
+			out = append(out, "密码 "+m.Path)
+		}
+		slices.Sort(out)
+		return strings.Join(out, "，")
+	}
+	before, admin := state(), g.login("admin")
+	for i := range 5 {
+		g.rename(admin, "/云/照片/private", "Open")
+		g.wantLocked("bob", "/云/照片/Open", "old-pass-1")
+		if g.acc.Decide(bob, "/云/照片/Open/a.txt", access.Read) == nil || g.acc.Decide(bob, "/云/照片/Open/x/a.txt", access.Read) == nil {
+			t.Fatal("改名之后规则也要管着")
+		}
+		g.rename(admin, "/云/照片/Open", "private")
+		g.rename(admin, "/甲/secret", "临时")
+		g.rename(admin, "/甲/临时", "secret")
+		if got := state(); got != before {
+			t.Fatalf("第 %d 个来回之后变成了：%s\n原来是：%s", i+1, got, before)
+		}
+	}
+
+	g.lock("/云/照片/Private", "new-pass-2")
+	c := g.login("bob")
+	for _, x := range []struct {
+		pwd  string
+		code int
+	}{{"old-pass-1", 403}, {"new-pass-2", 200}} {
+		if code, out := c.do("POST", "/api/v1/fs/unlock", map[string]string{"path": "/云/照片/private", "password": x.pwd}); code != x.code {
+			t.Errorf("输 %s 应该是 %d：%d %v", x.pwd, x.code, code, out)
+		}
 	}
 }
