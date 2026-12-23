@@ -179,16 +179,17 @@ func TestHashSlots(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	var wg sync.WaitGroup
-	for range maxQueued + cap(hashing) {
+	full := maxQueued + cap(signIn.turn)
+	for range full {
 		wg.Go(func() {
 			if ok, err := CheckPassword(ctx, h, "correct horse"); ok || !errors.Is(err, context.Canceled) {
 				t.Errorf("名额占满时应该一直等到取消：%v %v", ok, err)
 			}
 		})
 	}
-	for deadline := time.Now().Add(5 * time.Second); int(queued.Load()) < maxQueued+cap(hashing); time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(5 * time.Second); int(signIn.count.Load()) < full; time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatal("没排上队", queued.Load())
+			t.Fatal("没排上队", signIn.count.Load())
 		}
 	}
 	if _, err := CheckPassword(t.Context(), h, "correct horse"); err != ErrBusy {
@@ -202,8 +203,39 @@ func TestHashSlots(t *testing.T) {
 	if ok, err := CheckPassword(t.Context(), h, "correct horse"); !ok || err != nil {
 		t.Error("名额放出来之后应该能核对：", ok, err)
 	}
-	if queued.Load() != 0 {
-		t.Error("排队的个数没还回来：", queued.Load())
+	if signIn.count.Load() != 0 || len(signIn.turn) != 0 || len(hashing) != 0 {
+		t.Error("名额没还回来：", signIn.count.Load(), len(signIn.turn), len(hashing))
+	}
+}
+
+// 分享、目录的密码把自己那一组占满时，最多用掉一个名额，登录照常；反过来登录排满时，它们也不会多占。
+func TestLinkPasswordsQueueApart(t *testing.T) {
+	s := newSessionTest(t)
+	h, err := HashPassword("4321")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byLink.turn <- struct{}{} // 这一组正在算的那一个，一直没算完
+	hashing <- struct{}{}
+	byLink.count.Add(1)
+	defer func() { <-byLink.turn; <-hashing; byLink.count.Add(-1) }()
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer cancel()
+	for i := range maxQueued {
+		wg.Go(func() { s.TryPassword(ctx, fmt.Sprintf("2001:db8:0:%x::1", i), h, "4321") })
+	}
+	for deadline := time.Now().Add(5 * time.Second); int(byLink.count.Load()) < maxQueued+cap(byLink.turn); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("没排上队", byLink.count.Load())
+		}
+	}
+	if _, err := s.TryPassword(t.Context(), "2001:db8:1::1", h, "4321"); err != ErrBusy {
+		t.Error("这一组排满了应该直接报忙：", err)
+	}
+	if _, _, _, err := s.Login(t.Context(), "erin", "password1", "192.0.2.1", "", true); err != nil {
+		t.Error("不该影响登录：", err)
 	}
 }
 

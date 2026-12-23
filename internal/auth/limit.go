@@ -163,13 +163,13 @@ func (s *Service) countFail(f *failCount, ip string) (locked bool) {
 	return locked
 }
 
-// TryPassword 核对一个设在目录、分享或收文件链接上的密码，次数和登录一起限。hash 为空时总是不对。
+// TryPassword 核对一个设在目录、分享或收文件链接上的密码，次数和登录一起限，算哈希的名额另排一队（见 byLink）。hash 为空时总是不对。
 func (s *Service) TryPassword(ctx context.Context, ip, hash, pwd string) (bool, error) {
 	done, err := s.Attempt(ctx, ip)
 	if err != nil {
 		return false, err
 	}
-	ok, err := CheckPassword(ctx, hash, pwd)
+	ok, err := byLink.check(ctx, hash, pwd)
 	done(ok || err != nil)
 	return ok, err
 }

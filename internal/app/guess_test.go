@@ -9,9 +9,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/tsienwan/lumibox/internal/auth"
 	"github.com/tsienwan/lumibox/internal/gateway"
+	"github.com/tsienwan/lumibox/internal/share"
 )
 
 // from 以某个客户端地址发请求（经可信代理转来的）。
@@ -112,6 +114,47 @@ func TestProxyNotTrusted(t *testing.T) {
 		}
 		if b, a := hint(bob), hint(newClient(t, g.ts.URL)); b != nil || a != nil {
 			t.Errorf("只有管理员看得到：%v %v", b, a)
+		}
+	}
+}
+
+// 知道一个分享密码的人，用对的密码从很多地址一直发，次数不受限，也只能把分享这一组的名额占满，别人照常登录。
+func TestSharePasswordsLeaveRoomForLogin(t *testing.T) {
+	g := newGW(t, behindProxy)
+	g.put("/甲", "a.txt", "x")
+	pwd := "4321"
+	sh, err := g.shares.Create(g.admin.ID, share.Input{Paths: []string{"/甲/a.txt"}, Password: &pwd, AllowDownload: true}, auth.HashPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	stop, full := make(chan struct{}), make(chan struct{})
+	defer wg.Wait()
+	defer close(stop)
+	var once sync.Once
+	for i := range 50 {
+		wg.Go(func() {
+			c := newClient(t, g.ts.URL)
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if code, _ := c.from(fmt.Sprintf("2001:db8:5:%x::1", i%10), "POST", "/api/v1/s/"+sh.ID+"/unlock", map[string]string{"password": "4321"}); code == 429 {
+					once.Do(func() { close(full) })
+				}
+			}
+		})
+	}
+	select {
+	case <-full:
+	case <-time.After(20 * time.Second):
+		t.Fatal("没把名额占满")
+	}
+	for range 5 {
+		if code, msg := newClient(t, g.ts.URL).from("203.0.113.88", "POST", "/api/v1/auth/login", map[string]string{"name": "admin", "password": "password1"}); code != 200 {
+			t.Errorf("分享的密码占满了名额，别人就登录不了：%d %s", code, msg)
 		}
 	}
 }
