@@ -55,7 +55,7 @@ docker compose logs lumibox
 The log prints a one-time setup token (the line starting with `初始化令牌：`). Open the web page, enter the token and create the administrator. The token works once and expires when the service restarts — restart it to get a new one. Then add storage under **Storage**. If you installed Lumibox from the Hostower app catalog, its getting-started guide shows the token directly.
 
 - The compose file keeps data in the `lumibox-data` volume and only listens on `127.0.0.1:8650`. On a remote server, open an SSH tunnel first: `ssh -L 8650:127.0.0.1:8650 user@your-server`.
-- To serve a host directory, mount it into the container (for example `/srv/files:/mnt/files`) and add a **Local folder** storage at `/mnt/files`.
+- To serve a host directory, mount it into the container (for example `/srv/files:/mnt/files`) and add a **Local folder** storage at `/mnt/files`. You can also enter a folder directly below it that doesn't exist yet, such as `/mnt/files/movies`: Lumibox asks, then creates it. It won't create folders outside mounted locations, because data there is lost when the container is recreated.
 - The image contains only the statically linked program (no shell), runs as uid 65532, keeps data in `/data` and has a health check (`lumibox healthcheck`).
 
 ### Serve it over HTTPS

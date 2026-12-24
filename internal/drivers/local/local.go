@@ -13,6 +13,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/tsienwan/lumibox/internal/driver"
@@ -48,18 +49,40 @@ func (l *Local) Init(_ context.Context, env driver.Env) error {
 		return errors.New("目录必须是绝对路径")
 	}
 	st, err := os.Stat(l.cfg.Root)
-	if err != nil {
+	switch {
+	case errors.Is(err, fs.ErrNotExist): // 不在这里建，见 Prepare
+		return fmt.Errorf("目录不存在：%s。检查它所在的硬盘或挂进来的目录有没有挂上", l.cfg.Root)
+	case errors.Is(err, fs.ErrPermission):
+		return errNoAccess(l.cfg.Root)
+	case errors.Is(err, syscall.ENOTDIR):
+		return errors.New("这不是一个目录")
+	case err != nil:
 		return fmt.Errorf("打不开目录：%w", err)
 	}
 	if !st.IsDir() {
 		return errors.New("这不是一个目录")
 	}
 	r, err := os.OpenRoot(l.cfg.Root)
+	if errors.Is(err, fs.ErrPermission) {
+		return errNoAccess(l.cfg.Root)
+	}
 	if err != nil {
 		return fmt.Errorf("打不开目录：%w", err)
 	}
 	l.root = r
 	return nil
+}
+
+func errNoAccess(dir string) error {
+	return fmt.Errorf("没有权限打开目录：%s。让%s能读写它", dir, runner())
+}
+
+// runner 说明程序是用哪个用户运行的，好去改目录的权限。
+func runner() string {
+	if uid := os.Getuid(); uid >= 0 {
+		return fmt.Sprintf("运行 Lumibox 的用户（uid %d）", uid)
+	}
+	return "运行 Lumibox 的用户" // Windows 上没有 uid
 }
 
 func isWinAbs(p string) bool { return len(p) >= 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/') }

@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
@@ -217,12 +218,43 @@ func (s *Server) handleStorages(w http.ResponseWriter, _ *http.Request, _ *auth.
 	return writeJSON(w, list)
 }
 
+// storageInput 是新建、修改存储时提交的内容。
+type storageInput struct {
+	vfs.StorageInput
+	CreateDir bool `json:"create_dir"` // 管理员确认了：要用的本机目录还不存在时替他建好
+}
+
+// prepareStorage 在保存之前看存储要用的本机目录在不在（见 driver.Preparer）。old 是原来的存储，新建时为空。
+// 停用着的不挂载，不用看。
+func prepareStorage(in storageInput, old vfs.StorageView) error {
+	info, ok := driver.Lookup(cmp.Or(old.Driver, in.Driver))
+	if !ok || in.Disabled {
+		return nil
+	}
+	p, ok := info.New().(driver.Preparer)
+	if !ok {
+		return nil
+	}
+	err := p.Prepare(in.Config, old.Config, in.CreateDir)
+	var miss *driver.MissingDirError
+	switch {
+	case errors.As(err, &miss):
+		return &apiError{http.StatusConflict, "dir_missing", err.Error()}
+	case err != nil:
+		return badRequest(err.Error())
+	}
+	return nil
+}
+
 func (s *Server) handleCreateStorage(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
-	var in vfs.StorageInput
+	var in storageInput
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	v, err := s.FS.CreateStorage(r.Context(), in)
+	if err := prepareStorage(in, vfs.StorageView{}); err != nil {
+		return err
+	}
+	v, err := s.FS.CreateStorage(r.Context(), in.StorageInput)
 	if err != nil {
 		return badRequest(err.Error())
 	}
@@ -236,11 +268,20 @@ func (s *Server) handleUpdateStorage(w http.ResponseWriter, r *http.Request, _ *
 	if err != nil {
 		return err
 	}
-	var in vfs.StorageInput
+	var in storageInput
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	v, err := s.FS.UpdateStorage(r.Context(), id, in)
+	list, err := s.FS.ListStorages()
+	if err != nil {
+		return err
+	}
+	if i := slices.IndexFunc(list, func(v vfs.StorageView) bool { return v.ID == id }); i >= 0 {
+		if err := prepareStorage(in, list[i]); err != nil {
+			return err
+		}
+	}
+	v, err := s.FS.UpdateStorage(r.Context(), id, in.StorageInput)
 	if err != nil {
 		return badRequest(err.Error())
 	}

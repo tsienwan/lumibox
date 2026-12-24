@@ -191,6 +191,18 @@ type Mirrored interface {
 	Mirror(from, to string) [][2]string
 }
 
+// Preparer 由用之前可能要先在本机建目录的驱动实现。管理员新建存储、修改配置时，保存之前调用；
+// config 是提交上来的配置，old 是原来的（新建时为空）。目录还不存在、可以代建时返回 *MissingDirError，
+// 管理员确认之后再带着 create 调用一次。启动和重新加载时不调用：那时不在多半是硬盘没挂上，不能建一个空的顶上去。
+type Preparer interface {
+	Prepare(config, old map[string]any, create bool) error
+}
+
+// MissingDirError 表示目录还不存在，管理员确认之后可以代建。
+type MissingDirError struct{ Dir string }
+
+func (e *MissingDirError) Error() string { return "目录还不存在：" + e.Dir }
+
 // OSFile 由文件就在本机磁盘上的驱动实现：返回操作系统里的这个文件，用来认出从不同路径看到的同一个文件。
 type OSFile interface {
 	OSInfo(obj Ref) (fs.FileInfo, error)

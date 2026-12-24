@@ -3,14 +3,14 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown, CircleAlert, Copy, Dices, Eye, EyeOff, HardDrive, Lock, Pencil, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { IconPicker } from "../components/IconPicker";
 import { StorageIcon } from "../components/StorageIcon";
-import { api, type DriverInfo, type Field, type Group, type Quota, type Storage, type StorageInput, type UsageReport } from "../api";
+import { api, type ApiError, type DriverInfo, type Field, type Group, type Quota, type Storage, type StorageInput, type UsageReport } from "../api";
 import { UsageBars } from "../components/UsageBars";
 import { DirField } from "../components/DirField";
 import { NamedDirs } from "../components/NamedDirs";
 import { useT } from "../i18n";
 import { baseName, join, parentOf } from "../paths";
 import { recall, remember } from "../remember";
-import { CheckChip, Modal, Pills, SwitchRow, copyText, toast, toastErr } from "../components/ui";
+import { CheckChip, Confirm, Modal, Pills, SwitchRow, copyText, toast, toastErr } from "../components/ui";
 
 
 /** 选择存储类型时的分组和先后；服务器给的 category 不在这里的归到“其他”。 */
@@ -252,7 +252,8 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
   const toggleShown = (k: string, on?: boolean) => setShown((s) => { const n = new Set(s); (on ?? !n.has(k)) ? n.add(k) : n.delete(k); return n; });
   const genFields = driver.fields.filter((f) => f.generate);
 
-  const save = async () => {
+  const [missing, setMissing] = useState(""); // 目录还不存在：服务器的说明，等用户确认要不要新建
+  const save = async (createDir = false) => {
     setBusy(true);
     const config: Record<string, unknown> = {};
     for (const f of driver.fields) {
@@ -261,7 +262,7 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
       else config[f.name] = v;
     }
     const input: StorageInput = { mount_path: mount, driver: driver.slug, config, remark, icon, order: storage?.order ?? 0, cache_ttl: Number(ttl) || 0, disabled, groups: limited ? limit : [], quota,
-      proxy: proxy.trim(), proxy_user: proxyUser.trim(), proxy_password: proxyPass,
+      proxy: proxy.trim(), proxy_user: proxyUser.trim(), proxy_password: proxyPass, create_dir: createDir || undefined,
       // 和这类存储的默认一样时存成空：以后默认变了会跟着变。
       trash: trashKind !== "move" && trashKind !== "copy" ? storage?.trash ?? "" : trash === (trashKind === "move") ? "" : trash ? "on" : "off" };
     try {
@@ -270,7 +271,9 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
       if (s.status === "error") toast(t("已保存，但存储没有加载成功：{err}", { err: t(s.error ?? "") }), "err");
       else toast(t("已保存"));
       onSaved();
-    } catch (e) { toastErr(e); } finally { setBusy(false); }
+    } catch (e) {
+      if ((e as ApiError).code === "dir_missing") setMissing((e as ApiError).message); else toastErr(e);
+    } finally { setBusy(false); }
   };
 
   const input = (f: Field) => {
@@ -330,8 +333,12 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
           <span className="muted" style={{ fontSize: 12 }}>{disabled ? t("停用中：不挂载，文件不显示") : t("关掉后不挂载，设置会保留")}</span>
         </span>
       </label>
-      <button className="btn primary" disabled={busy || !mount.startsWith("/") || (limited && !limit.length)} onClick={save}>{t("保存")}</button>
+      <button className="btn primary" disabled={busy || !mount.startsWith("/") || (limited && !limit.length)} onClick={() => save()}>{t("保存")}</button>
     </>}>
+      {missing && <Confirm title={t("新建这个目录吗？")} action={t("新建并保存")} onClose={() => setMissing("")} onConfirm={() => save(true)}>
+        <p style={{ overflowWrap: "anywhere" }}>{missing}</p>
+        <div className="note warn"><TriangleAlert /><span>{t("它本来应该已经在的话，先别新建：检查路径有没有写错、硬盘或挂进来的目录有没有挂上。不然文件会写到别的地方。")}</span></div>
+      </Confirm>}
       <div className="form-grid">
         <h3 className="form-sec first">{t("基本信息")}</h3>
         <div className="field">

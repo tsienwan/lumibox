@@ -64,6 +64,8 @@ export type StorageInput = Omit<Storage, "id" | "secrets_set" | "status" | "erro
   quota?: Quota;
   /** 出口代理的密码：留空表示不修改。 */
   proxy_password?: string;
+  /** 本机目录还不存在时替他建好（先收到 dir_missing，用户确认了才带）。 */
+  create_dir?: boolean;
 };
 /** 存储的额度设置。0 表示不设。 */
 export interface Quota { show: boolean; capacity: number; class_a: number; class_b: number }
