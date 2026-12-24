@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,10 +16,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/tsienwan/lumibox/internal/access"
+	"github.com/tsienwan/lumibox/internal/auth"
 	"github.com/tsienwan/lumibox/internal/driver"
 	"github.com/tsienwan/lumibox/internal/flow"
 	"github.com/tsienwan/lumibox/internal/offline"
@@ -36,6 +39,7 @@ type OfflineParams struct {
 	Name    string `json:"name"`
 	Tool    string `json:"tool"`
 	Dst     string `json:"dst"`
+	Place   *Place `json:"place,omitempty"` // 按什么规则改名放好；没有时原样存到 Dst
 }
 
 // OfflineTools 按设置构造下载 src 用的工具，slug 为空时自动选。返回工具、本机临时目录、工具看到的临时目录。
@@ -60,9 +64,10 @@ type offlineCP struct {
 
 // offlineLayout 是放置计划：下完以后、存第一个文件之前定下来，存在任务里。之后都照它做，不再依赖下载工具还记不记得这个任务。
 type offlineLayout struct {
-	V     int          `json:"v"`
-	Dir   string       `json:"dir"` // 下好的文件在本机的哪个目录；空的表示那里已经没有了，要重新下载
-	Files []placedFile `json:"files"`
+	V      int          `json:"v"`
+	Dir    string       `json:"dir"`              // 下好的文件在本机的哪个目录；空的表示那里已经没有了，要重新下载
+	Placed bool         `json:"placed,omitempty"` // 要按规则改名的，To 定好了没有：得先看看目标目录里有什么
+	Files  []placedFile `json:"files"`
 }
 
 // placedFile 是计划里的一个文件：From 是在任务目录里的路径，To 是存到目标目录下的路径，都用“/”分隔。To 为空表示工具给的路径不合法。
@@ -91,6 +96,7 @@ func askTool(ctx context.Context, tool offline.Tool, handle string) (offline.Sta
 type offlineRun struct {
 	*Service
 	h     *task.Handle
+	u     *auth.User
 	p     OfflineParams
 	tools OfflineTools
 	tool  offline.Tool // 用到时才建（见 pick）
@@ -103,14 +109,14 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 	if err := h.Params(&r.p); err != nil {
 		return err
 	}
-	u, err := s.creator(h)
-	if err != nil {
+	var err error
+	if r.u, err = s.creator(h); err != nil {
 		return err
 	}
-	if err := s.Access.Decide(u, r.p.Dst, access.Offline); err != nil {
+	if err := s.Access.Decide(r.u, r.p.Dst, access.Offline); err != nil {
 		return err
 	}
-	if err := s.Access.Decide(u, r.p.Dst, access.Write); err != nil {
+	if err := s.Access.Decide(r.u, r.p.Dst, access.Write); err != nil {
 		return err
 	}
 	json.Unmarshal([]byte(h.Checkpoint()), &r.cp)
@@ -125,7 +131,7 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 	if r.lay.Dir != "" {
 		switch fi, err := os.Lstat(r.lay.Dir); {
 		case err == nil && fi.IsDir():
-			return r.store(ctx) // 下好的还在，不用再问下载工具
+			return r.put(ctx) // 下好的还在，不用再问下载工具
 		case err != nil && !errors.Is(err, fs.ErrNotExist):
 			return err
 		}
@@ -135,6 +141,16 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 	}
 	if err := r.download(ctx); err != nil {
 		return err
+	}
+	return r.put(ctx)
+}
+
+// put 把下好的文件存进网盘。
+func (r *offlineRun) put(ctx context.Context) error {
+	if r.p.Place != nil && !r.lay.Placed {
+		if err := r.place(ctx); err != nil {
+			return err
+		}
 	}
 	return r.store(ctx)
 }
@@ -294,7 +310,7 @@ func (r *offlineRun) download(ctx context.Context) error {
 	}
 }
 
-// downloaded 在下完以后定下放置计划。
+// downloaded 在下完以后记下有哪些文件。不用改名的，存到哪里也就定了。
 func (r *offlineRun) downloaded(localDir string, files []offline.File) error {
 	list := make([]placedFile, len(files))
 	for i, f := range files {
@@ -344,6 +360,81 @@ func (r *offlineRun) refill(list []placedFile) {
 	}
 	r.lay.Files = append(done, rest...)
 	r.cp.Sent, r.cp.Left, r.cp.Again = len(done), nil, nil
+	r.lay.Placed = false
+}
+
+// place 按提交时给的规则定下每个文件存成什么。定好就写进数据库，重启、重试都不会变。
+func (r *offlineRun) place(ctx context.Context) error {
+	dir, err := r.open()
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	files := make([]gotFile, len(r.lay.Files))
+	for i, f := range r.lay.Files {
+		files[i].path = f.From
+		if fi, err := dir.Stat(cmp.Or(f.From, ".")); err == nil && fi.Mode().IsRegular() {
+			files[i].size = fi.Size() // 工具报告的大小不一定对
+		}
+	}
+	to, err := arrange(files, r.p.Place, func(sub string) ([]string, error) { return r.taken(ctx, sub) })
+	if ctx.Err() != nil {
+		dir.Close()
+		return r.stopped(ctx, r.lay.Dir)
+	}
+	if err != nil {
+		r.forget(false)
+		r.save()
+		return fmt.Errorf("看不了目标目录里有什么，先没有存：%w。下好的还留着，点“重试”接着存，不用重新下载", err)
+	}
+	for i := r.cp.Sent; i < len(to); i++ { // 前面的是重新下载之前就存好的，不动
+		r.lay.Files[i].To = to[i]
+	}
+	r.lay.Placed = true
+	return r.saveLayout()
+}
+
+// taken 列出目标目录下的 sub 里已经有的名字；还没有这个目录时是空的。这个任务自己存进去的不算。
+func (r *offlineRun) taken(ctx context.Context, sub string) ([]string, error) {
+	p := path.Join(r.p.Dst, sub)
+	if r.FS.Bottom(p) == 0 { // 不是还没有这个目录，是整个存储都不在
+		return nil, errors.New("目标所在的存储停用了，或者已经删掉")
+	}
+	items, missing, err := r.FS.ListPartial(ctx, p, true)
+	if err = cmp.Or(err, missing); err != nil {
+		if errors.Is(err, driver.ErrNotFound) {
+			return nil, nil
+		}
+		if _, serr := r.FS.Stat(ctx, p); errors.Is(serr, driver.ErrNotFound) { // 有的存储列一个没有的目录时报别的错
+			return nil, nil
+		}
+		return nil, err
+	}
+	mine := map[string]bool{}
+	for _, f := range r.lay.Files[:min(r.cp.Sent, len(r.lay.Files))] {
+		mine[f.To] = true
+	}
+	var out []string
+	for _, it := range items {
+		if !mine[path.Join(sub, it.Name)] {
+			out = append(out, it.Name)
+		}
+	}
+	return out, nil
+}
+
+// open 打开任务目录。打不开时下好的留着；任务目录被换成了别的东西，里面就没有我们的了，清掉，重试时重新下载。
+func (r *offlineRun) open() (*os.Root, error) {
+	dir, err := offline.OpenDir(r.lay.Dir)
+	if err == nil {
+		return dir, nil
+	}
+	if fi, serr := os.Lstat(r.lay.Dir); serr == nil && !fi.IsDir() {
+		return nil, cmp.Or(r.drop(r.lay.Dir), err)
+	}
+	r.forget(false)
+	r.save()
+	return nil, err
 }
 
 // next 返回接下来要存第几个文件，都轮过了返回 -1。
@@ -360,13 +451,8 @@ func (r *offlineRun) next() int {
 // store 照放置计划把下好的文件存进网盘，每存一个记一次。
 func (r *offlineRun) store(ctx context.Context) error {
 	h := r.h
-	dir, err := offline.OpenDir(r.lay.Dir)
+	dir, err := r.open()
 	if err != nil {
-		if fi, serr := os.Lstat(r.lay.Dir); serr == nil && !fi.IsDir() { // 任务目录被换成了别的，里面没有我们的东西了
-			return errors.Join(err, r.drop(r.lay.Dir))
-		}
-		r.forget(false)
-		r.save()
 		return err
 	}
 	defer dir.Close()
@@ -379,8 +465,10 @@ func (r *offlineRun) store(ctx context.Context) error {
 		f := r.lay.Files[i]
 		if err := r.storeOne(ctx, dir, f); err == nil {
 			h.AddDone(1, 0)
-			top, _, _ := strings.Cut(f.To, "/")
-			h.SetResult(top) // 存进去的文件，或者装着它们的目录
+			if r.p.Place == nil || r.p.Place.Kind == placeItem { // 电影、剧集放在自己的文件夹（Dst）里，通知和“最近新增”写那个文件夹
+				top, _, _ := strings.Cut(f.To, "/")
+				h.SetResult(top) // 存进去的文件，或者装着它们的目录
+			}
 		} else if ctx.Err() != nil { // 是被打断的，不是这个文件存不进去
 			dir.Close()
 			return r.stopped(ctx, r.lay.Dir)
@@ -423,7 +511,11 @@ func (r *offlineRun) storeOne(ctx context.Context, dir *os.Root, f placedFile) e
 	if f.To == "" {
 		return errBadPath
 	}
-	return r.uploadLocal(ctx, dir, f.From, path.Join(r.p.Dst, path.Dir(f.To)), path.Base(f.To))
+	target := path.Join(r.p.Dst, f.To)
+	if err := r.checkTarget(r.u, target, false); err != nil { // 里面的目录可能另有规则
+		return err
+	}
+	return r.uploadLocal(ctx, dir, f.From, path.Dir(target), path.Base(target))
 }
 
 // worthKeeping 报告没存进去的 f 值不值得留着等重试：东西本身就不能存的、根本没下到的，再存一次也一样。
@@ -475,9 +567,30 @@ func (s *Service) uploadLocal(ctx context.Context, dir *os.Root, file, dstDir, n
 		return err
 	}
 	defer f.Close()
-	// 逐级建目录。
+	if err := s.mkdirAll(ctx, dstDir); err != nil {
+		return err
+	}
+	for try, n := 0, 0; ; try++ {
+		as, i, release := s.claim(ctx, dstDir, name, n)
+		_, err := s.FS.Put(ctx, dstDir, driver.Upload{Name: as, Size: fi.Size(), ModTime: fi.ModTime(), Reader: f})
+		release()
+		if !errors.Is(err, driver.ErrExists) || try == 2 {
+			return err
+		}
+		// 刚才还没有，存的时候却说已经有了（别处刚放进来的，或者存储不分大小写）：换个名字再存。
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		n = i + 1
+	}
+}
+
+// mkdirAll 逐级建目录。
+func (s *Service) mkdirAll(ctx context.Context, dir string) error {
+	s.making.Lock()
+	defer s.making.Unlock()
 	cur := "/"
-	for _, seg := range strings.Split(strings.Trim(dstDir, "/"), "/") {
+	for _, seg := range strings.Split(strings.Trim(dir, "/"), "/") {
 		if seg == "" {
 			continue
 		}
@@ -488,11 +601,52 @@ func (s *Service) uploadLocal(ctx context.Context, dir *os.Root, file, dstDir, n
 		}
 		cur = path.Join(cur, seg)
 	}
-	if _, err := s.FS.Stat(ctx, path.Join(dstDir, name)); err == nil {
-		name = s.freeName(ctx, dstDir, name)
+	return nil
+}
+
+// claims 记着离线下载正在往哪些路径存。存一个大文件要很久，这期间列目录看不到它：两个任务要存成同一个名字时，
+// 不记着就都以为没人用，后存完的会盖掉先存完的。
+type claims struct {
+	mu sync.Mutex
+	m  map[string]bool
+}
+
+func (c *claims) take(p string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.m[p] {
+		return false
 	}
-	_, err = s.FS.Put(ctx, dstDir, driver.Upload{Name: name, Size: fi.Size(), ModTime: fi.ModTime(), Reader: f})
-	return err
+	if c.m == nil {
+		c.m = map[string]bool{}
+	}
+	c.m[p] = true
+	return true
+}
+
+func (c *claims) free(p string) {
+	c.mu.Lock()
+	delete(c.m, p)
+	c.mu.Unlock()
+}
+
+// claim 从第 n 个编号起（0 是原名）在目录里找一个没人用的名字，占住它，存完要 release。返回用的是第几个编号。
+func (s *Service) claim(ctx context.Context, dir, name string, n int) (as string, i int, release func()) {
+	for i = n; i < n+1000; i++ {
+		if as = name; i > 0 {
+			as = Numbered(name, i)
+		}
+		p := path.Join(dir, as)
+		key := strings.ToLower(p) // 有的存储不分大小写
+		if !s.claims.take(key) {
+			continue
+		}
+		if _, err := s.FS.Stat(ctx, p); err != nil { // 没有，或者看不了：看不了的存的时候会报错
+			return as, i, func() { s.claims.free(key) }
+		}
+		s.claims.free(key)
+	}
+	return as, i, func() {}
 }
 
 // DecodeConfig 把保存的 JSON 配置解析成工具的配置结构体（值类型）。

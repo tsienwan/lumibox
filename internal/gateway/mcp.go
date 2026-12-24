@@ -717,7 +717,7 @@ var mcpTools = map[string]mcpTool{
 				return nil, errors.New("一次 1～20 个链接")
 			}
 			note(r).Targets, note(r).N, note(r).Detail = []string{dst}, len(a.URLs), sourcesOf(a.URLs)
-			ids, err := s.submitOffline(c.User, a.URLs, dst, a.Tool)
+			ids, err := s.submitOffline(c.User, a.URLs, dst, a.Tool, nil)
 			if err != nil {
 				return nil, err
 			}

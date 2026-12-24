@@ -21,6 +21,7 @@ func (s *Server) handleTokenInfo(w http.ResponseWriter, _ *http.Request, u *auth
 		"read_only": u.Limit.ReadOnly,
 		// 能力：调用方先看这里再用新参数，旧版没有这一项。
 		"rename_inside": 1, // /fs/batch-rename 认 inside
+		"offline_place": 1, // 离线下载认 place。一个下载工具都没启用时也写：看工具列表会误当成旧版
 	})
 }
 

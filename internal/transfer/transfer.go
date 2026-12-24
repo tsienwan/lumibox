@@ -11,6 +11,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/tsienwan/lumibox/internal/access"
@@ -62,6 +63,9 @@ type Service struct {
 	FS     *vfs.Manager
 	Access *access.Engine
 	Users  *auth.Service
+
+	making sync.Mutex // 离线下载建目录时拿着：有的网盘允许同名，两个任务一起建会建出两个
+	claims claims
 }
 
 // Register 把执行器注册到任务管理器。

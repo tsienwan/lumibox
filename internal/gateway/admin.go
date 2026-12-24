@@ -594,8 +594,21 @@ func (s *Server) canOffline(slug string, src offline.Source) error {
 	return nil
 }
 
+// checkPlace 核对命名规则。名字首尾的空格直接去掉。
+func checkPlace(p *transfer.Place) error {
+	if p == nil {
+		return nil
+	}
+	p.Name, p.Label = strings.TrimSpace(p.Name), strings.TrimSpace(p.Label)
+	if err := p.Check(); err != nil {
+		return badRequest(err.Error())
+	}
+	return nil
+}
+
 // submitOffline 提交一批链接，每个一个任务。先全部看一遍，有一个不行就都不提交，免得改好重发时重复下载。
-func (s *Server) submitOffline(u *auth.User, urls []string, dst, tool string) ([]int64, error) {
+// place 是命名规则（见 transfer.Place），只能用在单独一个链接上，没有时原样存。
+func (s *Server) submitOffline(u *auth.User, urls []string, dst, tool string, place *transfer.Place) ([]int64, error) {
 	list := []string{}
 	for _, raw := range urls {
 		raw = strings.TrimSpace(raw)
@@ -611,13 +624,22 @@ func (s *Server) submitOffline(u *auth.User, urls []string, dst, tool string) ([
 		}
 		list = append(list, raw)
 	}
+	if err := checkPlace(place); err != nil {
+		return nil, err
+	}
+	if place != nil && len(list) != 1 {
+		return nil, badRequest("带命名规则（place）时一次只能加一个链接")
+	}
 	ids := []int64{}
 	for _, raw := range list {
 		title := raw
 		if len([]rune(title)) > 80 {
 			title = string([]rune(title)[:80]) + "…"
 		}
-		id, err := s.Tasks.Submit(transfer.KindOffline, u.ID, "离线下载 "+title, transfer.OfflineParams{V: 1, URL: raw, Tool: tool, Dst: dst})
+		if place != nil {
+			title = place.Name
+		}
+		id, err := s.Tasks.Submit(transfer.KindOffline, u.ID, "离线下载 "+title, transfer.OfflineParams{V: 1, URL: raw, Tool: tool, Dst: dst, Place: place})
 		if err != nil {
 			return nil, err
 		}
@@ -639,9 +661,10 @@ func (s *Server) handleOfflineTools(w http.ResponseWriter, _ *http.Request, _ *a
 
 func (s *Server) handleOffline(w http.ResponseWriter, r *http.Request, u *auth.User) error {
 	var in struct {
-		URLs []string `json:"urls"`
-		Dst  string   `json:"dst"`
-		Tool string   `json:"tool"`
+		URLs  []string        `json:"urls"`
+		Dst   string          `json:"dst"`
+		Tool  string          `json:"tool"`
+		Place *transfer.Place `json:"place"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		return err
@@ -657,7 +680,7 @@ func (s *Server) handleOffline(w http.ResponseWriter, r *http.Request, u *auth.U
 		return badRequest("一次最多添加 100 个链接")
 	}
 	note(r).Targets, note(r).N, note(r).Detail = []string{dst}, len(in.URLs), sourcesOf(in.URLs)
-	ids, err := s.submitOffline(u, in.URLs, dst, in.Tool)
+	ids, err := s.submitOffline(u, in.URLs, dst, in.Tool, in.Place)
 	if err != nil {
 		return err
 	}
@@ -680,12 +703,27 @@ func (s *Server) handleOfflineTorrent(w http.ResponseWriter, r *http.Request, u 
 	if len(body) > 8<<20 || len(body) == 0 || body[0] != 'd' {
 		return badRequest("这不是一个种子文件")
 	}
+	var place *transfer.Place
+	if raw := q.Get("place"); raw != "" {
+		dec := json.NewDecoder(strings.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&place) != nil || dec.More() {
+			return badRequest("命名规则（place）的格式不对")
+		}
+	}
+	if err := checkPlace(place); err != nil {
+		return err
+	}
 	name := q.Get("name")
+	title := name
+	if place != nil {
+		title = place.Name
+	}
 	if err := s.canOffline(q.Get("tool"), offline.Source{Torrent: body}); err != nil {
 		return err
 	}
 	note(r).Targets, note(r).Detail = []string{dst}, name
-	id, err := s.Tasks.Submit(transfer.KindOffline, u.ID, "离线下载 "+name, transfer.OfflineParams{V: 1, Torrent: body, Name: name, Tool: q.Get("tool"), Dst: dst})
+	id, err := s.Tasks.Submit(transfer.KindOffline, u.ID, "离线下载 "+title, transfer.OfflineParams{V: 1, Torrent: body, Name: name, Tool: q.Get("tool"), Dst: dst, Place: place})
 	if err != nil {
 		return err
 	}

@@ -111,7 +111,7 @@ func TestOfflineResumesFromLayout(t *testing.T) {
 	tmp, tools := offlineDir(t, e, tool)
 	dir := filepath.Join(tmp, "task-1")
 	res, err := e.db.Exec(`INSERT INTO tasks(kind, state, creator_id, title, params, checkpoint, layout, done_items, created_at)
-		VALUES (?, ?, ?, '', '{"v":1,"url":"magnet:?xt=urn:btih:x","dst":"/甲"}', '{"tool":"qbittorrent","handle":"1","sent":1}', json_object('v', 1, 'dir', ?, 'placed', json('true'),
+		VALUES (?, ?, ?, '', '{"v":1,"url":"magnet:?xt=urn:btih:x","dst":"/甲","place":{"kind":"movie","name":"别的"}}', '{"tool":"qbittorrent","handle":"1","sent":1}', json_object('v', 1, 'dir', ?, 'placed', json('true'),
 		'files', json('[{"from":"一.txt","to":"甲.txt"},{"from":"二.txt","to":"乙.txt"},{"from":"三.txt","to":"丙.txt"}]')), 1, 1)`,
 		transfer.KindOffline, task.Waiting, e.admin.ID, dir)
 	noErr(t, err, os.MkdirAll(dir, 0o755))

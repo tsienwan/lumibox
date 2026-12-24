@@ -31,7 +31,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/token` | **令牌**。→ `{user:{id,name,role}, paths, read_only, rename_inside}`：令牌属于谁、限定在哪些目录、是不是只读。`rename_inside` 为 1 表示 `/fs/batch-rename` 认 `inside`，旧版没有这一项 |
+| GET | `/token` | **令牌**。→ `{user:{id,name,role}, paths, read_only, rename_inside, offline_place}`：令牌属于谁、限定在哪些目录、是不是只读。`rename_inside` 为 1 表示 `/fs/batch-rename` 认 `inside`，`offline_place` 为 1 表示离线下载认 `place`；旧版没有这两项 |
 
 ## 启动和登录
 
@@ -138,9 +138,31 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | POST | `/fs/duplicates` | 登录用户。找重复文件：`{path, read}` → `{task}`。`read` 为真时，没有能比较的校验值的文件也从存储里读出来比 |
 | GET | `/fs/duplicates?path=` | 登录用户。上次的结果：`{report, task}`，没有结果时 `report` 为 null。`report`：`{path, at, indexed, skipped, failed, read, unsure, unsure_size, more, groups:[{size, files:[{path,mtime,delete?}]}]}`；`unsure` 是大小和别的一样、但没有能比较的校验值的文件数，`unsure_size` 是全读一遍最多要读多少，`more` 是没列出来的组数 |
 | POST | `/fs/duplicates/remove` | 登录用户。删除结果里多余的文件：`{path, paths, permanent?}`，返回和 `/fs/remove` 一样。每一组至少要留一个；要留下的那一份不在了，或者要删的在查找之后改过的，不删并记在 `failed` 里 |
-| POST | `/fs/offline` | **令牌**。`{urls:[…], dst, tool}` → `{tasks:[id]}`（磁力链、http(s) 地址）。`tool` 是下载工具的 `slug`，照它的来；留空时按链接自动选：先用默认的，它下不了这种链接就换成另一个启用了的，都不行时返回 400，说明要启用什么。以 `.torrent` 结尾的地址 BT 工具也能下；种子的地址不是这样结尾时要指明 `tool`，不然当成普通网址。有一个链接不行就都不提交 |
-| PUT | `/fs/offline/torrent?dst=&tool=&name=` | **令牌**。请求体是 .torrent 文件 → `{task}`。`tool` 留空时同样自动选 |
+| POST | `/fs/offline` | **令牌**。`{urls:[…], dst, tool, place?}` → `{tasks:[id]}`（磁力链、http(s) 地址）。`tool` 是下载工具的 `slug`，照它的来；留空时按链接自动选：先用默认的，它下不了这种链接就换成另一个启用了的，都不行时返回 400，说明要启用什么。以 `.torrent` 结尾的地址 BT 工具也能下；种子的地址不是这样结尾时要指明 `tool`，不然当成普通网址。有一个链接不行就都不提交。`place` 是命名规则，见下面，带上它时一次只能有一个链接 |
+| PUT | `/fs/offline/torrent?dst=&tool=&name=&place=` | **令牌**。请求体是 .torrent 文件 → `{task}`。`tool` 留空时同样自动选；`place` 是编码后的 JSON，内容和上面一样 |
 | GET | `/fs/offline/tools` | **令牌**。启用了的离线下载工具 `[{slug,name,default}]` |
+
+**离线下载的命名规则 `place`**：不带时原样存进 `dst`。带上时，`dst` 写作品自己的文件夹（例如 `/影视/雾港来信 (2021)`，没有会自动建），下完存进去时直接是标准的名字：
+
+```json
+{"urls": ["magnet:?xt=urn:btih:…"], "dst": "/影视/群星渡口 (2023)",
+ "place": {"kind": "series", "name": "群星渡口", "season": 1, "label": "2160p"}}
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| `kind` | `movie` 电影，`series` 剧集，`item` 其他 |
+| `name` | 电影写“片名 (年份)”，剧集写片名，其他写想叫的名字。不能带斜杠，最多 200 字节 |
+| `season`、`season_to` | 只用在剧集上，0 到 99（0 是特别篇）。只写 `season` 就是这一季；两个都写是多季包，每个文件看它自己写的季，没写的保持原名；都不写时也这样 |
+| `episode`、`episode_to` | 只用在剧集上，0 到 9999，里面只有一个视频时才用；`episode_to` 是双集的后一集。不写就从文件名里认 |
+| `label` | 清晰度，例如 `2160p`，和已有的撞名时加在名字后面。不写就从文件名里认 |
+
+- `movie`：最大的视频叫 `片名 (年份).mkv`。有两个差不多大的（上下集、装着两部）说不准，都保持原名。
+- `series`：认得出第几集的叫 `Season 01/片名 S01E02.mkv`，双集是 `S01E01-E02`；认不出的、番外和特辑保持原名。
+- `item`：单个文件改叫这个名字，几个文件放进这个名字的文件夹。
+- 电影和剧集：种子最外面那层文件夹去掉；同名的字幕、外挂音轨跟着视频改；小的花絮、样片放进 `Other/`；其余文件保持原名。原盘（`BDMV`、`VIDEO_TS`）里一个都不改。
+- 已经有同一部、同一集时存成 `片名 (年份) - 2160p.mkv`，还重名就再加 ` (2)`，不覆盖、不跳过。
+- 写得不对时返回 400，一个任务都不建。任务的标题是 `离线下载 <name>`。
 
 ## 下载
 
