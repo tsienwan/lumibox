@@ -47,11 +47,11 @@ type MCPTokenInput struct {
 	ExpiresAt     int64    `json:"expires_at"` // 0 表示不过期
 }
 
-// MCPTokenUpdate 是修改 MCP 令牌的参数：整份替换，只有 ExpiresAt 为空时保持原来的有效期。
+// MCPTokenUpdate 是修改 MCP 令牌的参数：整份替换，只有 ExpiresAt 为空时保持原来的有效期。ReadOnly 必填（见 ErrNoReadOnly）。
 type MCPTokenUpdate struct {
 	Name          string   `json:"name"`
 	Paths         []string `json:"paths"`
-	ReadOnly      bool     `json:"read_only"`
+	ReadOnly      *bool    `json:"read_only"`
 	AllowSettings bool     `json:"allow_settings"`
 	ExpiresAt     *int64   `json:"expires_at"` // 0 表示不过期
 }
@@ -132,8 +132,11 @@ func (s *Service) UpdateMCPToken(u *User, id int64, in MCPTokenUpdate) (old, now
 	if now.Name, now.Paths, err = checkMCPToken(in.Name, in.Paths, exp); err != nil {
 		return old, now, err
 	}
+	if in.ReadOnly == nil {
+		return old, now, ErrNoReadOnly
+	}
 	now.Paths = keepScopes(u, old.Paths, now.Paths)
-	now.ReadOnly, now.AllowSettings = in.ReadOnly, in.AllowSettings && !in.ReadOnly
+	now.ReadOnly, now.AllowSettings = *in.ReadOnly, in.AllowSettings && !*in.ReadOnly
 	res, err := s.db.Exec(`UPDATE mcp_tokens SET name = ?, read_only = ?, paths = ?, allow_settings = ?, expires_at = ? WHERE id = ? AND user_id = ?`,
 		now.Name, b2i(now.ReadOnly), EncodeScopes(now.Paths), b2i(now.AllowSettings), now.ExpiresAt, id, u.ID)
 	if err != nil {

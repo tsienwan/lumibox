@@ -293,6 +293,16 @@ type AppCredential struct {
 // ErrNoAppPassword 表示没有这个应用密码，或者它是别人的。
 var ErrNoAppPassword = errors.New("应用密码不存在")
 
+// ErrNoReadOnly 表示修改时没写明是不是只读。漏填不能当成“不是只读”，那样会把只读的悄悄放开。
+var ErrNoReadOnly = errors.New("要写明是不是只读（read_only）")
+
+// AppPasswordUpdate 是修改应用密码的参数：整份替换，每一项都要填。
+type AppPasswordUpdate struct {
+	Name     string   `json:"name"`
+	Paths    []string `json:"paths"`
+	ReadOnly *bool    `json:"read_only"`
+}
+
 // checkCredential 核对应用密码、API 令牌的名字和能访问的目录（全局路径），返回整理好的：新建和修改都用它。
 func checkCredential(name string, paths []string) (string, []string, error) {
 	name = strings.TrimSpace(name)
@@ -352,7 +362,7 @@ func (s *Service) ListAppPasswords(uid int64) ([]AppPassword, error) {
 
 // UpdateAppPassword 改 u 自己的一个应用密码，返回改之前和改之后的样子。密码本身不变；每个请求都重新查库，所以马上生效。
 // 没有动目录时，存着的目录原样留着（见 keepScopes）。
-func (s *Service) UpdateAppPassword(u *User, id int64, name string, paths []string, readOnly bool) (old, now AppPassword, err error) {
+func (s *Service) UpdateAppPassword(u *User, id int64, in AppPasswordUpdate) (old, now AppPassword, err error) {
 	list, err := s.ListAppPasswords(u.ID)
 	if err != nil {
 		return old, now, err
@@ -362,12 +372,15 @@ func (s *Service) UpdateAppPassword(u *User, id int64, name string, paths []stri
 		return old, now, ErrNoAppPassword
 	}
 	old, now = list[i], list[i]
-	if now.Name, now.Paths, err = checkCredential(name, paths); err != nil {
+	if now.Name, now.Paths, err = checkCredential(in.Name, in.Paths); err != nil {
 		return old, now, err
 	}
-	now.Paths, now.ReadOnly = keepScopes(u, old.Paths, now.Paths), readOnly
+	if in.ReadOnly == nil {
+		return old, now, ErrNoReadOnly
+	}
+	now.Paths, now.ReadOnly = keepScopes(u, old.Paths, now.Paths), *in.ReadOnly
 	res, err := s.db.Exec(`UPDATE app_passwords SET name = ?, read_only = ?, paths = ? WHERE id = ? AND user_id = ?`,
-		now.Name, b2i(readOnly), EncodeScopes(now.Paths), id, u.ID)
+		now.Name, b2i(now.ReadOnly), EncodeScopes(now.Paths), id, u.ID)
 	if err != nil {
 		return old, now, err
 	}

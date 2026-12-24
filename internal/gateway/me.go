@@ -349,19 +349,14 @@ func (s *Server) handleAppPasswordUpdate(w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		return err
 	}
-	var in struct {
-		Name     string   `json:"name"`
-		Paths    []string `json:"paths"`
-		ReadOnly bool     `json:"read_only"`
-	}
+	var in auth.AppPasswordUpdate
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	g, err := newScopes(u, in.Paths)
-	if err != nil {
+	if in.Paths, err = newScopes(u, in.Paths); err != nil {
 		return err
 	}
-	old, now, err := s.Auth.UpdateAppPassword(u, id, in.Name, g, in.ReadOnly)
+	old, now, err := s.Auth.UpdateAppPassword(u, id, in)
 	if errors.Is(err, auth.ErrNoAppPassword) {
 		return err
 	}

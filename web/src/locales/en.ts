@@ -499,6 +499,7 @@ export default {
   "至少要选一个目录": "Choose at least one folder",
   "目录要以 / 开头：{file}": "Folders must start with /: {file}",
   "没有能访问的目录": "No folder it can access",
+  "要写明是不是只读（read_only）": "Say whether it's read-only (read_only)",
   "要能访问全部目录，请选上面的“全部目录”。": "To allow every folder, choose “All folders” above.",
   "路径要以 / 开头，不能包含 ..": "The path must start with / and can't contain ..",
   "1 小时": "1 hour",

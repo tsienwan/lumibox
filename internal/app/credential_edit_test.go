@@ -115,13 +115,13 @@ func TestEditAPIToken(t *testing.T) {
 	}
 
 	// 令牌自己不能改令牌；别人的、不存在的都是 404，而且没被动过。
-	if code, out := g.bearer(tok, "PUT", at, `{"name":"x","paths":["/"]}`); code != 403 || !strings.Contains(out, "token_not_allowed") {
+	if code, out := g.bearer(tok, "PUT", at, `{"name":"x","paths":["/"],"read_only":false}`); code != 403 || !strings.Contains(out, "token_not_allowed") {
 		t.Fatalf("API 令牌不能改令牌：%d %s", code, out)
 	}
 	g.user("bob", "/甲")
 	bob := g.login("bob")
 	for _, p := range []string{at, "/api/v1/me/mcp-tokens/9999"} {
-		if code, out := bob.do("PUT", p, map[string]any{"name": "x", "paths": []string{"/"}}); code != 404 || errCode(out) != "not_found" {
+		if code, out := bob.do("PUT", p, map[string]any{"name": "x", "paths": []string{"/"}, "read_only": false}); code != 404 || errCode(out) != "not_found" {
 			t.Fatalf("%s 不是自己的，该回 404：%d %v", p, code, out)
 		}
 	}
@@ -130,7 +130,7 @@ func TestEditAPIToken(t *testing.T) {
 	}
 	// 普通用户改不出设置权限；目录按他看到的路径算，出不了自己的根目录。
 	mine, _ := must(bob, "POST", "/api/v1/me/mcp-tokens", map[string]any{"name": "鲍勃", "paths": []string{"/"}})
-	if now, _ := must(bob, "PUT", credURL("mcp-tokens", mine), map[string]any{"name": "鲍勃", "paths": []string{"/一"}, "allow_settings": true}); now["allow_settings"] != false || fmt.Sprint(now["paths"]) != "[/一]" {
+	if now, _ := must(bob, "PUT", credURL("mcp-tokens", mine), map[string]any{"name": "鲍勃", "paths": []string{"/一"}, "read_only": false, "allow_settings": true}); now["allow_settings"] != false || fmt.Sprint(now["paths"]) != "[/一]" {
 		t.Fatalf("普通用户的令牌不能有设置权限：%v", now)
 	}
 	bobs, _ := g.auth.UserByName("bob")
@@ -148,6 +148,7 @@ func TestEditAPIToken(t *testing.T) {
 		"没给目录": {"name": "x"}, "目录不以斜杠开头": {"name": "x", "paths": []string{"甲"}}, "目录太多": {"name": "x", "paths": many},
 		"有效期已经过了": {"name": "x", "paths": []string{"/"}, "expires_at": time.Now().Unix() - 60}, "多出来的字段": {"name": "x", "paths": []string{"/"}, "token": "x"},
 	} {
+		b["read_only"] = false // 这里只看各自说的那一项；漏填只读见 TestEditNeedsReadOnly
 		if code, out := admin.do("PUT", at, b); code != 400 {
 			t.Errorf("%s应该被拒绝：%d %v", name, code, out)
 		}
@@ -187,7 +188,7 @@ func TestRenewAPIToken(t *testing.T) {
 	works := func() bool { code, _ := g.bearer(tok, "GET", "/api/v1/token", ""); return code == 200 }
 	put := func(name string, exp any) float64 {
 		t.Helper()
-		b := map[string]any{"name": name, "paths": []string{"/"}}
+		b := map[string]any{"name": name, "paths": []string{"/"}, "read_only": false}
 		if exp != nil {
 			b["expires_at"] = exp
 		}
@@ -212,7 +213,7 @@ func TestRenewAPIToken(t *testing.T) {
 		t.Fatalf("应该能改成不过期：%v", got)
 	}
 	must(admin, "DELETE", at, nil)
-	if code, _ := admin.do("PUT", at, map[string]any{"name": "x", "paths": []string{"/"}}); code != 404 || works() {
+	if code, _ := admin.do("PUT", at, map[string]any{"name": "x", "paths": []string{"/"}, "read_only": false}); code != 404 || works() {
 		t.Fatalf("吊销了的不能靠修改救回来：%d", code)
 	}
 }
@@ -251,18 +252,37 @@ func TestEditAppPassword(t *testing.T) {
 	}
 
 	g.user("bob", "/")
-	if code, _ := g.login("bob").do("PUT", at, map[string]any{"name": "x", "paths": []string{"/"}}); code != 404 {
+	if code, _ := g.login("bob").do("PUT", at, map[string]any{"name": "x", "paths": []string{"/"}, "read_only": false}); code != 404 {
 		t.Fatalf("别人的应用密码不能改：%d", code)
 	}
-	if code, _ := admin.do("PUT", at, map[string]any{"name": "x"}); code != 400 {
+	if code, _ := admin.do("PUT", at, map[string]any{"name": "x", "read_only": true}); code != 400 {
 		t.Fatalf("目录漏填不能当成全部目录：%d", code)
 	}
 	g.db.Exec(`UPDATE sessions SET verified_at = verified_at - 3600`)
-	if code, out := admin.do("PUT", at, map[string]any{"name": "平板", "paths": []string{"/"}}); code != 403 || errCode(out) != "reauth_required" {
+	if code, out := admin.do("PUT", at, map[string]any{"name": "平板", "paths": []string{"/"}, "read_only": false}); code != 403 || errCode(out) != "reauth_required" {
 		t.Fatalf("放宽权限应该先验证身份：%d %v", code, out)
 	}
 	if dav("PROPFIND", "/乙")/100 != 4 {
 		t.Fatal("没验证身份时不能放宽")
+	}
+}
+
+// 修改时漏了 read_only 要报错：当成“不是只读”的话，只想改个名字的脚本就把只读的放开了。
+func TestEditNeedsReadOnly(t *testing.T) {
+	g := newGW(t)
+	admin := g.login("admin")
+	for _, kind := range []string{"mcp-tokens", "app-passwords"} {
+		item, _ := must(admin, "POST", "/api/v1/me/"+kind, map[string]any{"name": "只看看", "paths": []string{"/甲"}, "read_only": true})
+		at := credURL(kind, item)
+		for _, body := range []string{`{"name":"新名字","paths":["/甲"]}`, `{"name":"新名字","paths":["/甲"],"read_only":null}`} {
+			code, out := admin.do("PUT", at, body)
+			if msg := fmt.Sprint(out["error"]); code != 400 || !strings.Contains(msg, "read_only") {
+				t.Errorf("%s %s 应该被拒绝，并说明漏了什么：%d %v", kind, body, code, out)
+			}
+		}
+		if now, _ := must(admin, "PUT", at, map[string]any{"name": "新名字", "paths": []string{"/甲"}, "read_only": true}); now["name"] != "新名字" || now["read_only"] != true {
+			t.Errorf("%s 写明了应该能改：%v", kind, now)
+		}
 	}
 }
 
@@ -395,9 +415,9 @@ func TestEditCredentialIsLogged(t *testing.T) {
 	tk, o1 := must(admin, "POST", "/api/v1/me/mcp-tokens", map[string]any{"name": "脚本", "paths": []string{"/甲"}, "read_only": true})
 	ap, o2 := must(admin, "POST", "/api/v1/me/app-passwords", map[string]any{"name": "手机", "paths": []string{"/"}})
 	exp := time.Now().Unix() + 3600
-	must(admin, "PUT", credURL("mcp-tokens", tk), map[string]any{"name": "新脚本", "paths": []string{"/"}, "allow_settings": true, "expires_at": exp})
-	must(admin, "PUT", credURL("mcp-tokens", tk), map[string]any{"name": "新脚本", "paths": []string{"/"}, "allow_settings": true})
-	must(admin, "PUT", credURL("app-passwords", ap), map[string]any{"name": "手机", "paths": []string{"/甲", "/乙"}})
+	must(admin, "PUT", credURL("mcp-tokens", tk), map[string]any{"name": "新脚本", "paths": []string{"/"}, "read_only": false, "allow_settings": true, "expires_at": exp})
+	must(admin, "PUT", credURL("mcp-tokens", tk), map[string]any{"name": "新脚本", "paths": []string{"/"}, "read_only": false, "allow_settings": true})
+	must(admin, "PUT", credURL("app-passwords", ap), map[string]any{"name": "手机", "paths": []string{"/甲", "/乙"}, "read_only": false})
 	rows := g.activity(admin, "?group=auth")
 	if len(rows) != 5 { // 登录、两次新建、两次修改
 		t.Fatalf("没有改动的那次不该记：%+v", rows)
