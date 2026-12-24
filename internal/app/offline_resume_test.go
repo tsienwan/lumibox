@@ -96,6 +96,15 @@ func saved(t *testing.T, e *env) []string {
 	return out
 }
 
+func noErr(t *testing.T, errs ...error) {
+	t.Helper()
+	for _, err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
 	for range 200 {

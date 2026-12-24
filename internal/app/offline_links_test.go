@@ -52,15 +52,6 @@ func plantedDownload(t *testing.T, e *env, tool *plantTool) *task.Task {
 	return e.wait(id)
 }
 
-func noErr(t *testing.T, errs ...error) {
-	t.Helper()
-	for _, err := range errs {
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
 // 外部工具能在下载目录里放任何东西，带符号链接的种子也会在里面建链接。指到任务目录外面的不能跟着走，
 // 不然数据库和主密钥就被传进网盘了；命名管道、目录也不能当成文件来传。
 func TestOfflineKeepsInsideTaskDir(t *testing.T) {
