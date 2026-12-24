@@ -104,7 +104,10 @@ func (s *Service) UserByName(name string) (*User, error) {
 	return s.UserByID(id)
 }
 
-var errNoUser = errors.New("没有这个用户")
+var (
+	errNoUser  = errors.New("没有这个用户")
+	errNoGroup = errors.New("组不存在")
+)
 
 // UserByID 按编号取用户。
 func (s *Service) UserByID(id int64) (*User, error) {
@@ -126,6 +129,16 @@ func (s *Service) SaveUser(actor *User, id int64, in UserInput) (*User, error) {
 	root, err := cleanRoot(in.Root)
 	if err != nil {
 		return nil, err
+	}
+	// 动手之前先看：页面开着没刷新时，选着的组可能已经在别处删掉了，不能存到一半才发现。
+	for _, g := range in.Groups {
+		var n int
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM groups WHERE id = ?`, g).Scan(&n); err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			return nil, errNoGroup
+		}
 	}
 	var u *User
 	if id == 0 {
@@ -165,15 +178,28 @@ func (s *Service) SaveUser(actor *User, id int64, in UserInput) (*User, error) {
 			s.db.Exec(`DELETE FROM sessions WHERE user_id = ?`, id)
 		}
 	}
-	if _, err := s.db.Exec(`DELETE FROM user_groups WHERE user_id = ?`, id); err != nil {
+	if err := s.setGroups(id, in.Groups); err != nil {
 		return nil, err
 	}
-	for _, g := range in.Groups {
-		if _, err := s.db.Exec(`INSERT OR IGNORE INTO user_groups(user_id, group_id) VALUES (?, ?)`, id, g); err != nil {
-			return nil, errors.New("组不存在")
+	return s.UserByID(id)
+}
+
+// setGroups 整体替换用户所在的组。
+func (s *Service) setGroups(id int64, groups []int64) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM user_groups WHERE user_id = ?`, id); err != nil {
+		return err
+	}
+	for _, g := range groups {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO user_groups(user_id, group_id) VALUES (?, ?)`, id, g); err != nil {
+			return errNoGroup
 		}
 	}
-	return s.UserByID(id)
+	return tx.Commit()
 }
 
 func b2i(b bool) int {
@@ -287,7 +313,7 @@ func (s *Service) SaveGroup(id int64, name string) (Group, error) {
 		res, err = s.db.Exec(`UPDATE groups SET name = ? WHERE id = ?`, name, id)
 		if err == nil {
 			if n, _ := res.RowsAffected(); n == 0 {
-				return Group{}, errors.New("组不存在") // 别处已经删掉了
+				return Group{}, errNoGroup // 别处已经删掉了
 			}
 		}
 	}

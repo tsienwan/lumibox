@@ -178,6 +178,30 @@ func TestStalePagesMissNewRows(t *testing.T) {
 	}
 }
 
+// 旧的“修改用户”窗口里还选着已经删掉的组：整个不保存，不能改了一半，把别的组也弄丢（组上可能有禁止的规则）。
+func TestSaveUserWithGoneGroup(t *testing.T) {
+	g := newGW(t)
+	g.put("/甲", "a.txt", "正文")
+	g.rule("/甲", "allow", access.List, access.Read)
+	admin := g.login("admin")
+	gone := admin.ok("POST", "/api/v1/admin/groups", map[string]any{"name": "旧组"})
+	kept := admin.ok("POST", "/api/v1/admin/groups", map[string]any{"name": "看不到甲"})
+	admin.ok("POST", "/api/v1/admin/rules", map[string]any{"subject_kind": "group", "subject_id": kept, "path": "/甲", "actions": []string{"list", "read"}, "effect": "deny"})
+	bob := admin.ok("POST", "/api/v1/admin/users", userBody("bob", gone, kept))
+	admin.ok("DELETE", fmt.Sprint("/api/v1/admin/groups/", gone), nil)
+
+	stale := userBody("bob", gone, kept)
+	admin.refused("PUT", fmt.Sprint("/api/v1/admin/users/", bob), stale, "组不存在")
+	g.acc.Reload() // 和重启、别处又改了权限之后一样
+	if code, _ := list(g.login("bob"), "/甲"); code == 200 {
+		t.Error("没存成功，却把他移出了禁止访问的组")
+	}
+	stale["name"] = "carol"
+	admin.refused("POST", "/api/v1/admin/users", stale, "组不存在")
+	stale["groups"] = []int64{kept}
+	admin.ok("POST", "/api/v1/admin/users", stale) // 没建成的不能占着名字
+}
+
 // 还原旧备份之后：备份以后才建的用户没了，他的签名地址不能用（签名密钥也一起还原了），再新建用户也不会重新能用。
 func TestRestoreSkipsUsedIDs(t *testing.T) {
 	const pass = "backup-passphrase-for-test"
