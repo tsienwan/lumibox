@@ -547,7 +547,7 @@ function McpTokenDialog({ admin, item, onClose, onCreated, onSaved }: { admin: b
     <Modal title={item ? t("修改 API 令牌") : t("新建 API 令牌")} onClose={onClose} foot={<>
       <button className="btn primary" disabled={busy || !name.trim() || !paths} onClick={submit}>{item ? t("保存") : t("创建")}</button>
     </>}>
-      {item && <p className="dim">{t("保存后马上生效。令牌本身不变，用着它的应用不用重新填。")}</p>}
+      {item && <p className="dim">{t("保存后马上生效，之前签出的下载地址到期才失效。令牌本身不变，用着它的应用不用重新填。")}</p>}
       <div className="field">
         <label htmlFor="mcp-n">{t("名称")}</label>
         <input id="mcp-n" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={t("例如：工作电脑上的 AI 助手、备份脚本")} maxLength={40} autoFocus />

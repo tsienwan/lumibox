@@ -1545,7 +1545,7 @@ export default {
   "修改应用密码": "Edit app password",
   "修改 API 令牌": "Edit API token",
   "保存后马上生效。密码本身不变，用着它的应用不用重新填。": "Changes take effect as soon as you save. The password itself stays the same, so apps using it don't need to be set up again.",
-  "保存后马上生效。令牌本身不变，用着它的应用不用重新填。": "Changes take effect as soon as you save. The token itself stays the same, so apps using it don't need to be set up again.",
+  "保存后马上生效，之前签出的下载地址到期才失效。令牌本身不变，用着它的应用不用重新填。": "Changes take effect as soon as you save, but download links already created with it keep working until they expire. The token itself stays the same, so apps using it don't need to be set up again.",
   "保持不变": "Keep as is",
   "从现在起 7 天": "7 days from now",
   "从现在起 30 天": "30 days from now",
