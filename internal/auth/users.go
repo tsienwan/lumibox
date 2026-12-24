@@ -104,13 +104,15 @@ func (s *Service) UserByName(name string) (*User, error) {
 	return s.UserByID(id)
 }
 
+var errNoUser = errors.New("没有这个用户")
+
 // UserByID 按编号取用户。
 func (s *Service) UserByID(id int64) (*User, error) {
 	var u User
 	var dis int
 	err := s.db.QueryRow(`SELECT id, name, role, root, disabled FROM users WHERE id = ?`, id).Scan(&u.ID, &u.Name, &u.Role, &u.Root, &dis)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, errors.New("没有这个用户")
+		return nil, errNoUser
 	}
 	u.Disabled = dis != 0
 	return &u, err
@@ -143,13 +145,16 @@ func (s *Service) SaveUser(actor *User, id int64, in UserInput) (*User, error) {
 		if !userNameRe.MatchString(name) {
 			return nil, ErrBadName
 		}
-		_, err := s.db.Exec(`UPDATE users SET name = ?, role = ?, root = ?, disabled = ?, updated_at = ? WHERE id = ?`,
+		res, err := s.db.Exec(`UPDATE users SET name = ?, role = ?, root = ?, disabled = ?, updated_at = ? WHERE id = ?`,
 			name, in.Role, root, b2i(in.Disabled), time.Now().Unix(), id)
 		if err != nil {
 			if strings.Contains(err.Error(), "UNIQUE") {
 				return nil, ErrNameTaken
 			}
 			return nil, err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return nil, errNoUser
 		}
 		if in.Password != "" {
 			if err := s.setPasswordID(id, in.Password); err != nil {
@@ -189,7 +194,7 @@ func (s *Service) DeleteUser(actor *User, id int64) error {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return errors.New("没有这个用户")
+		return errNoUser
 	}
 	return nil
 }
@@ -271,15 +276,20 @@ func (s *Service) SaveGroup(id int64, name string) (Group, error) {
 	if name == "" || len([]rune(name)) > 40 {
 		return Group{}, errors.New("组名不能为空，最长 40 个字")
 	}
+	var res sql.Result
 	var err error
 	if id == 0 {
-		var res sql.Result
 		res, err = s.db.Exec(`INSERT INTO groups(name, created_at) VALUES (?, ?)`, name, time.Now().Unix())
 		if err == nil {
 			id, _ = res.LastInsertId()
 		}
 	} else {
-		_, err = s.db.Exec(`UPDATE groups SET name = ? WHERE id = ?`, name, id)
+		res, err = s.db.Exec(`UPDATE groups SET name = ? WHERE id = ?`, name, id)
+		if err == nil {
+			if n, _ := res.RowsAffected(); n == 0 {
+				return Group{}, errors.New("组不存在") // 别处已经删掉了
+			}
+		}
 	}
 	if err != nil && strings.Contains(err.Error(), "UNIQUE") {
 		return Group{}, errors.New("已经有同名的组了")

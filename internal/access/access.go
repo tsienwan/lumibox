@@ -217,6 +217,9 @@ func (e *Engine) SaveRule(r Rule) (Rule, error) {
 		if r.SubjectID <= 0 {
 			return r, errors.New("请选择用户或组")
 		}
+		if err := e.checkSubject(r); err != nil {
+			return r, err
+		}
 	case SubjectGuest, SubjectEveryone:
 		r.SubjectID = 0
 	default:
@@ -263,6 +266,20 @@ func (e *Engine) SaveRule(r Rule) (Rule, error) {
 		return r, err
 	}
 	return r, e.Reload()
+}
+
+// checkSubject 确认规则说的用户或组还在。页面开着没刷新时可能已经在别处删掉了，存下去对谁都不生效，要说出来。
+func (e *Engine) checkSubject(r Rule) error {
+	table, gone := "users", "没有这个用户"
+	if r.SubjectKind == SubjectGroup {
+		table, gone = "groups", "组不存在"
+	}
+	var one int
+	err := e.db.QueryRow(`SELECT 1 FROM `+table+` WHERE id = ?`, r.SubjectID).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errors.New(gone)
+	}
+	return err
 }
 
 // DeleteRule 删除规则。

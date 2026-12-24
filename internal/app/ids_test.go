@@ -29,6 +29,16 @@ func (c *client) ok(method, p string, body any) int64 {
 	return int64(id)
 }
 
+// refused 发一个应该被拒绝的请求，并核对原因。
+func (c *client) refused(method, p string, body any, msg string) {
+	c.t.Helper()
+	code, out := c.do(method, p, body)
+	e, _ := out["error"].(map[string]any)
+	if code != 400 || e["message"] != msg {
+		c.t.Errorf("%s %s 应该被拒绝，说“%s”：%d %v", method, p, msg, code, out)
+	}
+}
+
 func userBody(name string, groups ...int64) map[string]any {
 	return map[string]any{"name": name, "password": "password1", "role": "user", "root": "/", "groups": groups}
 }
@@ -97,6 +107,74 @@ func TestDeletedUserLinksStayDead(t *testing.T) {
 	g.db.QueryRow(`SELECT COUNT(*) FROM events WHERE user_id = ? AND user_name <> 'eve'`, eveID).Scan(&n)
 	if n != 0 {
 		t.Errorf("有 %d 条操作记录算到了新用户名下", n)
+	}
+}
+
+// 开着没刷新的旧窗口：要改的那个已经在别处删掉、又新建了一个时，要说它没了，不能改到、删到新的那个。
+func TestStalePagesMissNewRows(t *testing.T) {
+	g := newGW(t)
+	g.put("/甲", "a.txt", "正文")
+	admin := g.login("admin")
+	at := func(kind string, id int64) string { return fmt.Sprintf("/api/v1/admin/%s/%d", kind, id) }
+
+	groupRule := func(id int64) map[string]any {
+		return map[string]any{"subject_kind": "group", "subject_id": id, "path": "/甲", "actions": []string{"list", "read"}, "effect": "allow"}
+	}
+	oldGroup := admin.ok("POST", "/api/v1/admin/groups", map[string]any{"name": "旧组"})
+	oldRule := admin.ok("POST", "/api/v1/admin/rules", groupRule(oldGroup))
+	oldUser := admin.ok("POST", "/api/v1/admin/users", userBody("bob", oldGroup))
+	storage := func(mount string) map[string]any {
+		return map[string]any{"mount_path": mount, "driver": "local", "config": map[string]any{"root": filepath.Join(g.dir, "a")}}
+	}
+	oldStorage := admin.ok("POST", "/api/v1/admin/storages", storage("/旧"))
+	if code, _ := list(g.login("bob"), "/甲"); code != 200 {
+		t.Fatalf("组里的人应该看得到：%d", code)
+	}
+
+	admin.ok("DELETE", at("users", oldUser), nil)
+	admin.ok("DELETE", at("rules", oldRule), nil)
+	admin.ok("DELETE", at("groups", oldGroup), nil)
+	admin.ok("DELETE", at("storages", oldStorage), nil)
+	group := admin.ok("POST", "/api/v1/admin/groups", map[string]any{"name": "新组"})
+	user := admin.ok("POST", "/api/v1/admin/users", userBody("eve", group))
+	rule := admin.ok("POST", "/api/v1/admin/rules", map[string]any{"subject_kind": "user", "subject_id": user, "path": "/乙", "actions": []string{"list"}, "effect": "allow"})
+	st := admin.ok("POST", "/api/v1/admin/storages", storage("/新"))
+
+	admin.refused("PUT", at("users", oldUser), userBody("bob"), "没有这个用户")
+	admin.refused("DELETE", at("users", oldUser), nil, "没有这个用户")
+	admin.refused("PUT", at("groups", oldGroup), map[string]any{"name": "改名"}, "组不存在")
+	admin.refused("PUT", at("rules", oldRule), groupRule(group), "规则不存在")
+	admin.refused("POST", "/api/v1/admin/rules", groupRule(oldGroup), "组不存在")
+	stale := groupRule(oldUser)
+	stale["subject_kind"] = "user"
+	admin.refused("POST", "/api/v1/admin/rules", stale, "没有这个用户")
+	if code, out := admin.do("PUT", at("storages", oldStorage), storage("/改过")); code == 200 {
+		t.Errorf("改已经删掉的存储应该报错：%v", out)
+	}
+	for _, k := range []struct {
+		kind string
+		id   int64
+	}{{"groups", oldGroup}, {"rules", oldRule}, {"storages", oldStorage}} {
+		admin.do("DELETE", at(k.kind, k.id), nil) // 已经没了，说不说都行，别删到新的
+	}
+
+	for q, id := range map[string]int64{
+		`SELECT COUNT(*) FROM users WHERE id = ? AND name = 'eve' AND root = '/'`:           user,
+		`SELECT COUNT(*) FROM groups WHERE id = ? AND name = '新组'`:                          group,
+		`SELECT COUNT(*) FROM rules WHERE id = ? AND subject_kind = 'user' AND path = '/乙'`: rule,
+		`SELECT COUNT(*) FROM storages WHERE id = ? AND mount_path = '/新'`:                  st,
+	} {
+		var n int
+		if g.db.QueryRow(q, id).Scan(&n); n != 1 {
+			t.Errorf("新的那个被改了：%s", q)
+		}
+	}
+	eve := g.login("eve")
+	if code, _ := list(eve, "/甲"); code == 200 {
+		t.Error("给旧组的规则落到了新组头上")
+	}
+	if code, _ := list(eve, "/乙"); code != 200 {
+		t.Errorf("给新用户的规则应该还在：%d", code)
 	}
 }
 
