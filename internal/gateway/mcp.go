@@ -380,10 +380,11 @@ var mcpTools = map[string]mcpTool{
 			}
 			vfs.SortItems(items)
 			eff := s.Meta.Resolve(g)
+			u := c.Limited() // 列的是通往限定目录的上级时，旁边的一律不露出名字，和 HTTP 接口一样
 			out := []mcpItem{}
 			for _, it := range items {
 				child := path.Join(g, it.Name)
-				if (!c.User.IsAdmin() && eff.Hidden(it.Name)) || s.FS.IsBacking(child) || !s.Access.CanSee(c.User, child) {
+				if (!u.IsAdmin() && eff.Hidden(it.Name)) || s.FS.IsBacking(child) || !s.Access.CanSee(u, child) {
 					continue
 				}
 				out = append(out, toMCPItem(c.User, child, it))

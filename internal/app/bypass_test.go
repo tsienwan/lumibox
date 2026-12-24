@@ -436,6 +436,52 @@ func (g *gwEnv) token(u *auth.User, readOnly bool, paths ...string) (api func(me
 	return api, tool
 }
 
+// 限定了目录的令牌列上级目录时，只看得到通往限定目录的那一条路，旁边的不露出名字：MCP 和 HTTP 接口一样。
+// 根目录改大以后也是：原来的“全部目录”现在只是其中一个目录，新露出来的那些不归这个令牌。
+func TestMCPListInScope(t *testing.T) {
+	g := newGW(t)
+	for _, d := range []string{"小王", "小王二", "公共"} {
+		g.fs.Mkdir(g.ctx, "/甲", d)
+	}
+	g.fs.Mkdir(g.ctx, "/甲/小王", "照片")
+	g.put("/甲", "工资.txt", "x")
+	g.put("/甲/小王/照片", "a.txt", "x")
+	g.rule("/甲", "allow", access.List, access.Read)
+	bob := g.user("bob", "/甲/小王")
+	for _, c := range []struct {
+		u     *auth.User
+		scope string
+		want  map[string]string // 目录 → 看得到的名字
+	}{
+		{g.admin, "/甲/小王/照片", map[string]string{"/": "甲", "/甲": "小王", "/甲/小王": "照片", "/甲/小王/照片": "a.txt"}},
+		{bob, "/甲/小王", map[string]string{"/": "小王", "/小王": "照片"}},
+	} {
+		api, tool := g.token(c.u, true, c.scope)
+		if c.u == bob {
+			if _, err := g.auth.SaveUser(g.admin, bob.ID, auth.UserInput{Name: "bob", Role: auth.RoleUser, Root: "/甲"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for dir, want := range c.want {
+			_, web := api("GET", "/fs/list?path="+url.QueryEscape(dir))
+			isErr, text := tool("list_directory", map[string]any{"path": dir})
+			for from, raw := range map[string]string{"HTTP": web, "MCP": text} {
+				var out struct{ Items []struct{ Name string } }
+				if err := json.Unmarshal([]byte(raw), &out); isErr || err != nil {
+					t.Fatalf("%s %s：%s", from, dir, raw)
+				}
+				got := []string{}
+				for _, it := range out.Items {
+					got = append(got, it.Name)
+				}
+				if s := strings.Join(got, ","); s != want {
+					t.Errorf("%s 用限定在 %s 的令牌列 %s，看到的是 %s，应为 %s", from, c.scope, dir, s, want)
+				}
+			}
+		}
+	}
+}
+
 // 限定了目录的令牌，经 MCP 也看不到、删不掉范围外的分享。
 func TestMCPSharesInScope(t *testing.T) {
 	g := newGW(t)
