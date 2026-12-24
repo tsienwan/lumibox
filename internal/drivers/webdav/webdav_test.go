@@ -8,8 +8,11 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	xwebdav "golang.org/x/net/webdav"
 
@@ -319,5 +322,91 @@ func TestWebDAVRoundTrip(t *testing.T) {
 	top, err := outer.List(ctx, driver.Ref{Path: "/"})
 	if err != nil || len(top) != 1 || top[0].Name != "root" {
 		t.Fatalf("根路径外不应该多出东西：%+v %v", top, err)
+	}
+}
+
+// midway 给出 n 字节之后取消，像传到一半被取消的任务。
+type midway struct {
+	n      int
+	cancel context.CancelFunc
+}
+
+func (m *midway) Read(p []byte) (int, error) {
+	if m.n == 0 {
+		m.cancel()
+		return 0, context.Canceled
+	}
+	n := min(m.n, len(p))
+	m.n -= n
+	return n, nil
+}
+
+// brokenAfter 在读到 r 的错误之后先等 wait，再报告出来。
+type brokenAfter struct {
+	r    io.Reader
+	wait func()
+}
+
+func (b brokenAfter) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	if err != nil {
+		b.wait()
+		return n, errors.New("读不下去了")
+	}
+	return n, nil
+}
+
+// 没传完的都不留下临时文件：来删的时候服务器还占着它、还没建出它，或者服务器自己写到一半失败了。
+func TestPutLeavesNothing(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		put  func(r *http.Request, deleted func())
+	}{
+		{"还占着", func(r *http.Request, deleted func()) { r.Body = io.NopCloser(brokenAfter{r.Body, deleted}) }},
+		{"还没建出来", func(_ *http.Request, deleted func()) { deleted() }},
+		{"服务器失败", func(r *http.Request, _ func()) {
+			r.Body = io.NopCloser(brokenAfter{io.LimitReader(r.Body, 10), func() {}})
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			mem, once, first := xwebdav.NewMemFS(), sync.Once{}, make(chan struct{})
+			h := &xwebdav.Handler{FileSystem: mem, LockSystem: xwebdav.NewMemLS()}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPut {
+					c.put(r, func() { // 等到已经来删过一次
+						select {
+						case <-first:
+						case <-time.After(10 * time.Second):
+						}
+					})
+				}
+				h.ServeHTTP(w, r)
+				if r.Method == http.MethodDelete {
+					once.Do(func() { close(first) })
+				}
+			}))
+			defer srv.Close()
+			w := &WebDAV{}
+			if err := w.Init(context.Background(), testEnv{Config{Address: srv.URL}, srv.Client()}); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var body io.Reader = &midway{50000, cancel}
+			if c.name == "服务器失败" {
+				body = strings.NewReader(strings.Repeat("x", 100))
+			}
+			if _, err := w.Put(ctx, driver.Ref{Path: "/"}, driver.Upload{Name: "a", Size: -1, Reader: body}); err == nil {
+				t.Fatal("应该失败")
+			}
+			srv.Close() // 等服务器把手上的请求都做完
+			dir, err := mem.OpenFile(context.Background(), "/", os.O_RDONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fis, _ := dir.Readdir(-1); len(fis) != 0 {
+				t.Errorf("留下了 %s（%d 字节）", fis[0].Name(), fis[0].Size())
+			}
+		})
 	}
 }

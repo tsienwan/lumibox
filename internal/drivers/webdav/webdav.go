@@ -510,18 +510,36 @@ func (w *WebDAV) Put(ctx context.Context, dir driver.Ref, up driver.Upload) (dri
 		size = -1
 	}
 	// 没传完就停了的，有的服务器会留下半个文件。用新的上下文清理：原来的可能已经取消了。
-	clean := func() {
+	// 取消时是我们这边断开的连接，服务器要过一会儿才发现：这之前文件可能还锁着（423），也可能还没建出来（404），
+	// 只删一次会把它留在用户的目录里，所以没删掉时隔一会儿再试，最多 tries 次。
+	clean := func(tries int) {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
-		w.delete(cctx, w.full(tmp), false)
+		wait, missing := 100*time.Millisecond, 0
+		for {
+			err := w.delete(cctx, w.full(tmp), false)
+			if errors.Is(err, driver.ErrNotFound) {
+				missing++
+			}
+			if tries--; err == nil || tries <= 0 || missing == 4 {
+				return
+			}
+			select {
+			case <-cctx.Done():
+				return
+			case <-time.After(wait):
+			}
+			wait = min(wait*2, 2*time.Second)
+		}
 	}
 	resp, err := w.do(ctx, http.MethodPut, w.href(w.full(tmp), false), nil, ctxReader{ctx, up.Reader}, size, nil)
 	if err != nil {
-		clean()
+		clean(8)
 		return driver.Entry{}, err
 	}
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
 		err := respErr(resp)
+		clean(1) // 服务器写到一半自己失败了（例如盘满）的，也会留下半个文件
 		if errors.Is(err, driver.ErrNotFound) || resp.StatusCode == http.StatusConflict {
 			return driver.Entry{}, driver.ErrNotFound
 		}
@@ -530,7 +548,7 @@ func (w *WebDAV) Put(ctx context.Context, dir driver.Ref, up driver.Upload) (dri
 	drain(resp)
 	e, err := w.transfer(ctx, "MOVE", tmp, dst, up.Overwrite)
 	if err != nil {
-		clean()
+		clean(8)
 		return driver.Entry{}, err
 	}
 	return e, nil
