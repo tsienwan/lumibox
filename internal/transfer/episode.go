@@ -229,7 +229,10 @@ func hasDate(name string) bool {
 func decimal(rest string) bool { return reDecimal.MatchString(rest) }
 
 // cutTitle 去掉名字里的片名，分隔符写得不一样也认得。
-func cutTitle(name, title string) string {
+func cutTitle(name, title string) string { return swapTitle(name, title, " ") }
+
+// swapTitle 把名字里的片名换成 with。
+func swapTitle(name, title, with string) string {
 	words := strings.FieldsFunc(title, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 	if len(words) == 0 {
 		return name
@@ -243,7 +246,7 @@ func cutTitle(name, title string) string {
 	}
 	for _, at := range re.FindAllStringIndex(name, -1) {
 		if (at[0] == 0 || !isDigit(name[at[0]-1]) || !isDigit(name[at[0]])) && (at[1] == len(name) || !isDigit(name[at[1]]) || !isDigit(name[at[1]-1])) {
-			return name[:at[0]] + " " + name[at[1]:]
+			return name[:at[0]] + with + name[at[1]:]
 		}
 	}
 	return name
@@ -280,19 +283,19 @@ func atoi(s string) int {
 	return n
 }
 
-// cnAtoi 认阿拉伯数字和一千以内的中文数字，认不出是 -1。
+// cnAtoi 认阿拉伯数字和一万以内的中文数字，认不出是 -1。
 func cnAtoi(s string) int {
 	if n, err := strconv.Atoi(s); err == nil {
 		return n
 	}
 	total, cur, units := 0, -1, false
 	for _, r := range s {
-		if d := strings.IndexRune("零一二三四五六七八九", r); d >= 0 || r == '〇' || r == '两' {
+		if d := strings.IndexRune("零一二三四五六七八九", r); d >= 0 || r == '〇' || r == '两' || r == '兩' {
 			d /= len("零")
 			switch r {
 			case '〇':
 				d = 0
-			case '两':
+			case '两', '兩':
 				d = 2
 			}
 			if cur > 0 && !units { // “一二”写成 12
@@ -301,7 +304,7 @@ func cnAtoi(s string) int {
 			cur = d
 			continue
 		}
-		unit := map[rune]int{'十': 10, '百': 100}[r]
+		unit := map[rune]int{'十': 10, '百': 100, '千': 1000}[r]
 		if unit == 0 {
 			return -1
 		}
