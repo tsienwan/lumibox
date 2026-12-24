@@ -25,6 +25,7 @@ import (
 	"github.com/tsienwan/lumibox/internal/linksign"
 	"github.com/tsienwan/lumibox/internal/meta"
 	"github.com/tsienwan/lumibox/internal/notify"
+	"github.com/tsienwan/lumibox/internal/offline"
 	"github.com/tsienwan/lumibox/internal/search"
 	"github.com/tsienwan/lumibox/internal/secrets"
 	"github.com/tsienwan/lumibox/internal/settings"
@@ -107,6 +108,10 @@ func Run(cfg Config, static fs.FS) error {
 	}
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return fmt.Errorf("创建数据目录失败：%w", err)
+	}
+	// 外部下载工具会单独挂这个子目录，目录不在时它们启动不了，所以不等第一次下载才建。建不了只影响离线下载，不拦着启动。
+	if err := os.MkdirAll(offline.DefaultDir(cfg.DataDir), 0o755); err != nil {
+		log.Warn("建不了离线下载目录，离线下载暂时用不了", "err", err)
 	}
 	// 有暂存的还原时，先在打开数据库之前替换掉。
 	restored, err := backup.ApplyDB(cfg.DataDir)

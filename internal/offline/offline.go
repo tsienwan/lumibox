@@ -110,6 +110,10 @@ func Registry() []Info {
 	}
 }
 
+// DefaultDir 是默认的本机临时下载目录：数据目录下的 offline/。程序启动时就建好，
+// 另一个容器里的下载工具可以只挂这一个子目录，碰不到旁边的数据库和主密钥。
+func DefaultDir(dataDir string) string { return filepath.Join(dataDir, "offline") }
+
 // 公共错误。
 var (
 	ErrAuth        = errors.New("离线下载工具认证失败，检查用户名、密码或密钥")

@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -583,7 +582,7 @@ func (s *Server) OfflineTool(slug string) (offline.Tool, string, string, error) 
 		}
 		tmp := st.TempDir
 		if tmp == "" {
-			tmp = filepath.Join(s.cfg.DataDir, "offline")
+			tmp = offline.DefaultDir(s.cfg.DataDir)
 		}
 		return tool, tmp, st.ToolTempDir, nil
 	}
