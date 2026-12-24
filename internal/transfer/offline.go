@@ -423,7 +423,9 @@ func (r *offlineRun) taken(ctx context.Context, sub string) ([]string, error) {
 	}
 	mine := map[string]bool{}
 	for _, f := range r.lay.Files[:min(r.cp.Sent, len(r.lay.Files))] {
-		mine[f.To] = true
+		for p := f.To; p != "." && p != ""; p = path.Dir(p) { // 连同装着它的文件夹：漫画的一话存到一半，剩下的还放进去
+			mine[p] = true
+		}
 	}
 	var out []string
 	for _, it := range items {
@@ -476,7 +478,7 @@ func (r *offlineRun) store(ctx context.Context) error {
 		f := r.lay.Files[i]
 		if err := r.storeOne(ctx, dir, f); err == nil {
 			h.AddDone(1, 0)
-			if r.p.Place == nil || r.p.Place.Kind == placeItem { // 电影、剧集放在自己的文件夹（Dst）里，通知和“最近新增”写那个文件夹
+			if r.p.Place == nil || r.p.Place.Kind == placeItem { // 作品放在自己的文件夹（Dst）里，通知和“最近新增”写那个文件夹
 				top, _, _ := strings.Cut(f.To, "/")
 				h.SetResult(top) // 存进去的文件，或者装着它们的目录
 			}

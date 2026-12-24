@@ -55,6 +55,14 @@ func TestOfflinePlace(t *testing.T) {
 			[]string{"影视/雾港来信 (2021)/雾港来信 (2021).mkv", "影视/雾港来信 (2021)/雾港来信 (2021).chs.srt", "影视/雾港来信 (2021)/info.txt"}},
 		{"剧集", ferry(), []string{"群星渡口/第01集.mp4", "群星渡口/第02集.mp4", "群星渡口/说明.txt"},
 			[]string{"影视/群星渡口 (2023)/Season 01/群星渡口 S01E01.mp4", "影视/群星渡口 (2023)/Season 01/群星渡口 S01E02.mp4", "影视/群星渡口 (2023)/说明.txt"}},
+		{"漫画，图片文件夹", transfer.OfflineParams{Dst: "/甲/漫画/星港漫游 (林某)", Place: &transfer.Place{Kind: "comic", Name: "星港漫游", Author: "林某", Episode: num(1), EpisodeTo: num(2)}},
+			[]string{"星港漫游/第01话/001.jpg", "星港漫游/第01话/002.jpg", "星港漫游/第02话/001.jpg", "星港漫游/招募.jpg"},
+			[]string{"漫画/星港漫游 (林某)/星港漫游 Ch.001/001.jpg", "漫画/星港漫游 (林某)/星港漫游 Ch.001/002.jpg", "漫画/星港漫游 (林某)/星港漫游 Ch.002/001.jpg", "漫画/星港漫游 (林某)/招募.jpg"}},
+		{"小说", transfer.OfflineParams{Dst: "/甲/小说/长夜行 (某某)", Place: &transfer.Place{Kind: "novel", Name: "长夜行", Author: "某某"}},
+			[]string{"长夜行/epub/长夜行.epub", "长夜行/长夜行 精校版.txt", "长夜行/使用说明.txt"},
+			[]string{"小说/长夜行 (某某)/长夜行 (某某).epub", "小说/长夜行 (某某)/长夜行 (某某).txt", "小说/长夜行 (某某)/Other/使用说明.txt"}},
+		{"名字不动", transfer.OfflineParams{Dst: "/甲/影视/群星夜话", Place: &transfer.Place{Kind: "series", Name: "群星夜话", Keep: true}},
+			[]string{"群星夜话 合集/第5期.mp4", "群星夜话 合集/花絮/a.mp4"}, []string{"影视/群星夜话/第5期.mp4", "影视/群星夜话/花絮/a.mp4"}},
 		{"其他", transfer.OfflineParams{Dst: "/甲/书", Place: &transfer.Place{Kind: "item", Name: "雾港手册"}}, []string{"x.pdf"}, []string{"书/雾港手册.pdf"}},
 		{"没有规则", transfer.OfflineParams{Dst: "/甲/影视"}, []string{"群星渡口/第01集.mp4", "说明.txt"}, []string{"影视/群星渡口/第01集.mp4", "影视/说明.txt"}},
 	} {
@@ -143,6 +151,26 @@ func TestOfflinePlaceRetry(t *testing.T) {
 	}
 	if added, _, _ := tool.counts(); added != 1 {
 		t.Fatalf("不该重新下载：加了 %d 次", added)
+	}
+}
+
+// 漫画的一话存到一半失败，下好的又被人清掉，重新下到的还多了一个：剩下的几页放回同一个文件夹，不另起一个“(2)”。
+func TestOfflineComicRefill(t *testing.T) {
+	e := newEnv(t)
+	tool := &keepTool{files: []string{"x/第01话/1.jpg", "x/第01话/2.jpg", "x/第02话/1.jpg"}, states: []offline.State{offline.Done}, miss: "x/第01话/2.jpg"}
+	_, tools := offlineDir(t, e, tool)
+	defer e.reboot(nil, tools)()
+	id := e.offline(transfer.OfflineParams{Dst: "/甲/星港漫游", Place: &transfer.Place{Kind: "comic", Name: "星港漫游"}})
+	if tk := e.wait(id); tk.State != task.Failed || len(tk.Failures) != 1 {
+		t.Fatalf("应该有一页没存进去：%s %q %v", tk.State, tk.Error, tk.Failures)
+	}
+	tool.mu.Lock()
+	tool.miss, tool.files = "", append(tool.files, "x/第03话/1.jpg")
+	tool.mu.Unlock()
+	noErr(t, e.tasks.Retry(id))
+	want := []string{"星港漫游/星港漫游 Ch.001/1.jpg", "星港漫游/星港漫游 Ch.001/2.jpg", "星港漫游/星港漫游 Ch.002/1.jpg", "星港漫游/星港漫游 Ch.003/1.jpg"}
+	if tk := e.wait(id); tk.State != task.Succeeded || !slices.Equal(tree(t, e), want) {
+		t.Fatalf("%s %q %v，存下来的是 %v", tk.State, tk.Error, tk.Failures, tree(t, e))
 	}
 }
 
@@ -288,7 +316,7 @@ func TestOfflinePlaceAPI(t *testing.T) {
 	}
 	const good = `{"kind":"series","name":" 群星渡口 ","season":1}`
 	for _, bad := range []string{`{}`, `{"kind":"tv","name":"a"}`, `{"kind":"movie","name":"../a"}`, `{"kind":"movie","name":""}`, `{"kind":"series","name":"a","season":100}`,
-		`{"kind":"series","name":"a","season":"1"}`, `{"kind":"movie","name":"a","path":"/x"}`, `[]`, `{"kind":"movie","name":"a","label":"1/2"}`} {
+		`{"kind":"series","name":"a","season":"1"}`, `{"kind":"movie","name":"a","path":"/x"}`, `[]`, `{"kind":"movie","name":"a","label":"1/2"}`, `{"kind":"comic","name":"a","author":"b/c"}`, `{"kind":"item","name":"a","keep":true}`} {
 		if code, out := post(bad, magnet); code != 400 {
 			t.Errorf("应该拒绝 %s：%d %v", bad, code, out)
 		}
@@ -318,6 +346,12 @@ func TestOfflinePlaceAPI(t *testing.T) {
 	}
 	if want := []string{"影视/群星渡口 (2023)/Season 01/群星渡口 S01E01.mkv", "影视/群星渡口 (2023)/Season 02/群星渡口 S02E03-E04.mkv"}; !slices.Equal(tree(t, g.env), want) {
 		t.Fatalf("存下来的是 %v", tree(t, g.env))
+	}
+	if code, out = put(`{"kind":"comic","name":"群星渡口","author":" 林某 "}`); code != 200 { // 里面没有书：原样放着
+		t.Fatalf("提交漫画失败：%v", out)
+	}
+	if tk = g.wait(int64(out["task"].(float64))); tk.State != task.Succeeded || !g.exists("/甲/影视/群星渡口 (2023)/01.mkv") {
+		t.Fatalf("%s %q %v", tk.State, tk.Error, tree(t, g.env))
 	}
 	// 电影、剧集记的是它们自己的文件夹，不是“Season 01”，也不会一个都没记。
 	g.wantRecent(admin, " |  | /甲/影视 1 群星渡口 (2023)")

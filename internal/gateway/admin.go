@@ -659,7 +659,7 @@ func checkPlace(p *transfer.Place) error {
 	if p == nil {
 		return nil
 	}
-	p.Name, p.Label = strings.TrimSpace(p.Name), strings.TrimSpace(p.Label)
+	p.Name, p.Author, p.Label = strings.TrimSpace(p.Name), strings.TrimSpace(p.Author), strings.TrimSpace(p.Label)
 	if err := p.Check(); err != nil {
 		return badRequest(err.Error())
 	}

@@ -122,6 +122,7 @@ func TestArrange(t *testing.T) {
 		{name: "其他，几个散文件", p: &Place{Kind: "item", Name: "雾港原声带"}, files: got("01.flac", "图/封面.jpg"), want: []string{"雾港原声带/01.flac", "雾港原声带/图/封面.jpg"}},
 		{name: "路径不合法、想跳出去的", p: series(1, -1, -1), files: got("", "../../etc/01.mkv", "a/.. /b.txt", " 空格 /c.txt ", "/绝对.txt"),
 			want: []string{"", "Season 01/群星渡口 S01E01.mkv", "a/_/b.txt", "空格/c.txt", "绝对.txt"}},
+		{name: "名字不动，只去掉外壳", p: &Place{Kind: "series", Name: "群星夜话", Keep: true}, files: got("群星夜话/S01E01.mkv", "群星夜话/花絮/a.mkv"), want: []string{"S01E01.mkv", "花絮/a.mkv"}},
 		{name: "什么都没有", p: movie},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -147,12 +148,14 @@ func TestPlaceCheck(t *testing.T) {
 		{Kind: "movie", Name: strings.Repeat("雾", 67)}, {Kind: "movie", Name: "a", Label: "a/b"}, {Kind: "movie", Name: "a", Label: strings.Repeat("1", 21)}, {Kind: "movie", Name: "a\xff"},
 		{Kind: "series", Name: "a", Season: ptr(-1)}, {Kind: "series", Name: "a", Season: ptr(100)}, {Kind: "series", Name: "a", Episode: ptr(10000)},
 		{Kind: "series", Name: "a", SeasonTo: ptr(2)}, {Kind: "series", Name: "a", Season: ptr(3), SeasonTo: ptr(2)}, {Kind: "series", Name: "a", EpisodeTo: ptr(2)},
+		{Kind: "comic", Name: "a", Author: "b/c"}, {Kind: "comic", Name: "a", Author: strings.Repeat("林", 14)}, {Kind: "comic", Name: "a", Season: ptr(10000)}, {Kind: "novel", Name: "a", Episode: ptr(10000)}, {Kind: "item", Name: "a", Keep: true},
 	} {
 		if p.Check() == nil {
 			t.Errorf("应该拒绝：%+v", p)
 		}
 	}
-	for _, p := range []Place{{Kind: "series", Name: "a", Season: ptr(0), Episode: ptr(0)}, {Kind: "series", Name: strings.Repeat("a", 200), Season: ptr(1), SeasonTo: ptr(99), Label: "2160p"}} {
+	for _, p := range []Place{{Kind: "series", Name: "a", Season: ptr(0), Episode: ptr(0)}, {Kind: "series", Name: strings.Repeat("a", 200), Season: ptr(1), SeasonTo: ptr(99), Label: "2160p"},
+		{Kind: "comic", Name: "a", Author: strings.Repeat("林", 13), Season: ptr(100), SeasonTo: ptr(9999)}, {Kind: "novel", Name: "a", Keep: true}} {
 		if err := p.Check(); err != nil {
 			t.Errorf("应该接受 %+v：%v", p, err)
 		}
@@ -165,13 +168,21 @@ func FuzzArrange(f *testing.F) {
 	f.Add("1080p/S01E01.mkv\n720p/S01E01.mkv\n720p/S01E01.srt\nA.txt\na.txt", uint8(1), uint8(2))
 	f.Add("BDMV/x\nsample.mkv\nOther/sample.mkv\nb.mkv", uint8(2), uint8(3))
 	f.Add(".mkv\n.mkv", uint8(1), uint8(2))
+	f.Add("x/第01卷/001.jpg\nx/第01卷/番外/1.jpg\nx/第01卷.cbz\nx/第02卷 上.cbz\nx/03.cbz\nx/a/b.txt", uint8(3), uint8(1))
+	f.Add("x/长夜行.txt\nx/说明.txt\nx/a/说明.txt\nx/epub/长夜行.epub\nx/Other/说明.txt", uint8(4), uint8(1))
+	f.Add("1.jpg\n2.jpg\n3.jpg\n4.jpg\n第1话/1.jpg\n第1话/1.JPG\n.jpg\n /.cbz", uint8(3), uint8(9))
 	f.Fuzz(func(t *testing.T, list string, kind, seed uint8) {
 		var files []gotFile
 		for i, p := range strings.Split(list, "\n") {
 			files = append(files, gotFile{p, int64(uint8(i)*seed) * mb})
 		}
-		p := &Place{Kind: []string{"movie", "series", "item"}[kind%3], Name: "群星渡口", Season: ptr(1)}
-		to, err := arrange(files, p, func(string) ([]string, error) { return []string{"群星渡口.mkv", "群星渡口 S01E01.mkv"}, nil })
+		p := &Place{Kind: []string{"movie", "series", "item", "comic", "novel"}[kind%5], Name: "群星渡口", Season: ptr(1), Keep: kind%5 > 2 && kind > 200}
+		if p.book() {
+			p.Author, p.SeasonTo = "林某", ptr(int(seed)+1)
+		}
+		to, err := arrange(files, p, func(string) ([]string, error) {
+			return []string{"群星渡口.mkv", "群星渡口 S01E01.mkv", "群星渡口 Vol.01.cbz", "群星渡口 (林某)"}, nil
+		})
 		if err != nil || len(to) != len(files) {
 			t.Fatalf("%v：%d 个文件，%d 个结果", err, len(files), len(to))
 		}

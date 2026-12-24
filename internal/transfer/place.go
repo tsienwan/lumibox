@@ -16,29 +16,38 @@ import (
 
 // Place 是提交离线下载时一起交来的命名规则。
 type Place struct {
-	Kind string `json:"kind"` // movie、series、item
-	Name string `json:"name"` // movie：“片名 (年份)”；series：片名；item：想叫的名字
+	Kind   string `json:"kind"`             // movie、series、comic、novel、item
+	Name   string `json:"name"`             // movie：“片名 (年份)”；series：片名；comic、novel：书名，不带作者；item：想叫的名字
+	Author string `json:"author,omitempty"` // 只用在 comic、novel 上：整本一个文件时叫“书名 (作者)”
+	Keep   bool   `json:"keep,omitempty"`   // 只放进文件夹，里面的都保持原名；种子最外面那层文件夹照样去掉
 	// 只用在 series 上，不写就是“按文件里的”。只写 season、不写 season_to 表示就是这一季，两个都写是多季包，每个文件看它自己的。
+	// comic、novel 借这四个数：season、season_to 是第几卷，episode、episode_to 是第几话。
 	Season   *int `json:"season,omitempty"`
 	SeasonTo *int `json:"season_to,omitempty"`
 	// 只在里面就一个视频时用；episode_to 是双集的后一集。
 	Episode   *int   `json:"episode,omitempty"`
 	EpisodeTo *int   `json:"episode_to,omitempty"`
-	Label     string `json:"label,omitempty"` // 清晰度，例如 2160p：和已有的撞名时加在后面
+	Label     string `json:"label,omitempty"` // 清晰度，例如 2160p：和已有的撞名时加在后面。只用在 movie、series 上
 }
 
 const (
 	placeMovie  = "movie"
 	placeSeries = "series"
+	placeComic  = "comic"
+	placeNovel  = "novel"
 	placeItem   = "item"
 )
 
 // Check 核对规则写得对不对。
 func (p *Place) Check() error {
 	switch p.Kind {
-	case placeMovie, placeSeries, placeItem:
+	case placeMovie, placeSeries, placeComic, placeNovel:
+	case placeItem:
+		if p.Keep {
+			return errors.New("place.kind 是 item 时不能写 keep：要原样存，不带 place 就行")
+		}
 	default:
-		return errors.New("place.kind 只能是 movie、series 或 item")
+		return errors.New("place.kind 只能是 movie、series、comic、novel 或 item")
 	}
 	if !plainName(p.Name) || len(p.Name) > 200 {
 		return errors.New("place.name 不合法：不能是空的，不能带斜杠和首尾空格，最多 200 字节")
@@ -46,15 +55,25 @@ func (p *Place) Check() error {
 	if p.Label != "" && (!plainName(p.Label) || len(p.Label) > 20) {
 		return errors.New("place.label 不合法：不能带斜杠和首尾空格，最多 20 字节")
 	}
+	if p.Author != "" && (!plainName(p.Author) || len(p.Author) > 40) {
+		return errors.New("place.author 不合法：不能带斜杠和首尾空格，最多 40 字节")
+	}
+	seasons := 99
+	if p.book() {
+		seasons = 9999 // 卷
+	}
 	in := func(n *int, most int) bool { return n == nil || *n >= 0 && *n <= most }
-	if !in(p.Season, 99) || !in(p.SeasonTo, 99) || !in(p.Episode, 9999) || !in(p.EpisodeTo, 9999) {
-		return errors.New("place 里的季是 0 到 99，集是 0 到 9999")
+	if !in(p.Season, seasons) || !in(p.SeasonTo, seasons) || !in(p.Episode, 9999) || !in(p.EpisodeTo, 9999) {
+		return errors.New("place 里的季是 0 到 99，集、卷、话是 0 到 9999")
 	}
 	if p.SeasonTo != nil && (p.Season == nil || *p.SeasonTo < *p.Season) || p.EpisodeTo != nil && (p.Episode == nil || *p.EpisodeTo < *p.Episode) {
 		return errors.New("place 里的 season_to、episode_to 要和前一个一起写，而且不能更小")
 	}
 	return nil
 }
+
+// book 报告是不是漫画、小说。
+func (p *Place) book() bool { return p.Kind == placeComic || p.Kind == placeNovel }
 
 func plainName(n string) bool {
 	return n != "" && n != "." && n != ".." && n == strings.TrimSpace(n) && utf8.ValidString(n) &&
@@ -133,7 +152,10 @@ func arrange(files []gotFile, p *Place, taken func(dir string) ([]string, error)
 			}
 		}
 	}
-	if disc { // 蓝光、DVD 原盘：里面的名字一个都不能改
+	if p.book() {
+		return arrangeBook(to, outer, p, taken)
+	}
+	if disc || p.Keep { // 蓝光、DVD 原盘：里面的名字一个都不能改
 		return unique(to), nil
 	}
 	stay := slices.Clone(to) // 不改名时放在哪里

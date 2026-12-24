@@ -56,15 +56,15 @@ const (
 	titleMark = "\x01" // 书名在这里
 	bookNum   = `(\d{1,4}(?:\.\d)?|[零〇一二两兩三四五六七八九十百千]{1,8})`
 	bookJoin  = `\s*[-~至到]\s*`
-	bookUnits = `([卷巻册冊集话話回章])`
+	unitChars = `([卷巻册冊集话話回章])`
 )
 
 var (
-	reBookRange  = regexp.MustCompile(`第?\s*` + bookNum + bookJoin + `第?\s*` + bookNum + `\s*` + bookUnits)                                  // 第01-12卷、1-5卷
-	reBookPair   = regexp.MustCompile(`第\s*` + bookNum + `\s*` + bookUnits + `(?:` + bookJoin + `第\s*` + bookNum + `\s*` + bookUnits + `)?`) // 第1卷、第1卷-第12卷
-	reBookAll    = regexp.MustCompile(`[全共]\s*` + bookNum + `\s*` + bookUnits)                                                               // 全12卷
-	reBookAllEnd = regexp.MustCompile(bookNum + `\s*` + bookUnits + `\s*全`)                                                                  // 12卷全
-	reBookPlain  = regexp.MustCompile(`(\d{1,4}(?:\.\d)?)\s*` + bookUnits)                                                                   // 12话
+	reBookRange  = regexp.MustCompile(`第?\s*` + bookNum + bookJoin + `第?\s*` + bookNum + `\s*` + unitChars)                                  // 第01-12卷、1-5卷
+	reBookPair   = regexp.MustCompile(`第\s*` + bookNum + `\s*` + unitChars + `(?:` + bookJoin + `第\s*` + bookNum + `\s*` + unitChars + `)?`) // 第1卷、第1卷-第12卷
+	reBookAll    = regexp.MustCompile(`[全共]\s*` + bookNum + `\s*` + unitChars)                                                               // 全12卷
+	reBookAllEnd = regexp.MustCompile(bookNum + `\s*` + unitChars + `\s*全`)                                                                  // 12卷全
+	reBookPlain  = regexp.MustCompile(`(\d{1,4}(?:\.\d)?)\s*` + unitChars)                                                                   // 12话
 	reBookAfter  = regexp.MustCompile(`卷\s?` + bookNum)                                                                                      // 卷三
 	reBookVol    = regexp.MustCompile(`(?i)(?:volumes?|vols?|book)[.\s_]*(\d{1,4}(?:\.\d)?)(?:[-~](?:v(?:ol(?:ume)?)?[.\s_]*)?(\d{1,4}(?:\.\d)?))?`)
 	reBookV      = regexp.MustCompile(`(?i)v(\d{1,3})(?:[-~]v?(\d{1,3}))?`)
