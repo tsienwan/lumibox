@@ -61,8 +61,22 @@ type pushed struct {
 
 func (p *pushService) RoundTrip(r *http.Request) (*http.Response, error) {
 	b, _ := io.ReadAll(r.Body)
+	// 先定下回什么再交出去：测试一收到就可能去改状态，那是给下一条用的。
+	code := int(p.status.Load())
 	p.got <- pushed{r, b}
-	return &http.Response{StatusCode: int(p.status.Load()), Body: http.NoBody, Request: r}, nil
+	return &http.Response{StatusCode: code, Body: http.NoBody, Request: r}, nil
+}
+
+// next 等推送服务收到下一条；一直没有就算失败，不要卡到整个测试超时。
+func (p *pushService) next(t *testing.T) pushed {
+	t.Helper()
+	select {
+	case r := <-p.got:
+		return r
+	case <-time.After(30 * time.Second):
+		t.Fatal("推送服务一直没有收到内容")
+		return pushed{}
+	}
 }
 
 func fakePush(n *Notifier) *pushService {
@@ -102,7 +116,7 @@ func TestWebPush(t *testing.T) {
 		t.Fatalf("只应该看到推送服务的主机名：%s", raw)
 	}
 	n.Send(Storage, "", 0, "/@admin/storages", "存储连不上", "{list}", "list", strings.Repeat("很长", 4000))
-	r := <-srv.got
+	r := srv.next(t)
 	if r.URL.String() != endpoint || r.Header.Get("Content-Encoding") != "aes128gcm" || r.Header.Get("Urgency") != "high" || r.Header.Get("TTL") == "" || len(r.body) > 4096 {
 		t.Fatalf("请求不对：%v，长度 %d", r.Header, len(r.body))
 	}
@@ -142,7 +156,7 @@ func TestWebPush(t *testing.T) {
 	// 推送服务说失效了：停用，不再发，也不重试。
 	srv.status.Store(410)
 	n.Send(Storage, "", 0, "/", "存储连不上", "")
-	<-srv.got
+	srv.next(t)
 	for range 200 {
 		if !n.Views()[name].Enabled {
 			break
