@@ -24,6 +24,17 @@ var ErrNotFound = errors.New("文件或目录不存在")
 // ErrExists 表示目标已经存在。
 var ErrExists = errors.New("目标已经存在")
 
+// ErrPartial 表示改名、移动没做完，新位置上已经有一部分内容（见 Partial）。
+var ErrPartial = errors.New("只做完了一部分")
+
+// Partial 在 err 上注明新位置上已经有内容了：上层要把那里的目录密码、拒绝规则留着。错误信息不变。
+func Partial(err error) error { return partial{err} }
+
+type partial struct{ error }
+
+func (p partial) Unwrap() error        { return p.error }
+func (p partial) Is(target error) bool { return target == ErrPartial }
+
 // LeftAs 是覆盖到一半的错误：旧文件已经删掉（或者说不准删没删），新的又没能改成原来的名字。这时临时文件可能是唯一的一份内容，
 // 驱动要留着它，用这条错误告诉用户它叫什么。不包住 err：包住“不存在”这类的，上层会按那一类去处理。
 func LeftAs(name string, err error) error {
@@ -106,6 +117,13 @@ type Mkdirer interface {
 // Renamer 重命名（同一目录内）。
 type Renamer interface {
 	Rename(ctx context.Context, obj Ref, newName string) (Entry, error)
+}
+
+// CopyRenamer 由改名时要把内容整个复制一遍的驱动（对象存储）实现：文件夹改名，连同里面的改名，一次复制做完。
+type CopyRenamer interface {
+	// CopyRename 把 obj 改成同一级的 newName。inside 是里面跟着改的名字：相对 obj 的路径 → 新名字（还在原来那一层）。
+	// 失败时尽量回到没动过的样子。resume 表示上次做到一半程序就被结束了，新位置上已有的是那时复制过去的，接着做完。
+	CopyRename(ctx context.Context, obj Ref, newName string, inside map[string]string, resume bool) (Entry, error)
 }
 
 // Mover 在同一存储内移动。

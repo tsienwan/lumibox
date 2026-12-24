@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"path"
@@ -48,7 +49,9 @@ type S3 struct {
 	cfg    Config
 	client *minio.Client
 	http   *http.Client
+	log    *slog.Logger
 	prefix string // 规范化后的前缀：空或以 / 结尾，不以 / 开头
+	conc   int    // 分段复制同时进行几段
 }
 
 // Init 建立客户端并确认存储桶可访问。
@@ -57,6 +60,8 @@ func (s *S3) Init(ctx context.Context, env driver.Env) error {
 		return err
 	}
 	s.http = env.HTTP()
+	s.log = env.Logger()
+	s.conc = min(max(env.Limits().UploadConcurrency, 1), 4)
 	u, err := url.Parse(strings.TrimSpace(s.cfg.Endpoint))
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return errors.New("服务地址要写成 https://主机名 的形式")
@@ -255,78 +260,38 @@ func (s *S3) Mkdir(ctx context.Context, parent driver.Ref, name string) (driver.
 	return driver.Entry{Name: name, IsDir: true, ModTime: time.Now()}, nil
 }
 
-// Rename 对象存储不能原地改名：复制到新键再删除旧键；目录要逐个对象处理。
+// Rename 把旧键复制成新键再删掉旧的；目录要逐个对象处理（见 copy.go）。
 func (s *S3) Rename(ctx context.Context, obj driver.Ref, newName string) (driver.Entry, error) {
+	return s.CopyRename(ctx, obj, newName, nil, false)
+}
+
+// CopyRename 实现 driver.CopyRenamer：文件夹和里面的名字一起改，每个对象只复制一次。
+func (s *S3) CopyRename(ctx context.Context, obj driver.Ref, newName string, inside map[string]string, resume bool) (driver.Entry, error) {
 	if err := validName(newName); err != nil {
 		return driver.Entry{}, err
 	}
-	return s.moveTo(ctx, obj.Path, path.Join(path.Dir(obj.Path), newName))
+	for _, n := range inside {
+		if err := validName(n); err != nil {
+			return driver.Entry{}, err
+		}
+	}
+	return s.relocate(ctx, obj.Path, path.Join(path.Dir(path.Clean("/"+obj.Path)), newName), relocation{move: true, inside: inside, resume: resume})
 }
 
 // Move 移动到同一存储的另一个目录。
 func (s *S3) Move(ctx context.Context, obj, dstDir driver.Ref) (driver.Entry, error) {
-	return s.moveTo(ctx, obj.Path, path.Join(dstDir.Path, path.Base(obj.Path)))
+	return s.relocate(ctx, obj.Path, path.Join(dstDir.Path, path.Base(obj.Path)), relocation{move: true})
 }
 
-func (s *S3) moveTo(ctx context.Context, src, dst string) (driver.Entry, error) {
-	if _, err := s.Stat(ctx, driver.Ref{Path: dst}); err == nil {
-		return driver.Entry{}, driver.ErrExists
-	}
-	e, err := s.Stat(ctx, driver.Ref{Path: src})
-	if err != nil {
-		return driver.Entry{}, err
-	}
-	if !e.IsDir {
-		if err := s.copyKey(ctx, s.key(src), s.key(dst)); err != nil {
-			return driver.Entry{}, err
-		}
-		if err := s.client.RemoveObject(ctx, s.cfg.Bucket, s.key(src), minio.RemoveObjectOptions{}); err != nil {
-			return driver.Entry{}, mapErr(err)
-		}
-		e.Name = path.Base(dst)
-		return e, nil
-	}
-	sp, dp := s.dirKey(src), s.dirKey(dst)
-	marker := s.hasMarker(ctx, src)
-	for o := range s.client.ListObjects(ctx, s.cfg.Bucket, minio.ListObjectsOptions{Prefix: sp, Recursive: true}) {
-		if o.Err != nil {
-			return driver.Entry{}, mapErr(o.Err)
-		}
-		to := dp + strings.TrimPrefix(o.Key, sp)
-		if strings.HasSuffix(o.Key, "/") {
-			// 目录标记不复制（有的服务把它当真目录，复制会失败），在新位置重新写一个。
-			if _, err := s.client.PutObject(ctx, s.cfg.Bucket, to, strings.NewReader(""), 0, minio.PutObjectOptions{}); err != nil {
-				return driver.Entry{}, mapErr(err)
-			}
-			continue
-		}
-		if err := s.copyKey(ctx, o.Key, to); err != nil {
-			return driver.Entry{}, err
-		}
-	}
-	if marker {
-		// 有的服务在递归列表里不返回目录标记，单独补一个。
-		if _, err := s.client.PutObject(ctx, s.cfg.Bucket, dp, strings.NewReader(""), 0, minio.PutObjectOptions{}); err != nil {
-			return driver.Entry{}, mapErr(err)
-		}
-	}
-	if err := s.removePrefix(ctx, sp); err != nil {
-		return driver.Entry{}, err
-	}
-	return driver.Entry{Name: path.Base(dst), IsDir: true, ModTime: time.Now()}, nil
+// Copy 在服务端复制到同一存储的另一个目录。
+func (s *S3) Copy(ctx context.Context, obj, dstDir driver.Ref) (driver.Entry, error) {
+	return s.relocate(ctx, obj.Path, path.Join(dstDir.Path, path.Base(obj.Path)), relocation{})
 }
 
 // hasMarker 报告目录标记对象是否存在。
 func (s *S3) hasMarker(ctx context.Context, p string) bool {
 	_, err := s.client.StatObject(ctx, s.cfg.Bucket, s.dirKey(p), minio.StatObjectOptions{})
 	return err == nil
-}
-
-func (s *S3) copyKey(ctx context.Context, from, to string) error {
-	_, err := s.client.CopyObject(ctx,
-		minio.CopyDestOptions{Bucket: s.cfg.Bucket, Object: to},
-		minio.CopySrcOptions{Bucket: s.cfg.Bucket, Object: from})
-	return mapErr(err)
 }
 
 func (s *S3) removePrefix(ctx context.Context, pfx string) error {

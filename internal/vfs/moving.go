@@ -98,13 +98,16 @@ func (m *Manager) SameButCase(ctx context.Context, a, b string) (bool, error) {
 }
 
 // outcome 判断动文件的结果。出错时看看原处的还在不在：有的网盘是做成了、回话时才断的，
-// 这时撤回新位置上的限制，内容就露出来了。
+// 这时撤回新位置上的限制，内容就露出来了。对象存储可能两边都有，由驱动说明（见 driver.Partial）。
 func (m *Manager) outcome(ctx context.Context, from string, err error) follow.Result {
 	if err == nil {
 		return follow.Done
 	}
 	if errors.Is(err, driver.ErrNotSupported) || errors.Is(err, driver.ErrExists) {
 		return follow.Undone
+	}
+	if errors.Is(err, driver.ErrPartial) {
+		return follow.Partly
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
