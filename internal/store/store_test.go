@@ -85,9 +85,10 @@ func TestMigrateProgress(t *testing.T) {
 }
 
 // 第 23 条迁移：应用密码和 API 令牌的编号不再重用。旧数据一项不差，约束还在；删掉最后一个再新建，编号不会是原来那个。
+// 用户已经不在了的那些（用别的工具删过用户）不搬，也不让升级失败。
 func TestMigrateCredentialIDs(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "t.db")
-	db, err := sql.Open("sqlite", "file:"+p+"?_pragma=foreign_keys(1)")
+	db, err := sql.Open("sqlite", "file:"+p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,6 +130,9 @@ func TestMigrateCredentialIDs(t *testing.T) {
 	before := map[string]string{}
 	for table, cols := range tables {
 		before[table] = dump(db, table)
+		if _, err := db.Exec(`INSERT INTO ` + table + `(id, user_id, name, prefix, hash, created_at) VALUES (4, 9, '用户没了', 'p4', 'h4', 0)`); err != nil {
+			t.Fatal(err)
+		}
 		var have int
 		db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?)`, table).Scan(&have)
 		if want := strings.Count(cols, ",") + 1; have != want {

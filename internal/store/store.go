@@ -459,7 +459,8 @@ var migrations = []string{
 	) WITHOUT ROWID;`,
 
 	// 23：应用密码和 API 令牌的编号不再重用（AUTOINCREMENT 只能重建表加上）：修改和吊销都按编号认，
-	// 删掉编号最大的再新建一个，别处还开着的旧窗口就会改到、删到新的那个
+	// 删掉编号最大的再新建一个，别处还开着的旧窗口就会改到、删到新的那个。
+	// 用户已经不在了的不搬（有人用别的工具删过用户时会留下，本来就用不了）：搬过去违反外键，升级失败，程序就启动不了
 	`CREATE TABLE app_passwords_new (
 		id         INTEGER PRIMARY KEY AUTOINCREMENT,
 		user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -472,7 +473,8 @@ var migrations = []string{
 		last_used  INTEGER NOT NULL DEFAULT 0
 	);
 	INSERT INTO app_passwords_new(id, user_id, name, prefix, hash, read_only, paths, created_at, last_used)
-		SELECT id, user_id, name, prefix, hash, read_only, paths, created_at, last_used FROM app_passwords;
+		SELECT id, user_id, name, prefix, hash, read_only, paths, created_at, last_used FROM app_passwords
+		WHERE user_id IN (SELECT id FROM users);
 	DROP TABLE app_passwords;
 	ALTER TABLE app_passwords_new RENAME TO app_passwords;
 	CREATE TABLE mcp_tokens_new (
@@ -489,7 +491,8 @@ var migrations = []string{
 		last_used      INTEGER NOT NULL DEFAULT 0
 	);
 	INSERT INTO mcp_tokens_new(id, user_id, name, prefix, hash, read_only, paths, allow_settings, expires_at, created_at, last_used)
-		SELECT id, user_id, name, prefix, hash, read_only, paths, allow_settings, expires_at, created_at, last_used FROM mcp_tokens;
+		SELECT id, user_id, name, prefix, hash, read_only, paths, allow_settings, expires_at, created_at, last_used FROM mcp_tokens
+		WHERE user_id IN (SELECT id FROM users);
 	DROP TABLE mcp_tokens;
 	ALTER TABLE mcp_tokens_new RENAME TO mcp_tokens;`,
 }
