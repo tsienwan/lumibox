@@ -10,6 +10,8 @@ import (
 )
 
 // migrations 按顺序执行，每条执行一次。只能在末尾追加。
+// 编号会交到外面去的表（接口、签名地址、别的表里记着）一律写 AUTOINCREMENT：删掉的编号不能再发给新的一行。
+// 重建这些表时，sqlite_sequence 里记着用到了几号的那一行也要带到新表。
 var migrations = []string{
 	// 1：用户、会话、凭据、设置、存储
 	`CREATE TABLE users (
@@ -495,6 +497,67 @@ var migrations = []string{
 		WHERE user_id IN (SELECT id FROM users);
 	DROP TABLE mcp_tokens;
 	ALTER TABLE mcp_tokens_new RENAME TO mcp_tokens;`,
+
+	// 24：其余会交到外面去的编号也不再重用。最重的是用户：没到期的签名地址里写着用户编号，删了人再新建一个，
+	// 拿到同一个编号，旧地址就按新用户的权限又能用了；旧的操作记录、流量、任务也会算到新用户名下。
+	//
+	// 不像上一条那样重建表：users 被十几张表用外键引用，迁移在事务里关不掉外键，DROP TABLE 会连带删光会话、分享、收藏。
+	// AUTOINCREMENT 不影响数据怎么存，只改表的定义就行（SQLite 文档里给“不影响存储内容的改动”的办法），一行数据都不碰；
+	// RESET 让后面的语句按新定义重新解析，定义改坏了会在这个事务里报错、整个退回。
+	//
+	// 从现有的（升级后还没新建过就先删掉了，也要记得）和别处还记着的（升级之前就删掉了）最大编号往后发。
+	// 记着的编号有的是接口原样存下的（规则的主体、单点登录的默认组），大得离谱的不算。
+	`PRAGMA writable_schema = ON;
+	UPDATE sqlite_schema SET sql = replace(sql, 'INTEGER PRIMARY KEY,', 'INTEGER PRIMARY KEY AUTOINCREMENT,')
+		WHERE type = 'table' AND name IN ('users', 'groups', 'rules', 'storages', 'tasks', 'favorites', 'versions');
+	PRAGMA writable_schema = RESET;
+	CREATE TABLE used_ids (name TEXT, id INTEGER);
+	INSERT INTO used_ids(name, id)
+		SELECT 'users', id FROM users
+		UNION SELECT 'users', user_id FROM sessions
+		UNION SELECT 'users', user_id FROM user_groups
+		UNION SELECT 'users', user_id FROM user_avatars
+		UNION SELECT 'users', user_id FROM totp
+		UNION SELECT 'users', user_id FROM recovery_codes
+		UNION SELECT 'users', user_id FROM passkeys
+		UNION SELECT 'users', user_id FROM oidc_links
+		UNION SELECT 'users', user_id FROM app_passwords
+		UNION SELECT 'users', user_id FROM mcp_tokens
+		UNION SELECT 'users', user_id FROM play_progress
+		UNION SELECT 'users', user_id FROM favorites
+		UNION SELECT 'users', user_id FROM recent
+		UNION SELECT 'users', user_id FROM trash
+		UNION SELECT 'users', user_id FROM events
+		UNION SELECT 'users', user_id FROM traffic
+		UNION SELECT 'users', creator_id FROM shares
+		UNION SELECT 'users', creator_id FROM receive_links
+		UNION SELECT 'users', creator_id FROM tasks
+		UNION SELECT 'users', created_by FROM schedules
+		UNION SELECT 'users', subject_id FROM rules WHERE subject_kind = 'user'
+		UNION SELECT 'users', CAST(substr(name, 11) AS INTEGER) FROM secrets WHERE name GLOB 'auth/totp/*'
+		UNION SELECT 'groups', id FROM groups
+		UNION SELECT 'groups', group_id FROM user_groups
+		UNION SELECT 'groups', group_id FROM storage_groups
+		UNION SELECT 'groups', subject_id FROM rules WHERE subject_kind = 'group'
+		UNION SELECT 'groups', t.atom FROM settings s, json_tree(CASE WHEN json_valid(s.value) THEN s.value ELSE '{}' END) t
+			WHERE s.key = 'oidc' AND t.key = 'default_group'
+		UNION SELECT 'storages', id FROM storages
+		UNION SELECT 'storages', storage_id FROM storage_groups
+		UNION SELECT 'storages', storage_id FROM trash
+		UNION SELECT 'storages', loc_id FROM trash
+		UNION SELECT 'storages', loc_id FROM versions
+		UNION SELECT 'storages', loc_id FROM traffic
+		UNION SELECT 'storages', CAST(substr(name, 9) AS INTEGER) FROM secrets WHERE name GLOB 'storage/*'
+		UNION SELECT 'rules', id FROM rules
+		UNION SELECT 'favorites', id FROM favorites
+		UNION SELECT 'versions', id FROM versions
+		UNION SELECT 'tasks', id FROM tasks
+		UNION SELECT 'tasks', task_id FROM task_failures
+		UNION SELECT 'tasks', last_task FROM schedules
+		UNION SELECT 'tasks', CAST(substr(target, 2) AS INTEGER) FROM events WHERE action GLOB 'task.*' AND target GLOB '#*';
+	INSERT INTO sqlite_sequence(name, seq)
+		SELECT name, MAX(id) FROM used_ids WHERE id BETWEEN 1 AND 1000000000 GROUP BY name;
+	DROP TABLE used_ids;`,
 }
 
 // Open 打开（必要时创建）数据库并执行未执行过的迁移；要改结构时先留一份快照（见 snapshot.go）。
