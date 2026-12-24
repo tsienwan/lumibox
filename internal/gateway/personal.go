@@ -158,10 +158,7 @@ func (s *Server) favorites(r *http.Request, u *auth.User) ([]favorite, error) {
 			// 别人之后改的名字不能露出来，只显示上一次给本人看到的。
 			v.Path = f.Shown
 		case seeLocked:
-			v.Path, v.IsDir = access.Strip(u, where), true
-			if !s.Access.CanSee(u, where) { // 锁设在本人的根目录上面
-				v.Path = "/"
-			}
+			v.Path, v.IsDir = lockedAt(u, where), true
 		default:
 			if v.Path = access.Strip(u, f.Path); v.Path != f.Shown {
 				s.Personal.SetShown(f.ID, v.Path)

@@ -25,6 +25,7 @@ import { FavStrip } from "../components/Favorites";
 import { favoritesOutdated, isFavorite, refreshFavorites, toggleFavorites, useFavorites } from "../favorites";
 import { noteOpened, openedAfter } from "../recent";
 import { recall, remember } from "../remember";
+import { scopeCovers } from "../scopes";
 import { noQuery, parseSearch, searchURL } from "../search";
 import { SearchView } from "./files/SearchView";
 import { canPickFolder, collectDrop, fromDirInput, useUploadsContext, type PendingFile } from "./files/uploads";
@@ -138,7 +139,7 @@ export function Files({ guest = false, admin = false, onFind }: { guest?: boolea
   vaultRoot.current = data?.vault?.path ?? vaultRoot.current;
   const quiet = useCallback(() => { if (vaultRoot.current) stopIn(vaultRoot.current); }, []);
   // 库里的音乐只在库里放：离开之后没有页面盯着它什么时候锁上。
-  useEffect(() => { const v = vaultRoot.current; if (v && path !== v && !path.startsWith(v + "/")) quiet(); }, [path]);
+  useEffect(() => { const v = vaultRoot.current; if (v && !scopeCovers(v, path)) quiet(); }, [path]);
   useEffect(() => quiet, []);
   const vaultLocked = useCallback(() => {
     quiet();
@@ -149,7 +150,7 @@ export function Files({ guest = false, admin = false, onFind }: { guest?: boolea
   }, []);
   useVaultIdle(data?.vault, vaultLocked);
   const root = vaultRoot.current;
-  const inVault = data ? !!data.vault : !error && !!root && (path === root || path.startsWith(root + "/")); // 没读到时，还在刚才那个加密库里才画“锁定”
+  const inVault = data ? !!data.vault : !error && !!root && scopeCovers(root, path); // 没读到时，还在刚才那个加密库里才画“锁定”
   const lockVault = () => { const vp = data?.vault?.path; if (vp) api.vaultLock(vp).catch(() => {}); vaultLocked(); };
 
   // 从搜索结果跳过来：选中并滚动到那一项；双击过来的还要直接打开它。

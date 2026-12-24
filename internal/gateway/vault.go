@@ -163,7 +163,16 @@ func (s *Server) vaultInfo(u *auth.User, g string) any {
 	if after <= 0 {
 		return nil
 	}
-	return map[string]any{"path": access.Strip(u, mp), "lock_after": int(after / time.Second)}
+	return map[string]any{"path": lockedAt(u, mp), "lock_after": int(after / time.Second)}
+}
+
+// lockedAt 把锁着的地方（加密库的挂载位置、设了密码的目录）换成 u 看到的路径。它可能在 u 的根目录上面，
+// 对他来说就是整个根目录：返回 /，不露出上面叫什么。
+func lockedAt(u *auth.User, g string) string {
+	if auth.InScopes([]string{g}, u.Root) {
+		return "/"
+	}
+	return access.Strip(u, g)
 }
 
 // handleVaultTouch 页面上有操作（点击、按键、滚动）时定期调用，让服务器知道人还在：只看不点时也不会被锁上。

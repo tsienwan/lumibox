@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"testing"
 
+	"github.com/tsienwan/lumibox/internal/access"
 	"github.com/tsienwan/lumibox/internal/auth"
 )
 
@@ -97,6 +98,49 @@ func TestVaultLock(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("API 令牌不应该受锁定影响：%d", resp.StatusCode)
 	}
+}
+
+// 用户的根目录在加密库里面：告诉页面的锁定位置是他的整个根目录，不是根目录上面的名字；页面拿它去续期、锁定都管用。
+// 收藏里“去哪里解锁”也一样，目录密码设在根目录上面时也是。
+func TestLockAboveRoot(t *testing.T) {
+	g := newGW(t)
+	g.storage("/保险箱", "crypt", map[string]any{"remote": "/乙", "password": "correct horse", "salt": "battery",
+		"filename_mode": "standard", "dir_name_encrypt": true, "encoding": "base32", "lock_minutes": 5.0})
+	for _, d := range [][2]string{{"/保险箱", "家"}, {"/保险箱/家", "相册"}, {"/甲", "家"}, {"/甲/家", "相册"}} {
+		g.fs.Mkdir(g.ctx, d[0], d[1])
+	}
+	// 规则只开到各自的根目录：上级目录他“看得到”（通往有权限的地方），名字也不该露出来。
+	for name, root := range map[string]string{"bob": "/保险箱/家", "eve": "/甲/家"} {
+		g.user(name, root)
+		g.rule(root, "allow", access.List, access.Read)
+	}
+	bob, eve := g.login("bob"), g.login("eve")
+	unlock := func() {
+		t.Helper()
+		if n, out := bob.do("POST", "/api/v1/fs/vault/unlock", map[string]string{"path": "/", "password": "password1"}); n != 200 {
+			t.Fatalf("解锁失败：%d %v", n, out)
+		}
+	}
+	unlock()
+	_, out := list(bob, "/相册")
+	if v, _ := out["vault"].(map[string]any); v == nil || v["path"] != "/" {
+		t.Fatalf("锁定的位置应该是他的根目录：%v", out["vault"])
+	}
+	g.fav(bob, "/相册")
+	if n, out := bob.do("POST", "/api/v1/fs/vault/touch", map[string]string{"path": "/"}); n != 200 {
+		t.Errorf("续期应该成功：%d %v", n, out)
+	}
+	bob.do("POST", "/api/v1/fs/vault/lock", map[string]string{"path": "/"})
+	if n, out := list(bob, "/相册"); n != 403 || errCode(out) != "vault_locked" {
+		t.Errorf("应该锁上了：%d %v", n, out)
+	}
+	g.wantFavs(bob, "/ locked")
+	unlock()
+	g.wantFavs(bob, "/相册")
+
+	g.fav(eve, "/相册")
+	g.lock("/甲", "door-pass")
+	g.wantFavs(eve, "/ locked")
 }
 
 // 锁着的加密库不能换个入口绕过去：复制出来、改名、删除、打包、分享都一样，连带它的上级目录一起动也不行。管理员也一样。
