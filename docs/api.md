@@ -71,8 +71,6 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | POST | `/me/mcp-tokens` | **再验证**。`{name, paths, read_only, allow_settings, expires_at}` → `{token, item, endpoint}`（明文只返回这一次；`paths` 见下面的说明；`allow_settings` 只对管理员有效；`expires_at` 为 0 表示不过期） |
 | PUT | `/me/mcp-tokens/{id}` | **再验证**。`{name, paths, read_only, allow_settings, expires_at?}` → `{item}`：整份替换，令牌本身不变，下一个请求（MCP 和 HTTP 接口）就按新的权限；`expires_at` 不传表示保持不变，过期的令牌重新给一个时间就能接着用。之前用它签出的下载地址仍然到期才失效 |
 | DELETE | `/me/mcp-tokens/{id}` | 吊销（立即失效，MCP 和 HTTP 接口都不能再用） |
-
-应用密码和 API 令牌的 `paths` 是能访问的目录（按用户看到的路径，以 `/` 开头），最多 20 个；新建时不填表示用户能访问的全部目录。修改是整份替换，`paths` 和 `read_only` 都必须填，漏了返回 400，不会当成全部目录或者可写；`allow_settings` 不填按不允许。只读的令牌不能同时允许修改设置，两个都传时按只读算。修改别人的或不存在的返回 404。保存时去掉重复的和被别的目录包含的（填了 `/a` 就不必再填 `/a/b`，`/photos` 不包含 `/photos2`），按字典序排好后返回；包含 `/` 时只剩 `/`。管理员改了用户的根目录以后，存着的目录不跟着变，能访问的始终是两者的交集：返回的 `paths` 只有根目录里面的部分，盖住整个根目录的显示成 `/`，在根目录外面的不列（一个都不在里面时是空的，这个凭据暂时什么都打不开）；修改时原样交回来，就是不动目录。
 | GET | `/me/oidc/{id}/link` | 302 去绑定单点登录账号；最近没验证过身份时 302 回设置页。不是从回调所在的地址打开的绑不成，302 回设置页，原因代码是 `other_address`；反向代理改写了 `Host`、浏览器其实就在那个地址上时，带上 `?here=1`。回来时要在同一个浏览器里、仍然登录着这个账号；这个身份已经绑定了别的账号时不改，原因代码是 `taken` |
 | DELETE | `/me/oidc/{id}` | 解除绑定 |
 | GET | `/me/sessions` | 登录设备 → `[{id, created_at, seen_at, ip, ua, persistent, current}]`，最近用过的在前；`id` 是会话的固定编号（不是令牌） |
@@ -93,6 +91,8 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | DELETE | `/me/avatar` | 移除头像 |
 | GET | `/manifest` | 装到主屏幕用的应用说明（要求登录，用 Cookie）：站点名、图标、启动画面颜色和系统分享的登记 |
 | GET | `/avatars/{id}?v=` | 头像 PNG（要求登录）；`v` 取 `/boot` 或用户列表里的 `avatar`，为 0 表示没有头像 |
+
+应用密码和 API 令牌的 `paths` 是能访问的目录（按用户看到的路径，以 `/` 开头），最多 20 个；新建时不填表示用户能访问的全部目录。修改是整份替换，`paths` 和 `read_only` 都必须填，漏了返回 400，不会当成全部目录或者可写；`allow_settings` 不填按不允许。只读的令牌不能同时允许修改设置，两个都传时按只读算。修改别人的或不存在的返回 404。保存时去掉重复的和被别的目录包含的（填了 `/a` 就不必再填 `/a/b`，`/photos` 不包含 `/photos2`），按字典序排好后返回；包含 `/` 时只剩 `/`。管理员改了用户的根目录以后，存着的目录不跟着变，能访问的始终是两者的交集：返回的 `paths` 只有根目录里面的部分，盖住整个根目录的显示成 `/`，在根目录外面的不列（一个都不在里面时是空的，这个凭据暂时什么都打不开）；修改时原样交回来，就是不动目录。
 
 ## 文件（访客可用）
 
@@ -175,7 +175,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | GET | `/shares?all=1` | **令牌**。自己的分享（管理员加 `all=1` 看全部，这时 `paths` 从整个网盘算起，不加时从自己的根目录算起）：`[{id,creator,paths,has_password,expires_at,max_access,accessed,allow_download,allow_preview,proxy,remark,disabled,created_at,valid}]` |
 | POST | `/shares` | **令牌**。`{id?, paths, password?, expires_at, max_access, allow_download, allow_preview, proxy, remark}` → 分享；`password` 不传或为 null 表示不设 |
 | GET | `/shares/{id}/visits` | **令牌**。访问记录，只有创建的人和管理员能看 → `{items:[{at,ip,from,action,path}], days:[{day,visits,downloads}], today, keep}`；`from` 是 self（本机）、lan（局域网）、wan（外网），`action` 是 open、view、download，`path` 是分享内的路径；`days` 只有有人来过的日子，`keep` 是保留天数（0 表示不清理） |
-| PUT | `/shares/{id}?all=1` | **令牌**。同上；`password` 为 null 表示不修改，空字符串表示去掉。`all=1` 和列表里的一样：把“全部”里看到的存回去时要加上 |
+| PUT | `/shares/{id}?all=1` | **令牌**。同上；`password` 为 null 表示不修改，空字符串表示去掉。`all=1` 和列表里的一样：把“全部”里看到的存回去时要加上。`paths` 照列表里的原样交回来就是不动；管理员改过根目录、已经在自己根目录外面的返回 403 |
 | DELETE | `/shares/{id}` | **令牌**。|
 | GET | `/s/{id}` | 公开：`{id, has_password, unlocked, expires_at, allow_download, allow_preview, creator, title}`，失效时 404 |
 | POST | `/s/{id}/unlock` | 公开：`{password}` |
