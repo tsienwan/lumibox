@@ -593,6 +593,9 @@ func (d *Quark) Put(ctx context.Context, dir driver.Ref, up driver.Upload) (driv
 		fid = e.ID
 	}
 	if had {
+		// 取消了也要换完：停在删掉旧文件和改名之间的话，文件就只剩临时名字了。
+		ctx, done := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer done()
 		if err := d.removeID(ctx, old.ID); err != nil {
 			_ = d.removeID(ctx, fid)
 			return driver.Entry{}, err

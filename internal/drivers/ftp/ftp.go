@@ -554,16 +554,22 @@ func (f *FTP) Put(ctx context.Context, dir driver.Ref, up driver.Upload) (driver
 	if err == nil && !up.ModTime.IsZero() && c.IsSetTimeSupported() {
 		c.SetTime(tmp, up.ModTime)
 	}
-	if err == nil && exists {
-		// RNTO 覆盖已有文件的行为各服务器不同，先删掉旧文件。
-		if err = c.Delete(dst); mapErr(err) == driver.ErrNotFound {
-			err = nil
+	cancelled := !stop()
+	if err == nil && !cancelled {
+		// 从这里开始，取消了也要换完：停在删掉旧文件和改名之间的话，新旧两份都没有了。
+		limit := time.AfterFunc(30*time.Second, func() { c.Quit() })
+		if exists {
+			// RNTO 覆盖已有文件的行为各服务器不同，先删掉旧文件。
+			if err = c.Delete(dst); mapErr(err) == driver.ErrNotFound {
+				err = nil
+			}
 		}
+		if err == nil {
+			err = c.Rename(tmp, dst)
+		}
+		limit.Stop()
 	}
-	if err == nil {
-		err = c.Rename(tmp, dst)
-	}
-	if !stop() {
+	if cancelled {
 		// 已经因为取消关掉了连接，换一条新连接清理临时文件。
 		f.release(p, errInvalid)
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)

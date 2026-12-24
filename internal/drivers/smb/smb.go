@@ -502,8 +502,12 @@ func (s *SMB) Put(ctx context.Context, dir driver.Ref, up driver.Upload) (driver
 	if err != nil {
 		return driver.Entry{}, err
 	}
-	sh := c.share.WithContext(ctx)
-	f, err := sh.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	// 文件上的操作用另一个上下文，取消之后再留 15 秒：文件没关上就删不掉（共享冲突），临时文件会留在用户的目录里。
+	// 取消由 ctxReader 在两次写之间发现。
+	fctx, stop := context.WithCancel(context.WithoutCancel(ctx))
+	defer stop()
+	defer context.AfterFunc(ctx, func() { time.AfterFunc(15*time.Second, stop) })()
+	f, err := c.share.WithContext(fctx).OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		if isConnErr(err) {
 			s.drop(c)
@@ -529,6 +533,10 @@ func (s *SMB) Put(ctx context.Context, dir driver.Ref, up driver.Upload) (driver
 	if err := f.Close(); err != nil {
 		return driver.Entry{}, mapErr(err)
 	}
+	// 从这里开始，取消了也要换完：停在删掉旧文件和改名之间的话，新旧两份都没有了。
+	fin, done := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer done()
+	sh := c.share.WithContext(fin)
 	if !up.ModTime.IsZero() {
 		sh.Chtimes(tmp, time.Now(), up.ModTime)
 	}
