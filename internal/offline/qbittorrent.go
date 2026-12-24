@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 )
 
 // QbitConfig 是 qBittorrent 的配置。需要打开 Web UI，并且和 Lumibox 看到同一个下载目录。
@@ -30,6 +31,8 @@ type Qbit struct {
 	mu      sync.Mutex
 	cookies []*http.Cookie // 登录拿到的会话 Cookie（SID）
 	logged  bool
+	since   time.Time // 从什么时候起等 qBittorrent 去取种子（加的是种子的地址时）
+	fetched bool      // 已经取来过了
 }
 
 // NewQbit 建立 qBittorrent 客户端，不发请求。
@@ -43,7 +46,17 @@ func NewQbit(cfg QbitConfig, client *http.Client) (*Qbit, error) {
 
 func (q *Qbit) Slug() string { return "qbittorrent" }
 
-var errQbitBanned = errors.New("qBittorrent 拒绝登录：失败次数太多，这个 IP 被暂时封禁了")
+var (
+	errQbitBanned  = errors.New("qBittorrent 拒绝登录：失败次数太多，这个 IP 被暂时封禁了")
+	errQbitRefused = errors.New("qBittorrent 没有接受这个任务（可能已经存在，或者种子无效）")
+	errQbitFetch   = errors.New("qBittorrent 一直没能从这个地址取来种子。请确认它是种子的地址，并且 qBittorrent 连得上")
+)
+
+// qbitFetchTimeout 是加种子的地址以后，等 qBittorrent 把种子取来的最长时间。
+var qbitFetchTimeout = 2 * time.Minute
+
+// succeeded：以前成功都是 200；5.3.1 登录成功是 204，加地址是 202。
+func succeeded(code int) bool { return code >= 200 && code < 300 }
 
 // qbitTag 是 Lumibox 添加的任务都带的标签，方便在 qBittorrent 里认出来。
 const qbitTag = "lumibox"
@@ -71,7 +84,7 @@ func (q *Qbit) login(ctx context.Context) error {
 	if resp.StatusCode == http.StatusUnauthorized || strings.TrimSpace(string(body)) == "Fails." {
 		return ErrAuth
 	}
-	if resp.StatusCode != http.StatusOK {
+	if !succeeded(resp.StatusCode) {
 		return remoteErr("qBittorrent", body)
 	}
 	q.mu.Lock()
@@ -128,7 +141,9 @@ func (q *Qbit) do(ctx context.Context, method, p string, body []byte, contentTyp
 			return nil, ErrAuth
 		case resp.StatusCode == http.StatusNotFound:
 			return nil, ErrNotFound
-		case resp.StatusCode != http.StatusOK:
+		case resp.StatusCode == http.StatusConflict:
+			return nil, errQbitRefused
+		case !succeeded(resp.StatusCode):
 			return nil, remoteErr("qBittorrent", data)
 		}
 		return data, nil
@@ -189,8 +204,11 @@ func (q *Qbit) Add(ctx context.Context, src Source, dir string) (string, error) 
 		return "", err
 	}
 	if strings.TrimSpace(string(data)) == "Fails." {
-		return "", errors.New("qBittorrent 没有接受这个任务（可能已经存在，或者种子无效）")
+		return "", errQbitRefused
 	}
+	q.mu.Lock()
+	q.since, q.fetched = time.Now(), false
+	q.mu.Unlock()
 	return handle, nil
 }
 
@@ -226,12 +244,33 @@ func (q *Qbit) find(ctx context.Context, handle string) (qbitTorrent, error) {
 	return list[0], nil
 }
 
+// fetching 是按标签找不到任务时的状态：加的是种子的地址，qBittorrent 先答应下来、再自己去取，取来之前列表里没有它。
+func (q *Qbit) fetching() (Status, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	switch {
+	case q.fetched: // 取来过又没了，是在 qBittorrent 里被删掉了
+		return Status{}, ErrNotFound
+	case q.since.IsZero(): // 程序重启过，从现在算起
+		q.since = time.Now()
+	case time.Since(q.since) > qbitFetchTimeout:
+		return Status{State: Failed, Error: errQbitFetch.Error()}, nil
+	}
+	return Status{State: Waiting}, nil
+}
+
 // Status 查询任务状态，完成或做种时带上文件列表。
 func (q *Qbit) Status(ctx context.Context, handle string) (Status, error) {
 	t, err := q.find(ctx, handle)
+	if errors.Is(err, ErrNotFound) && strings.HasPrefix(handle, "tag:") {
+		return q.fetching()
+	}
 	if err != nil {
 		return Status{}, err
 	}
+	q.mu.Lock()
+	q.fetched = true
+	q.mu.Unlock()
 	out := Status{Name: t.Name, Total: t.Size, Done: t.Completed, Speed: t.DLSpeed, Dir: t.SavePath}
 	switch t.State {
 	case "error", "missingFiles":

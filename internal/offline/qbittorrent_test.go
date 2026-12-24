@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeQbit 是一个假的 qBittorrent Web API v2。
@@ -227,4 +228,98 @@ func cutTag(h string) (string, bool) {
 		return h[4:], true
 	}
 	return "", false
+}
+
+// qBittorrent 5.3 的 Web API 换了状态码：登录成功是 204、没有内容，密码不对是 401；加任务失败是 409；
+// 加地址是 202，种子还没取来时列表里先没有它。返回值照 5.3.1 实测的写。
+func TestQbit53(t *testing.T) {
+	ctx := context.Background()
+	password := "pw-" + randomID(4)
+	var added string // 已经加进来的标签
+	refuse := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v2/auth/login" {
+			if r.FormValue("password") != password {
+				http.Error(w, "Unauthorized", http.StatusUnauthorized)
+				return
+			}
+			http.SetCookie(w, &http.Cookie{Name: "QBT_SID_8080", Value: "s", Path: "/"})
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if c, err := r.Cookie("QBT_SID_8080"); err != nil || c.Value != "s" {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/v2/app/version":
+			_, _ = io.WriteString(w, "v5.3.1")
+		case "/api/v2/torrents/add":
+			switch {
+			case refuse:
+				http.Error(w, "Conflict", http.StatusConflict)
+			case r.FormValue("urls") != "" && magnetHash(r.FormValue("urls")) == "":
+				w.WriteHeader(http.StatusAccepted)
+				_, _ = io.WriteString(w, `{"added_torrent_ids":[],"failure_count":0,"pending_count":1,"success_count":0}`)
+			default:
+				_, _ = io.WriteString(w, `{"added_torrent_ids":["x"],"failure_count":0,"pending_count":0,"success_count":1}`)
+			}
+		case "/api/v2/torrents/info":
+			if tag := r.URL.Query().Get("tag"); tag != "" && tag == added {
+				_, _ = io.WriteString(w, `[{"hash":"h","name":"demo","state":"downloading","size":10,"completed":4}]`)
+				return
+			}
+			_, _ = io.WriteString(w, "[]")
+		}
+	}))
+	defer srv.Close()
+
+	bad, _ := NewQbit(QbitConfig{URL: srv.URL, Username: "admin", Password: "wrong"}, srv.Client())
+	if err := bad.Ready(ctx); !errors.Is(err, ErrAuth) {
+		t.Fatalf("密码不对应该是 ErrAuth，得到 %v", err)
+	}
+	q, _ := NewQbit(QbitConfig{URL: srv.URL, Username: "admin", Password: password}, srv.Client())
+	if err := q.Ready(ctx); err != nil {
+		t.Fatalf("登录：%v", err)
+	}
+	if _, err := q.Add(ctx, Source{URL: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"}, t.TempDir()); err != nil {
+		t.Fatalf("加磁力链：%v", err)
+	}
+
+	// 种子的地址：qBittorrent 先答应下来，再自己去取种子。取来之前是“等待中”，不是“找不到”。
+	h, err := q.Add(ctx, Source{URL: "https://example.com/demo.torrent"}, t.TempDir())
+	if err != nil {
+		t.Fatalf("加种子的地址：%v", err)
+	}
+	if st, err := q.Status(ctx, h); err != nil || st.State != Waiting {
+		t.Fatalf("种子还没取来时应该是等待中：%+v %v", st, err)
+	}
+	added, _ = cutTag(h)
+	if st, err := q.Status(ctx, h); err != nil || st.State != Downloading || st.Done != 4 {
+		t.Fatalf("取来以后：%+v %v", st, err)
+	}
+	// 取来过又没了，是在 qBittorrent 里被删掉了。
+	added = ""
+	if _, err := q.Status(ctx, h); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("删掉后应该找不到，得到 %v", err)
+	}
+
+	// 一直取不来（地址不是种子）时不能永远等下去。
+	defer func(d time.Duration) { qbitFetchTimeout = d }(qbitFetchTimeout)
+	qbitFetchTimeout = 30 * time.Millisecond
+	if h, err = q.Add(ctx, Source{URL: "https://example.com/page"}, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := q.Status(ctx, h); err != nil || st.State != Waiting {
+		t.Fatalf("刚加上应该是等待中：%+v %v", st, err)
+	}
+	time.Sleep(40 * time.Millisecond)
+	if st, err := q.Status(ctx, h); err != nil || st.State != Failed || st.Error == "" {
+		t.Fatalf("等太久应该算失败：%+v %v", st, err)
+	}
+
+	refuse = true
+	if _, err := q.Add(ctx, Source{Torrent: testTorrent()}, t.TempDir()); !errors.Is(err, errQbitRefused) {
+		t.Fatalf("没接受时应该说明原因，得到 %v", err)
+	}
 }
