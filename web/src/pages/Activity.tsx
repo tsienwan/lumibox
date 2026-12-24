@@ -4,6 +4,7 @@ import { ChevronRight, CircleAlert, FileText, HardDrive, History, KeyRound, List
 import { useSearchParams } from "react-router-dom";
 import { api, type ActivityEvent, type AdminUser } from "../api";
 import { useT } from "../i18n";
+import { recall, remember } from "../remember";
 import { DaysDialog } from "../components/DaysDialog";
 import { Select } from "../components/Select";
 import { Empty, Modal, PageHead, fmtUnix, toast } from "../components/ui";
@@ -86,7 +87,7 @@ export function Activity() {
   const t = useT();
   const [list, setList] = useState<ActivityEvent[] | null>(null);
   const [next, setNext] = useState(0);
-  const [days, setDays] = useState(0);
+  const [days, setDays] = useState<number | null>(null); // 没读到之前不能说“一直保留”，也不能拿去当“保留时间”的当前值
   const [err, setErr] = useState("");
   const [q, setQ] = useState("");
   const [params] = useSearchParams();
@@ -96,6 +97,7 @@ export function Activity() {
   const [dialog, setDialog] = useState<"days" | ActivityEvent | null>(null);
   const seq = useRef(0);
   const text = q.trim();
+  const putDays = (d: number) => { remember("activity.days", d); setDays(d); };
 
   const load = useCallback(async (before = 0) => {
     const n = ++seq.current;
@@ -103,7 +105,7 @@ export function Activity() {
       const r = await api.activity({ q: text, group, user, before });
       if (n !== seq.current) return;
       setList((old) => (before ? [...(old ?? []), ...r.items] : r.items));
-      setNext(r.next); setDays(r.days); setErr("");
+      setNext(r.next); putDays(r.days); setErr("");
     } catch (e) { if (n === seq.current) setErr((e as Error).message); }
   }, [text, group, user]);
   // 边输入边筛选，停下来 250 毫秒再查。
@@ -114,13 +116,14 @@ export function Activity() {
   useEffect(() => { api.users().then((l) => setUsers(l ?? []), () => undefined); }, []);
 
   const items = list ?? [];
+  const keep = days ?? recall<number>("activity.days"); // 副标题先照上次的写；一次都没读到过时空着，占住这一行
   const act = actions(t), grp = groups(t), via = vias(t);
   const who = (e: ActivityEvent) => e.user || (e.via === "system" ? "" : t("没有账号"));
   const from = (e: ActivityEvent) => via[e.via] ?? e.via;
 
   return (
     <>
-      <PageHead title={t("操作记录")} sub={days ? t("谁在什么时候做了什么，保留 {n} 天。", { n: days }) : t("谁在什么时候做了什么，一直保留。")}>
+      <PageHead title={t("操作记录")} sub={keep === undefined ? "\u00a0" : keep ? t("谁在什么时候做了什么，保留 {n} 天。", { n: keep }) : t("谁在什么时候做了什么，一直保留。")}>
         <div className="searchbox short line" role="search">
           <Search aria-hidden="true" />
           <input className="input" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("搜路径、名字、IP")} aria-label={t("搜路径、名字、IP")} />
@@ -134,7 +137,7 @@ export function Activity() {
           {users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
           <option value="0">{t("没有账号")}</option>
         </Select>
-        <button className="btn" onClick={() => setDialog("days")}><History />{t("保留时间")}</button>
+        <button className="btn" disabled={days === null} onClick={() => setDialog("days")}><History />{t("保留时间")}</button>
       </PageHead>
       <div className="lb-content">
         <div className="stack wide">
@@ -166,8 +169,8 @@ export function Activity() {
           </section>
         </div>
       </div>
-      {dialog === "days" && <DaysDialog section="activity" label={t("记录保留多少天")} zero={t("0 表示一直保留")} days={days}
-        onClose={() => setDialog(null)} onSaved={(d) => { setDays(d); setDialog(null); toast(t("已保存")); }} />}
+      {dialog === "days" && days !== null && <DaysDialog section="activity" label={t("记录保留多少天")} zero={t("0 表示一直保留")} days={days}
+        onClose={() => setDialog(null)} onSaved={(d) => { putDays(d); setDialog(null); toast(t("已保存")); }} />}
       {dialog && dialog !== "days" && <Detail e={dialog} title={act[dialog.action] ?? dialog.action} who={who(dialog)} from={from(dialog)} onClose={() => setDialog(null)} />}
     </>
   );

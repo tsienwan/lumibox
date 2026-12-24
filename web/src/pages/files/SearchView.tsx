@@ -196,7 +196,7 @@ export function SearchView({ query, path, guest, admin, goTasks, onUndo, onTask,
       {(dialog?.kind === "copy" || dialog?.kind === "move") && <CopyMoveDialog mode={dialog.kind} dir={parentOf(dialog.hit.path)} names={[dialog.hit.name]} goTasks={goTasks}
         onClose={() => { close(); onTask(); window.setTimeout(load, 2000); }} />}
       {dialog?.kind === "share" && <ShareDialog paths={[dialog.hit.path]} onClose={close} />}
-      {dialog?.kind === "details" && <DetailsDialog guest={guest} dir={parentOf(dialog.hit.path)} item={{ name: dialog.hit.name, is_dir: dialog.hit.is_dir, size: dialog.hit.size, mtime: dialog.hit.mtime > 0 ? new Date(dialog.hit.mtime * 1000).toISOString() : "", mount: dialog.hit.mount }} admin={admin} canFavorite={!guest} onClose={close}
+      {dialog?.kind === "details" && <DetailsDialog guest={guest} dir={parentOf(dialog.hit.path)} item={{ name: dialog.hit.name, is_dir: dialog.hit.is_dir, size: dialog.hit.size, mtime: dialog.hit.mtime > 0 ? new Date(dialog.hit.mtime * 1000).toISOString() : "", mount: dialog.hit.mount, sign: dialog.hit.sign }} admin={admin} canFavorite={!guest} onClose={close}
         onEditStorage={(p) => onStorage(p, "edit")} onChangeIcon={(p) => onStorage(p, "icon")} onChanged={load} />}
     </div>
   );

@@ -5,6 +5,7 @@ import { api, type TrashItem } from "../api";
 import { useT } from "../i18n";
 import { FileIcon } from "../fileicon";
 import { parentOf } from "../paths";
+import { recall, remember } from "../remember";
 import { taskToast } from "./files/dialogs";
 import { DaysDialog } from "../components/DaysDialog";
 import { Confirm, Empty, PageHead, fmtSize, fmtUnix, toast, toastErr } from "../components/ui";
@@ -14,13 +15,14 @@ export function Trash({ admin, goTasks }: { admin: boolean; goTasks: () => void 
   const [list, setList] = useState<TrashItem[] | null>(null);
   const [next, setNext] = useState(0);
   const [locked, setLocked] = useState(false);
-  const [days, setDays] = useState(30);
+  const [days, setDays] = useState<number | null>(null); // 没读到之前不能说“30 天后清理”，也不能拿去当“保留时间”的当前值
   const [err, setErr] = useState("");
   const [q, setQ] = useState("");
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<{ kind: "purge"; ids: number[] } | { kind: "empty" } | { kind: "days" } | null>(null);
   const seq = useRef(0);
+  const putDays = (d: number) => { remember("trash.days", d); setDays(d); };
 
   const load = useCallback(async (query: string, before = 0) => {
     const n = ++seq.current;
@@ -28,7 +30,7 @@ export function Trash({ admin, goTasks }: { admin: boolean; goTasks: () => void 
       const r = await api.trash(query, before);
       if (n !== seq.current) return;
       setList((old) => (before ? [...(old ?? []), ...r.items] : r.items));
-      setNext(r.next); setLocked(r.locked); setDays(r.days); setErr("");
+      setNext(r.next); setLocked(r.locked); putDays(r.days); setErr("");
     } catch (e) { if (n === seq.current) setErr((e as Error).message); }
   }, []);
   // 边输入边筛选，停下来 250 毫秒再查。
@@ -38,6 +40,7 @@ export function Trash({ admin, goTasks }: { admin: boolean; goTasks: () => void 
   }, [q, load]);
 
   const items = list ?? [];
+  const keep = days ?? recall<number>("trash.days"); // 副标题先照上次的写；一次都没读到过时空着，占住这一行
   const reload = () => { setSel(new Set()); load(q.trim()); };
   const toggle = (id: number) => setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const all = items.length > 0 && sel.size === items.length;
@@ -59,12 +62,12 @@ export function Trash({ admin, goTasks }: { admin: boolean; goTasks: () => void 
 
   return (
     <>
-      <PageHead title={t("回收站")} sub={days ? t("删除的文件先放在这里，{n} 天后自动清理。", { n: days }) : t("删除的文件先放在这里，不会自动清理。")}>
+      <PageHead title={t("回收站")} sub={keep === undefined ? "\u00a0" : keep ? t("删除的文件先放在这里，{n} 天后自动清理。", { n: keep }) : t("删除的文件先放在这里，不会自动清理。")}>
         <div className="searchbox short" role="search">
           <Search aria-hidden="true" />
           <input className="input" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("按名字筛选")} aria-label={t("按名字筛选")} />
         </div>
-        {admin && <button className="btn" onClick={() => setDialog({ kind: "days" })}><History />{t("保留时间")}</button>}
+        {admin && <button className="btn" disabled={days === null} onClick={() => setDialog({ kind: "days" })}><History />{t("保留时间")}</button>}
         <button className="btn danger" disabled={!items.length || !!q.trim()} onClick={() => setDialog({ kind: "empty" })}><Trash2 />{t("清空")}</button>
       </PageHead>
       <div className="lb-content">
@@ -96,7 +99,7 @@ export function Trash({ admin, goTasks }: { admin: boolean; goTasks: () => void 
                     </div>
                     <div className="rows-side num">
                       <span>{fmtUnix(it.deleted_at)}{it.by && <span className="muted wide-only"> · {it.by}</span>}</span>
-                      <span className="muted">{!it.is_dir && <span className="wide-only">{fmtSize(it.size)}{days > 0 && " · "}</span>}{left(it)}</span>
+                      <span className="muted">{!it.is_dir && <span className="wide-only">{fmtSize(it.size)}{!!days && " · "}</span>}{left(it)}</span>
                     </div>
                     <div className="rows-acts">
                       <button className="icon-btn sm" disabled={busy} onClick={() => restore([it.id])} aria-label={t("恢复")} title={t("恢复")}><Undo2 /></button>
@@ -127,7 +130,7 @@ export function Trash({ admin, goTasks }: { admin: boolean; goTasks: () => void 
           <p>{admin ? t("所有人删除的内容都会彻底删除，不能恢复。") : t("你能看到的内容都会彻底删除，不能恢复。")}</p>
         </Confirm>
       )}
-      {dialog?.kind === "days" && <DaysDialog section="trash" label={t("删除多少天后自动清理")} zero={t("0 表示不自动清理")} days={days} onClose={() => setDialog(null)} onSaved={(d) => { setDays(d); setDialog(null); toast(t("已保存")); }} />}
+      {dialog?.kind === "days" && days !== null && <DaysDialog section="trash" label={t("删除多少天后自动清理")} zero={t("0 表示不自动清理")} days={days} onClose={() => setDialog(null)} onSaved={(d) => { putDays(d); setDialog(null); toast(t("已保存")); }} />}
     </>
   );
 }

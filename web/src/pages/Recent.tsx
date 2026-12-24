@@ -19,7 +19,8 @@ const target = (x: { path: string; name: string; is_dir?: boolean }) =>
 
 const file = (name: string, is_dir = false) => ({ name, is_dir, size: 0, mtime: "" });
 
-export function Recent({ onOff }: { onOff: () => void }) {
+/** on 是启动信息里就知道的“开没开着”：没读到记录之前按它画标题右边的“更多”，不会晚一步冒出来。 */
+export function Recent({ on, onOff }: { on: boolean; onOff: () => void }) {
   const t = useT();
   const nav = useNavigate();
   const favs = useFavorites();
@@ -65,9 +66,9 @@ export function Recent({ onOff }: { onOff: () => void }) {
   return (
     <>
       <PageHead title={t("最近")} sub={t("只有你自己看得到。")}>
-        {data?.on && <Menu button={(o, tg) => <button className="icon-btn" onClick={tg} aria-haspopup="menu" aria-expanded={o} aria-label={t("更多")} title={t("更多")}><Ellipsis /></button>}>
+        {(data ? data.on : on) && <Menu button={(o, tg) => <button className="icon-btn" onClick={tg} aria-haspopup="menu" aria-expanded={o} aria-label={t("更多")} title={t("更多")}><Ellipsis /></button>}>
           {(close) => <>
-            <button className="menu-item" role="menuitem" disabled={empty} onClick={() => { close(); setConfirm("clear"); }}><Trash2 />{t("清除记录")}</button>
+            <button className="menu-item" role="menuitem" disabled={!data || empty} onClick={() => { close(); setConfirm("clear"); }}><Trash2 />{t("清除记录")}</button>
             <button className="menu-item" role="menuitem" onClick={() => { close(); setConfirm("off"); }}><EyeOff />{t("关掉“最近”")}</button>
           </>}
         </Menu>}

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import {
   CalendarClock, ChevronRight, ChevronsUpDown, Ellipsis, FolderCog, FolderOpen, HardDrive, History, ListChecks, LogIn, LogOut, ScrollText, Search, Settings as SettingsIcon, Share2, ShieldCheck, Trash2, UserRound, Users as UsersIcon,
@@ -14,7 +14,8 @@ import { Login, Setup, redirectTarget } from "./pages/Login";
 import { Files } from "./pages/Files";
 import { UploadsProvider } from "./pages/files/uploads";
 import { SideFavorites, useFavoriteHere } from "./components/Favorites";
-import { clearFavorites, loadFavorites, refreshFavorites } from "./favorites";
+import { refreshFavorites, startFavorites } from "./favorites";
+import { forgetAll } from "./remember";
 import { setRecentOn } from "./recent";
 import { setUserRoot } from "./paths";
 import { setupApp } from "./pwa";
@@ -43,7 +44,12 @@ export function App() {
   useEffect(() => onNotificationClick(nav), [nav]);
   const [boot, setBoot] = useState<Boot | null>(null);
   const [fatal, setFatal] = useState("");
-  const reload = useCallback(() => api.boot().then(setBoot).catch((e) => setFatal(e.message)), []);
+  const who = useRef<number | undefined>(undefined);
+  const reload = useCallback(() => api.boot().then((b) => {
+    // 登录、退出、换人：先清掉上一个人的，放好这个人的收藏，再画主界面。
+    if (b.user?.id !== who.current) { who.current = b.user?.id; forgetAll(); startFavorites(!!b.user, b.favorites); }
+    setBoot(b);
+  }).catch((e) => setFatal(e.message)), []);
   useEffect(() => { reload(); }, [reload]);
   // 登录后定期让服务器换会话令牌（用满一段时间才真的换，见 auth/session.go）；会话已经失效时回到登录页。
   const signedIn = !!boot?.user;
@@ -158,7 +164,6 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
   setUserRoot(user?.root ?? "/"); // 选目录时换算路径要用，先于下面的页面
   const narrow = useNarrow();
   const [meOpen, setMeOpen] = useState(false);
-  useEffect(() => { if (!user) return; loadFavorites(); return clearFavorites; }, [user?.id]);
   useVisibleInterval(refreshFavorites, 60_000, !!user);
   useEffect(() => setRecentOn(!!boot.recent), [boot.recent]);
   useEffect(() => { if (user) setupApp(); }, [user?.id]);
@@ -249,7 +254,7 @@ function Shell({ boot, reload }: { boot: Boot; reload: () => void }) {
       </aside>}
       <main className={"lb-main" + (inFiles ? "" : " lb-page")}>
         <Routes>
-          <Route path="/@recent" element={needUser(<Recent onOff={reload} />)} />
+          <Route path="/@recent" element={needUser(<Recent on={!!boot.recent} onOff={reload} />)} />
           <Route path="/@share-in" element={needUser(<ShareIn uid={user?.id ?? 0} />)} />
           <Route path="/@tasks" element={needUser(<Tasks admin={admin} />)} />
           <Route path="/@shares" element={needUser(<Shares admin={admin} />)} />

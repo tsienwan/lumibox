@@ -1,5 +1,5 @@
 // 收藏：全页面共用一份，侧栏、首页、右键菜单、详情和快速跳转都从这里读。
-// 能不能看到由服务器每次现算；这里只在登录后读一次，文件有变动或锁上加密库时再读，页面可见时每分钟看一眼。
+// 能不能看到由服务器每次现算；登录后的第一份跟着启动信息一起到，文件有变动或锁上加密库时再读，页面可见时每分钟看一眼。
 import { useSyncExternalStore } from "react";
 import { api, type Favorite } from "./api";
 import { toast, toastErr } from "./components/ui";
@@ -20,7 +20,7 @@ export function useFavorites(): Favorite[] {
 }
 
 /** 读一遍；没登录、没网时不打扰。 */
-export async function loadFavorites() {
+async function loadFavorites() {
   const n = ++seq;
   try { const r = await api.favorites(); if (n === seq) set(r.items); } catch { /* 下次再读 */ }
 }
@@ -34,8 +34,15 @@ export function favoritesOutdated(dir: string, list: { name: string }[]): boolea
   return here.length > 0 && here.some((f) => f.path === dir || (f.state === "missing") === list.some((x) => x.name === f.name));
 }
 
-/** 退出登录时清掉，换个人登录不会看到上一个人的。 */
-export function clearFavorites() { seq++; if (items.length) set([]); }
+/**
+ * 登录、退出、换人时整份换掉，不会看到上一个人的。list 是启动信息里带着的，在主界面画出来之前就放好，
+ * 侧栏和首页不会先空着、读到了再把下面的内容推下去；服务器没读出来时再单独读一次。
+ */
+export function startFavorites(signedIn: boolean, list?: Favorite[]) {
+  seq++;
+  if (items.length || list?.length) set(list ?? []);
+  if (signedIn && !list) loadFavorites();
+}
 
 async function save(run: () => Promise<{ items: Favorite[] }>): Promise<boolean> {
   const n = ++seq;

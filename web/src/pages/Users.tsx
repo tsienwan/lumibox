@@ -11,18 +11,24 @@ export function Users() {
   const t = useT();
   const [tab, setTab] = useState<"users" | "groups">("users");
   const [users, setUsers] = useState<AdminUser[] | null>(null);
-  const [groups, setGroups] = useState<Group[]>([]);
+  const [groups, setGroups] = useState<Group[] | null>(null);
   const [err, setErr] = useState("");
   const [editing, setEditing] = useState<AdminUser | "new" | null>(null);
   const [deleting, setDeleting] = useState<AdminUser | null>(null);
   const [gEditing, setGEditing] = useState<Group | "new" | null>(null);
   const [gDeleting, setGDeleting] = useState<Group | null>(null);
   const reload = useCallback(() => {
-    api.users().then((l) => { setUsers(l ?? []); setErr(""); }, (e) => setErr((e as Error).message));
-    api.groups().then((l) => setGroups(l ?? []), toastErr);
+    // 用户和组一起换：分开换的话，组名会先写成“#编号”再变过来。哪个读不出来，就留着它原来的。
+    let bad = "";
+    const fail = (e: unknown) => { bad ||= (e as Error).message; return null; };
+    Promise.all([api.users().then((l) => l ?? [], fail), api.groups().then((l) => l ?? [], fail)]).then(([us, gs]) => {
+      if (us) setUsers(us);
+      if (gs) setGroups(gs);
+      setErr(bad);
+    });
   }, []);
   useEffect(() => { reload(); }, [reload]);
-  const gname = (id: number) => groups.find((g) => g.id === id)?.name ?? "#" + id;
+  const gname = (id: number) => groups?.find((g) => g.id === id)?.name ?? "#" + id;
 
   return (
     <>
@@ -36,7 +42,7 @@ export function Users() {
         <div className="stack wide">
           {err && <div className="note crit" role="alert"><CircleAlert /><span>{err}</span></div>}
           <section className="glass">
-            {tab === "users" ? (users === null ? <Empty /> : users.length === 0 ? <Empty icon={<UsersIcon />} title={t("没有用户")} /> : (
+            {(tab === "users" ? users : groups) === null && err ? null : tab === "users" ? (users === null ? <Empty /> : users.length === 0 ? <Empty icon={<UsersIcon />} title={t("没有用户")} /> : (
               <div className="table-wrap">
                 <table className="table data">
                   <caption className="sr-only">{t("用户列表")}</caption>
@@ -67,7 +73,7 @@ export function Users() {
                   </tbody>
                 </table>
               </div>
-            )) : groups.length === 0 ? <Empty icon={<UsersIcon />} title={t("还没有组")}>{t("把用户放进组，就能一次给一批人授权。")}</Empty> : (
+            )) : groups === null ? <Empty /> : groups.length === 0 ? <Empty icon={<UsersIcon />} title={t("还没有组")}>{t("把用户放进组，就能一次给一批人授权。")}</Empty> : (
               <div className="table-wrap">
                 <table className="table data">
                   <caption className="sr-only">{t("组列表")}</caption>
@@ -113,7 +119,7 @@ export function Users() {
   );
 }
 
-function UserForm({ user, groups, onClose, onSaved }: { user?: AdminUser; groups: Group[]; onClose: () => void; onSaved: () => void }) {
+function UserForm({ user, groups, onClose, onSaved }: { user?: AdminUser; groups: Group[] | null; onClose: () => void; onSaved: () => void }) {
   const t = useT();
   const [f, setF] = useState<UserInput>({
     name: user?.name ?? "", password: "", role: user?.role ?? "user", root: user?.root ?? "/", disabled: user?.disabled ?? false, groups: user?.groups ?? [],
@@ -155,7 +161,7 @@ function UserForm({ user, groups, onClose, onSaved }: { user?: AdminUser; groups
         <DirField half id="u-root" label={t("根目录")} value={f.root} onChange={(p) => set("root", p)} hint={t("用户看到的“全部文件”就是这个目录。")} free global />
         <fieldset className="field full fieldset">
           <legend className="label">{t("所属的组")}</legend>
-          {groups.length === 0 ? <span className="muted">{t("还没有组，可以在“组”里新建。")}</span> : (
+          {groups === null ? <span className="muted">…</span> : groups.length === 0 ? <span className="muted">{t("还没有组，可以在“组”里新建。")}</span> : (
             <div className="chips">
               {groups.map((g) => <CheckChip key={g.id} checked={f.groups.includes(g.id)} onChange={() => toggleGroup(g.id)}>{g.name}</CheckChip>)}
             </div>

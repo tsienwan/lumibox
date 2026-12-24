@@ -67,11 +67,12 @@ export function DetailsDialog({ dir, item, admin, guest, canFavorite, onClose, o
 function Hashes({ path, item, can }: { path: string; item: Item; can: boolean }) {
   const t = useT();
   const [got, setGot] = useState<FileHashes | null>(null);
+  const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!can) return;
     let live = true;
-    api.hashes(path).then((x) => { if (live) setGot(x); }).catch(() => {});
+    api.hashes(path).then((x) => { if (live) setGot(x); }, () => { if (live) setFailed(true); });
     return () => { live = false; };
   }, [path, can]);
   const task = useTask(got?.task ?? 0, (x) => {
@@ -89,10 +90,11 @@ function Hashes({ path, item, can }: { path: string; item: Item; can: boolean })
       <span className="mono details-hash">{k === "sha256" || k === "md5" || k === "sha1" ? v.toLowerCase() : v}</span>
       <button type="button" className="icon-btn sm" onClick={() => copyText(v)} aria-label={t("复制 {name}", { name: name(k) })} title={t("复制 {name}", { name: name(k) })}><Copy /></button>
     </dd></div>)}
-    {can && got && (!hs.sha256 || !hs.md5) && <div><dt>{t("校验值")}</dt><dd className="details-calc" aria-live="polite">
-      {got.task > 0
+    {/* 没读到之前先占住这一行，按钮不能点；读不出来就去掉。 */}
+    {can && (got || !failed) && (!hs.sha256 || !hs.md5) && <div><dt>{t("校验值")}</dt><dd className="details-calc" aria-live="polite">
+      {got && got.task > 0
         ? <><span className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={t("正在算校验值")}><i style={{ width: pct + "%" }} /></span><span className="num muted">{pct}%</span><button className="btn sm" onClick={() => api.cancelTask(got.task).catch(toastErr)}>{t("停止")}</button></>
-        : <button className="btn sm" onClick={run} disabled={busy} aria-busy={busy}><Hash />{hs.md5 ? t("计算 SHA-256") : hs.sha256 ? t("计算 MD5") : t("计算 SHA-256 和 MD5")}</button>}
+        : <button className="btn sm" onClick={run} disabled={busy || !got} aria-busy={busy}><Hash />{hs.md5 ? t("计算 SHA-256") : hs.sha256 ? t("计算 MD5") : t("计算 SHA-256 和 MD5")}</button>}
     </dd></div>}
   </>;
 }

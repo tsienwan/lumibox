@@ -37,7 +37,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/boot` | `{needs_setup, site:{title,welcome,logo}, guest:bool, passkey:bool, oidc:[{id,name}], user?, version?, recent?, restore_pending?, origins?, untrusted_proxies?}`；`user`、`version` 和 `recent`（本人有没有开着“最近”）只在登录后出现，`origins`（对外地址和备用地址）和 `untrusted_proxies`（像是反向代理、却不在可信名单里的地址，有才出现）只给管理员 |
+| GET | `/boot` | `{needs_setup, site:{title,welcome,logo}, guest:bool, passkey:bool, oidc:[{id,name}], user?, version?, recent?, favorites?, restore_pending?, origins?, untrusted_proxies?}`；`user`、`version`、`recent`（本人有没有开着“最近”）和 `favorites`（同 `/me/favorites` 的 `items`）只在登录后出现，`origins`（对外地址和备用地址）和 `untrusted_proxies`（像是反向代理、却不在可信名单里的地址，有才出现）只给管理员 |
 | GET | `/site/logo?v=` | 站点标志 PNG（不要求登录）；`v` 取 `/boot` 里的 `site.logo`（更新时间），为 0 表示用默认标志、此时返回 404 |
 | POST | `/setup` | `{token,name,password}` → `{user}`，同时登录 |
 | POST | `/auth/login` | `{name,password,remember}` → `{user}`；绑定了动态码时返回 `{ticket}`（没有 user）。`remember` 是“保持登录”：不勾时 cookie 不带有效期，关掉浏览器就退出，闲置时长最多 12 小时 |

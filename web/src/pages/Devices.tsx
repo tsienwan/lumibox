@@ -6,9 +6,10 @@ import { useT } from "../i18n";
 import { forget, pushProblem, subscribe, thisDevice } from "../push";
 import { Confirm, fmtUnix, toast, toastErr } from "../components/ui";
 
-export function DevicesCard({ cfg, onChange }: { cfg: NotifyConfig; onChange: (c: NotifyConfig) => void }) {
+/** first 是打开分区时就查好的这台设备：不会先多画一行“这台设备 / 开启”，再消失、重新排队。 */
+export function DevicesCard({ cfg, first, onChange }: { cfg: NotifyConfig; first: string; onChange: (c: NotifyConfig) => void }) {
   const t = useT();
-  const [here, setHere] = useState("");
+  const [here, setHere] = useState(first);
   const [busy, setBusy] = useState("");
   const [removing, setRemoving] = useState("");
   useEffect(() => { thisDevice().then(setHere, () => {}); }, [cfg]);
@@ -24,6 +25,7 @@ export function DevicesCard({ cfg, onChange }: { cfg: NotifyConfig; onChange: (c
     const r = await subscribe(api.notifyPushKey, lost);
     let c = await api.saveNotifyChannel(r.name, { enabled: true, config: r.config });
     if (lost && here !== r.name) c = await api.removeNotifyChannel(here);
+    setHere(r.name);
     onChange(c);
     toast(t("已开启，点“发送测试”看看能不能收到"));
   });

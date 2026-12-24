@@ -1,5 +1,5 @@
 import { Select } from "../components/Select";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, CircleAlert, Copy, Dices, Eye, EyeOff, HardDrive, Lock, Pencil, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { IconPicker } from "../components/IconPicker";
 import { StorageIcon } from "../components/StorageIcon";
@@ -9,6 +9,7 @@ import { DirField } from "../components/DirField";
 import { NamedDirs } from "../components/NamedDirs";
 import { useT } from "../i18n";
 import { baseName, join, parentOf } from "../paths";
+import { recall, remember } from "../remember";
 import { CheckChip, Modal, Pills, SwitchRow, copyText, toast, toastErr } from "../components/ui";
 
 
@@ -28,6 +29,12 @@ const DRIVER_GROUPS = [
   { key: "other", label: "其他", hint: "" },
 ];
 
+// 上次查到的用量，按存储编号记：再进来先画旧的（写着“更新于”几点），新的到了只换数字。上限始终用现在的设置，不从这里取。
+const USAGE = "storages.usage";
+const lastUsage = () => recall<Record<string, UsageReport>>(USAGE) ?? {};
+/** 存储改过或删掉之后旧的用量不算数：可能换了桶或账号。 */
+function dropUsage(id: number) { const n = { ...lastUsage() }; delete n[String(id)]; remember(USAGE, n); }
+
 export function Storages() {
   const t = useT();
   const [list, setList] = useState<Storage[] | null>(null);
@@ -38,13 +45,31 @@ export function Storages() {
   const [iconFor, setIconFor] = useState<Storage | null>(null);
 
   const [groupNames, setGroupNames] = useState<Record<number, string>>({});
-  const [usage, setUsage] = useState<Record<string, UsageReport>>({});
-  const loadUsage = (refresh = false) => api.storageUsage(refresh).then(setUsage).catch(toastErr);
-  const reload = () => api.storages().then((l) => { setList(l); if (l?.some((s) => s.quota?.show)) loadUsage(); }).catch(toastErr);
+  const [usage, setUsage] = useState(lastUsage);
+  const [asking, setAsking] = useState(true); // 正在查用量
+  const seq = useRef(0); // 查用量可能要几秒：中间改了存储，或者已经离开这一页，晚到的旧结果不能要
+  const loadUsage = (refresh = false) => {
+    const n = ++seq.current;
+    setAsking(true);
+    api.storageUsage(refresh).then((u) => { if (n === seq.current) { remember(USAGE, u); setUsage(u); } }, (e) => { if (n === seq.current) toastErr(e); })
+      .finally(() => { if (n === seq.current) setAsking(false); });
+  };
+  const reload = (names?: Promise<unknown>) => {
+    const n = ++seq.current;
+    setUsage(lastUsage()); setAsking(true);
+    Promise.all([api.storages(), names]).then(([l]) => {
+      if (n !== seq.current) return;
+      setList(l);
+      if (l?.some((s) => s.quota?.show)) loadUsage(); else setAsking(false);
+    }, (e) => { if (n === seq.current) { toastErr(e); setAsking(false); } });
+  };
   useEffect(() => {
-    reload();
-    api.drivers().then(setDrivers).catch(toastErr);
-    api.groups().then((l) => setGroupNames(Object.fromEntries((l ?? []).map((g) => [g.id, g.name])))).catch(toastErr);
+    // 类型名和组名一起等：列表先到的话，会先写成编号、“编辑”是灰的，随后又换掉。这两个读不出来时照样列出存储，退回编号。
+    reload(Promise.all([
+      api.drivers().then(setDrivers, toastErr),
+      api.groups().then((l) => setGroupNames(Object.fromEntries((l ?? []).map((g) => [g.id, g.name]))), toastErr),
+    ]));
+    return () => { seq.current++; };
   }, []);
   const drv = (slug: string) => drivers.find((d) => d.slug === slug);
   const typeNames = Object.fromEntries(drivers.map((d) => [d.slug, t(d.name)]));
@@ -93,7 +118,7 @@ export function Storages() {
                       </div>
                     </div>
                     {s.error && <div className="st-err"><CircleAlert />{t(s.error)}</div>}
-                    {s.quota?.show && !s.disabled && <UsageBars quota={s.quota} usage={usage[String(s.id)]} onRefresh={() => { setUsage((u) => { const n = { ...u }; delete n[String(s.id)]; return n; }); loadUsage(true); }} />}
+                    {s.quota?.show && !s.disabled && <UsageBars quota={s.quota} usage={usage[String(s.id)]} busy={asking} onRefresh={() => loadUsage(true)} />}
                   </li>
                 );
               })}
@@ -134,7 +159,7 @@ export function Storages() {
         <Modal title={t("删除存储")} onClose={() => setDeleting(null)} foot={<>
           <button className="btn" onClick={() => setDeleting(null)}>{t("取消")}</button>
           <button className="btn danger-solid" onClick={async () => {
-            try { await api.deleteStorage(deleting.id); toast(t("已删除存储")); setDeleting(null); reload(); } catch (e) { toastErr(e); }
+            try { await api.deleteStorage(deleting.id); dropUsage(deleting.id); toast(t("已删除存储")); setDeleting(null); reload(); } catch (e) { toastErr(e); }
           }}><Trash2 />{t("删除")}</button>
         </>}>
           <p>{t("要删除挂载在 {path} 的存储吗？", { path: deleting.mount_path })}</p>
@@ -241,6 +266,7 @@ function StorageForm({ driver, storage, typeNames, onClose, onSaved, onBack }: {
       trash: trashKind !== "move" && trashKind !== "copy" ? storage?.trash ?? "" : trash === (trashKind === "move") ? "" : trash ? "on" : "off" };
     try {
       const s = storage ? await api.updateStorage(storage.id, input) : await api.createStorage(input);
+      if (storage) dropUsage(storage.id);
       if (s.status === "error") toast(t("已保存，但存储没有加载成功：{err}", { err: t(s.error ?? "") }), "err");
       else toast(t("已保存"));
       onSaved();

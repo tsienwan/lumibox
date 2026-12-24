@@ -25,13 +25,15 @@ export function Rules() {
   const [err, setErr] = useState("");
   const [editing, setEditing] = useState<Rule | "new" | null>(null);
   const [deleting, setDeleting] = useState<Rule | null>(null);
-  const reload = useCallback(() => {
-    api.rules().then((l) => { setRules(l ?? []); setErr(""); }, (e) => setErr((e as Error).message));
+  const reload = useCallback((names?: Promise<unknown>) => {
+    Promise.all([api.rules(), names]).then(([l]) => { setRules(l ?? []); setErr(""); }, (e) => setErr((e as Error).message));
   }, []);
   useEffect(() => {
-    reload();
-    api.users().then((l) => setUsers(l ?? []), toastErr);
-    api.groups().then((l) => setGroups(l ?? []), toastErr);
+    // 名单一起等：规则先到的话，主体会先写成“#编号”再换成名字。名单读不出来时照样列出规则，退回编号。
+    reload(Promise.all([
+      api.users().then((l) => setUsers(l ?? []), toastErr),
+      api.groups().then((l) => setGroups(l ?? []), toastErr),
+    ]));
     api.actions().then((l) => setActions(l ?? []), toastErr);
   }, [reload]);
 

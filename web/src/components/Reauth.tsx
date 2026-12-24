@@ -25,6 +25,9 @@ function ReauthDialog({ onDone }: { onDone: (ok: boolean) => void }) {
   const [val, setVal] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  // 先问清楚用哪种方式再弹出来：弹框是居中的，按钮和输入框后插进来会上下撑开。问得慢（超过一秒）就先弹出来，免得点了没反应。
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { const id = window.setTimeout(() => setSlow(true), 1000); return () => window.clearTimeout(id); }, []);
   useEffect(() => {
     let live = true;
     api.me().then((m) => { if (live) setWays({ totp: m.totp, passkey: (m.passkeys ?? []).length > 0 && passkeySupported() }); })
@@ -45,6 +48,7 @@ function ReauthDialog({ onDone }: { onDone: (ok: boolean) => void }) {
     const credential = await getAssertion(b.options);
     await api.reauth({ ceremony: b.ceremony, credential });
   });
+  if (!ways && !slow) return null;
   return (
     <Modal title={t("验证身份")} onClose={() => onDone(false)} foot={ways && <>
       <button className="btn" type="button" onClick={() => onDone(false)}>{t("取消")}</button>

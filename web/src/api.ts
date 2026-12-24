@@ -15,6 +15,8 @@ export interface Boot {
   user?: User; avatar?: number; version?: string; restore_pending?: boolean;
   /** 本人有没有开着“最近”。 */
   recent?: boolean;
+  /** 本人的收藏，和 /me/favorites 的一样；服务器没读出来时没有这一项。 */
+  favorites?: Favorite[];
   /** 能打开本站的全部地址（对外地址加备用地址），只给管理员。 */
   origins?: string[];
   /** 像是反向代理、却没登记为可信的地址，只给管理员。 */

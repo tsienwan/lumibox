@@ -56,7 +56,7 @@ export default function Palette({ pages, admin, recent, onClose, onKeys }: { pag
   const [active, setActive] = useState(0);
   const [last, setLast] = useState<RecentReply | null>(null);
   const [root, setRoot] = useState<FsItem[]>([]);
-  const [ready, setReady] = useState(false); // 等“最近”读完再列出来，免得刚打开时列表跳一下；读得慢就不等
+  const [ready, setReady] = useState(false); // 等“最近”和最上一层的目录都读完再列出来，免得刚打开时列表跳一下；读得慢就不等
   const [files, setFiles] = useState<{ q: string; hits: SearchHit[] }>({ q: "", hits: [] });
   const wrap = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -69,8 +69,10 @@ export default function Palette({ pages, admin, recent, onClose, onKeys }: { pag
   // 打开的那一下取一次；取不到就少几类结果，不打扰。
   useEffect(() => {
     const id = window.setTimeout(() => setReady(true), 300);
-    api.list("/").then((r) => setRoot(r.items), () => {});
-    (recent ? api.recent().then(setLast, () => {}) : Promise.resolve()).then(() => setReady(true));
+    Promise.all([
+      api.list("/").then((r) => setRoot(r.items), () => {}),
+      recent ? api.recent().then(setLast, () => {}) : undefined,
+    ]).then(() => setReady(true));
     const prev = document.activeElement as HTMLElement | null;
     return () => { window.clearTimeout(id); if (prev && document.contains(prev)) prev.focus({ preventScroll: true }); };
   }, [recent]);

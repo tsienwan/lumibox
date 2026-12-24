@@ -330,8 +330,9 @@ function OidcSection({ origins, onSaved }: { origins: string[]; onSaved: () => v
   const [groups, setGroups] = useState<{ id: number; name: string }[]>([]);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    api.oidcProviders().then((l) => setList((l ?? []).map((p) => ({ ...p, client_secret: "" }))), toastErr);
-    api.groups().then((g) => setGroups(g ?? []), () => undefined);
+    // 组名一起等：“自动注册的用户加入”里不会先空着、再变成组名。组读不出来时照样能改别的。
+    const names = api.groups().then((g) => setGroups(g ?? []), () => undefined);
+    Promise.all([api.oidcProviders(), names]).then(([l]) => setList((l ?? []).map((p) => ({ ...p, client_secret: "" }))), toastErr);
   }, []);
   if (!list) return <section className="glass"><Empty /></section>;
   const upd = (i: number, p: Partial<OIDCProvider>) => setList(list.map((x, j) => (j === i ? { ...x, ...p } : x)));
@@ -507,16 +508,17 @@ function IndexSection() {
     setBuilding(true);
     try { await api.buildIndex(paths, ignore, depth); taskToast(() => nav("/@tasks")); } catch (e) { toastErr(e); } finally { setBuilding(false); }
   };
+  if (!s) return <section className="glass"><Empty /></section>; // 和别的分区一样等设置读到再画，不让开关和“保存”后插进来
   return (
     <>
-      <Card title={t("搜索索引")} foot={s ? <SaveBtn busy={busy} onClick={save} /> : undefined}>
+      <Card title={t("搜索索引")} foot={<SaveBtn busy={busy} onClick={save} />}>
         <div className="stat-row">
           <Database aria-hidden="true" />
           <div className="col" style={{ gap: 0 }}><span className="muted" style={{ fontSize: 12.5 }}>{t("已索引的条目")}</span><b className="num" style={{ fontSize: 22 }}>{count ?? "…"}</b></div>
           <span className="grow" />
           <button className="btn danger" onClick={() => setClearing(true)} disabled={!count}><Trash2 />{t("清空索引")}</button>
         </div>
-        {s && <SwitchRow checked={s.auto_sync} onChange={(v) => setS({ ...s, auto_sync: v })} label={t("浏览目录时顺带更新索引")} hint={t("有人打开目录时，用列表结果校正这一层的索引。")} />}
+        <SwitchRow checked={s.auto_sync} onChange={(v) => setS({ ...s, auto_sync: v })} label={t("浏览目录时顺带更新索引")} hint={t("有人打开目录时，用列表结果校正这一层的索引。")} />
       </Card>
       <Card title={t("建立索引")} foot={<button className="btn primary" onClick={build} disabled={building || !paths}><Search />{t("开始建立")}</button>}>
         <div className="form-grid">

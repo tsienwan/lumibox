@@ -45,6 +45,10 @@ export async function thisDevice(): Promise<string> {
   return sub && crypto.subtle ? nameOf(sub) : "";
 }
 
+/** 同上，给第一次画通知分区用：查不出来、超过一秒都当没打开过，不让整个分区等着浏览器。 */
+export const thisDeviceSoon = (): Promise<string> =>
+  Promise.race([thisDevice().catch(() => ""), new Promise<string>((ok) => window.setTimeout(() => ok(""), 1000))]);
+
 /** 打开这台设备的推送。要在点击里调用：浏览器只在这时弹出授权。fresh 表示不要以前的地址，重新要一个。 */
 export async function subscribe(key: () => Promise<string>, fresh: boolean): Promise<{ name: string; config: Record<string, string> }> {
   const bad = pushProblem();

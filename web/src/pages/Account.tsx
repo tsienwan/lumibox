@@ -20,11 +20,14 @@ export function AccountPane({ sec, user, avatar, recent, onChanged }: { sec: Acc
   const [me, setMe] = useState<Me | null>(null);
   const [err, setErr] = useState("");
   const reload = useCallback(() => api.me().then((m) => { setMe(m); setErr(""); }, (e) => setErr((e as Error).message)), []);
-  useEffect(() => { if (sec === "security" || sec === "access") reload(); }, [sec, reload]);
+  // 令牌列表和账号信息一起等，不让它读到后才接在卡片下面；读不出来时提示一声，别的照样能用。
+  const [tokens, setTokens] = useState<MCPToken[] | null>(null);
+  const reloadTokens = useCallback(() => { api.mcpTokens().then((l) => setTokens(l ?? []), (e) => { toastErr(e); setTokens((l) => l ?? []); }); }, []);
+  useEffect(() => { if (sec === "security" || sec === "access") reload(); if (sec === "access") reloadTokens(); }, [sec, reload, reloadTokens]);
   if (sec === "account") return <><ProfileCard user={user} avatar={avatar} onChanged={onChanged} /><PasswordCard /><RecentCard on={recent} onChanged={onChanged} /></>;
   if (sec === "prefs") return <PrefsCard />;
   if (err) return <div className="note crit" role="alert"><CircleAlert /><span>{err}</span></div>;
-  if (!me) return <section className="glass"><Empty /></section>;
+  if (!me || (sec === "access" && !tokens)) return <section className="glass"><Empty /></section>;
   const linkErr = new URLSearchParams(location.search).get("login_error"); // 绑定单点登录没成功，服务器跳回来时带着原因
   const at = bindElsewhere(me);
   if (sec === "security") return <>
@@ -36,7 +39,7 @@ export function AccountPane({ sec, user, avatar, recent, onChanged }: { sec: Acc
   </>;
   return <>
     <AppPasswordCard me={me} reload={reload} />
-    <McpCard admin={me.user.role === "admin"} />
+    <McpCard admin={me.user.role === "admin"} list={tokens ?? []} reload={reloadTokens} />
   </>;
 }
 
@@ -406,14 +409,11 @@ function NewAppPassword({ onClose, onCreated }: { onClose: () => void; onCreated
   );
 }
 
-function McpCard({ admin }: { admin: boolean }) {
+function McpCard({ admin, list, reload }: { admin: boolean; list: MCPToken[]; reload: () => void }) {
   const t = useT();
-  const [list, setList] = useState<MCPToken[] | null>(null);
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<{ token: string; item: MCPToken; endpoint: string } | null>(null);
   const [deleting, setDeleting] = useState<MCPToken | null>(null);
-  const reload = useCallback(() => { api.mcpTokens().then(setList, toastErr); }, []);
-  useEffect(() => { reload(); }, [reload]);
   const endpoint = location.origin + "/mcp";
   const apiBase = location.origin + "/api/v1";
   // 常见 MCP 客户端的配置片段：地址加 Authorization 请求头。
@@ -433,7 +433,7 @@ function McpCard({ admin }: { admin: boolean }) {
         {plainConn() && <div className="note warn"><CircleAlert /><span>{t("现在是明文 HTTP 连接。为了不让令牌和文件内容在路上被人截获或篡改，API 令牌只能通过 HTTPS 使用（本机直连除外），明文连接上的请求会被拒绝。请先给 Lumibox 配好 HTTPS，再用 https 地址。")}</span></div>}
         <div className="field"><span className="label">{t("MCP 地址")}</span><CopyField value={endpoint} label={t("MCP 地址")} /></div>
         <div className="field"><span className="label">{t("HTTP 接口地址")}</span><CopyField value={apiBase} label={t("HTTP 接口地址")} /></div>
-        {list && list.length > 0 && (
+        {list.length > 0 && (
           <ul className="kv-list" role="list">
             {list.map((p) => (
               <li key={p.id}>
@@ -606,7 +606,7 @@ function SessionsCard() {
     <section className="glass" aria-labelledby="h-sess">
       <div className="card-head">
         <Laptop className="card-ic" /><h2 id="h-sess" className="grow">{t("登录设备")}</h2>
-        {hasOthers && <button className="btn sm" onClick={() => setOthers(true)}><LogOut />{t("退出其他设备")}</button>}
+        <button className="btn sm" disabled={!hasOthers} onClick={() => setOthers(true)}><LogOut />{t("退出其他设备")}</button>
       </div>
       <div className="card-body col" style={{ gap: 12 }}>
         <p className="dim">{t("这个账号现在在这些地方登录着。看到不认识的设备，退出它，并尽快修改密码。")}</p>

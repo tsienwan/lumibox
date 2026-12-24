@@ -24,6 +24,7 @@ import { ArchiveView } from "./files/ArchiveView";
 import { FavStrip } from "../components/Favorites";
 import { favoritesOutdated, isFavorite, refreshFavorites, toggleFavorites, useFavorites } from "../favorites";
 import { noteOpened, openedAfter } from "../recent";
+import { recall, remember } from "../remember";
 import { noQuery, parseSearch, searchURL } from "../search";
 import { SearchView } from "./files/SearchView";
 import { canPickFolder, collectDrop, fromDirInput, useUploadsContext, type PendingFile } from "./files/uploads";
@@ -36,6 +37,16 @@ const StorageQuickEdit = lazy(() => import("./Storages").then((m) => ({ default:
 const PreviewDialog = lazy(() => import("../previews/PreviewDialog").then((m) => ({ default: m.PreviewDialog })));
 
 type View = "list" | "grid";
+
+/** 上一次读到的目录能做什么、有没有照片可看、目录设置里的视图：换目录时工具栏先照着画，读到后再更新，按钮不会先消失再冒出来。 */
+interface LastDir { write: boolean; perms?: string[]; photos?: boolean; view?: View }
+const LAST = "files.last";
+/** 这份权限里有没有这一项。服务器没给 perms 时按 write 推断。 */
+const allows = (d: Pick<ListReply, "write" | "perms"> | null | undefined, a: string) => {
+  if (!d) return false;
+  if (d.perms) return d.perms.includes(a) || (a === "write" && d.write);
+  return d.write && ["write", "rename", "delete", "copy", "move"].includes(a);
+};
 
 function load<T>(k: string): T | null {
   try { const v = localStorage.getItem(k); return v ? (JSON.parse(v) as T) : null; } catch { return null; }
@@ -55,6 +66,9 @@ interface ArchivePreview { archive: string; item: Item; inner: string; siblings:
 const touchOnly = () => typeof matchMedia === "function" && matchMedia("(hover: none) and (pointer: coarse)").matches;
 
 const isMedia = (name: string) => /\.(jpe?g|jfif|png|gif|webp|bmp|heic|heif|avif|tiff?|mp4|mov|m4v|mkv|webm|avi|3gp|mts|m2ts|wmv|flv)$/i.test(name);
+
+/** 有没有可能翻出照片来：里面有照片、视频，或者有子目录。 */
+const hasPhotos = (items: Item[]) => items.some((x) => x.is_dir || isMedia(x.name));
 
 /** 不能改名、移动、删除的条目：挂载点和虚拟目录。 */
 const fixed = (it: Item) => !!(it.mount || it.virtual);
@@ -114,6 +128,9 @@ export function Files({ guest = false, admin = false, onFind }: { guest?: boolea
 
   useEffect(() => { setSel(new Set()); setPicking(false); anchor.current = ""; cursor.current = { i: -1, name: "" }; setFocusName(undefined); setData(null); setError(null); setPreview(null); refresh(); }, [refresh]);
 
+  // 放在 effect 里：页面已经关掉（退出登录、换人）之后才到的回应不会再记进去。
+  useEffect(() => { if (data) remember(LAST, { write: data.write, perms: data.perms, photos: hasPhotos(data.items), view: data.meta?.view === "grid" ? "grid" : "list" } satisfies LastDir); }, [data]);
+
   const leaveSearch = useRef(() => {});
   leaveSearch.current = () => { if (search) nav(urlFromPath(path), { replace: true }); };
   // 加密库锁上了：收起所有能看到内容的东西（列表、预览、对话框、搜索结果），换成解锁框。
@@ -131,6 +148,8 @@ export function Files({ guest = false, admin = false, onFind }: { guest?: boolea
     window.setTimeout(refreshFavorites, 300); // 等服务器也锁上，再把里面的收藏收起来
   }, []);
   useVaultIdle(data?.vault, vaultLocked);
+  const root = vaultRoot.current;
+  const inVault = data ? !!data.vault : !error && !!root && (path === root || path.startsWith(root + "/")); // 没读到时，还在刚才那个加密库里才画“锁定”
   const lockVault = () => { const vp = data?.vault?.path; if (vp) api.vaultLock(vp).catch(() => {}); vaultLocked(); };
 
   // 从搜索结果跳过来：选中并滚动到那一项；双击过来的还要直接打开它。
@@ -155,12 +174,17 @@ export function Files({ guest = false, admin = false, onFind }: { guest?: boolea
   const setSort = (s: SortState) => { setUserSort(s); save("lumibox.sort", s); };
   // 照片视图写在地址里，只对这个目录有效：换个目录又是平常的列表，也不会一进大目录就到处找照片。
   const [photoTick, setPhotoTick] = useState(0);
-  const photos = !guest && !!data && !search && new URLSearchParams(loc.search).get("view") === "photos";
-  const canPhotos = !guest && (photos || !!items?.some((x) => x.is_dir || isMedia(x.name)));
+  const photos = !guest && !error && !search && new URLSearchParams(loc.search).get("view") === "photos";
+  // 还没读到这个目录时，工具栏照上一个目录的画。刚打开网站没有上一个：管理员在哪里都什么都能做，最上层又都是目录，可以直接画；
+  // 别的情况不知道会有哪几个按钮，整条先不露出来（最多一秒，见 .toolbar.soon），不让后到的按钮把搜索框挤开。
+  const last = recall<LastDir>(LAST) ?? (admin ? { write: true, perms: ["write", "offline"], photos: path === "/" || undefined } as LastDir : undefined);
+  const known = !!data || !!error || last?.photos !== undefined;
+  const canPhotos = !guest && (photos || (items ? hasPhotos(items) : !error && !!last?.photos));
   const setPhotos = (on: boolean) => { if (on !== photos) { setSel(new Set()); setPicking(false); nav(loc.pathname + (on ? "?view=photos" : ""), { replace: !on }); } };
   const setView = (v: View) => { setPhotos(false); setUserView(v); save("lumibox.view", v); };
   const refreshAll = () => { refresh(true); setPhotoTick((n) => n + 1); };
-  const shownView = photos ? "photos" : view;
+  // 只用来高亮：自己没点过视图、目录又还没读到时，先照上一个目录的；没有上一个就都不亮，不先亮“列表”再跳到“网格”。
+  const shownView = photos ? "photos" : userView ?? (data || error ? view : last?.view);
 
   const sorted = useMemo(() => (items ? sortItems(items, sort) : []), [items, sort.key, sort.desc]);
   const byName = useMemo(() => new Map(sorted.map((x) => [x.name, x])), [sorted]);
@@ -168,12 +192,11 @@ export function Files({ guest = false, admin = false, onFind }: { guest?: boolea
   // can、thumbOf、onMenu 是普通函数，不要包 useCallback：依赖不同的几个 useCallback 会各自抓着别的渲染留下的变量，
   // 一环扣一环，每打开一次目录就把当时的整份列表多留一份，页面开久了内存一直涨。列表的行没有用 memo，包了也不省事；
   // 以后要给行加 memo，回调改成从 ref 里取最新的值。
-  /** 当前目录上能不能做某个动作。服务器没给 perms 时按 write 推断。 */
-  const can = (a: string) => {
-    if (!data) return false;
-    if (data.perms) return data.perms.includes(a) || (a === "write" && data.write);
-    return data.write && ["write", "rename", "delete", "copy", "move"].includes(a);
-  };
+  /** 当前目录上能不能做某个动作；没读到之前什么都不能做。 */
+  const can = (a: string) => allows(data, a);
+  /** 工具栏上要不要画这个按钮：没读到之前照上一个目录的画，点了不执行。不变淡，不然每进一个目录都闪一下。打不开、锁着时不画。 */
+  const may = (a: string) => allows(data ?? (error ? null : last), a);
+  const wait = !data || undefined;
   const writable = can("write");
   const canReceive = !guest && can("share") && writable;
   // 撤销删除：提示还在的时候人可能已经去了别的目录，所以刷新的是当时所在的目录。
@@ -208,7 +231,8 @@ export function Files({ guest = false, admin = false, onFind }: { guest?: boolea
     toast(mode === "cut" ? t("已剪切 {n} 项，到目标目录粘贴", { n: names.length }) : t("已复制 {n} 项，到目标目录粘贴", { n: names.length }));
   };
   // 剪切后还在原目录时不显示粘贴（移动到原处没有意义）。
-  const canPaste = !!clip && writable && !(clip.mode === "cut" && clip.dir === path);
+  const mayPaste = !!clip && may("write") && !(clip.mode === "cut" && clip.dir === path);
+  const canPaste = mayPaste && writable;
   const paste = () => {
     if (!clip || !writable) return;
     setDialog({ kind: "xfer", mode: clip.mode === "cut" ? "move" : "copy", from: clip.dir, names: clip.names, to: path, fromClip: true });
@@ -644,7 +668,7 @@ export function Files({ guest = false, admin = false, onFind }: { guest?: boolea
           <div className="tool-set">
             <button className="icon-btn m-btn" onClick={() => (guest ? setMSearch(true) : onFind())} aria-label={t("搜索")} title={t("搜索")}><Search /></button>
             <button className="icon-btn m-btn" onClick={() => setSheet("more")} aria-haspopup="dialog" aria-label={t("更多")} title={t("更多")}>
-              <Ellipsis />{canPaste && clip && <span className="m-dot" aria-hidden="true" />}
+              <Ellipsis />{mayPaste && <span className="m-dot" aria-hidden="true" />}
             </button>
           </div>
         </header>
@@ -659,7 +683,7 @@ export function Files({ guest = false, admin = false, onFind }: { guest?: boolea
             </span>
           ))}
         </nav>
-        <div className="toolbar">
+        <div className={"toolbar" + (known ? "" : " soon")}>
           <form className="searchbox" role="search" onSubmit={(e) => { e.preventDefault(); runSearch(query); }}>
             <Search aria-hidden="true" />
             <input ref={searchInput} className="input" type="search" value={query} onChange={(e) => { setQuery(e.target.value); if (!e.target.value && search?.q) runSearch(""); }}
@@ -671,19 +695,19 @@ export function Files({ guest = false, admin = false, onFind }: { guest?: boolea
             <button className={shownView === "grid" ? "on" : ""} role="radio" aria-checked={shownView === "grid"} onClick={() => setView("grid")} aria-label={t("网格")} title={t("网格")}><LayoutGrid /></button>
             {canPhotos && <button className={photos ? "on" : ""} role="radio" aria-checked={photos} onClick={() => setPhotos(true)} aria-label={t("照片")} title={t("照片：连同子目录，按月份看")}><Images /></button>}
           </div>
-          {canPaste && clip && (
-            <button className="btn paste-btn" onClick={paste} title={t("粘贴 {n} 项到这里（Ctrl+V）", { n: clip.names.length })}>
+          {mayPaste && clip && (
+            <button className="btn paste-btn" aria-disabled={wait} onClick={paste} title={t("粘贴 {n} 项到这里（Ctrl+V）", { n: clip.names.length })}>
               <ClipboardPaste /><span className="lbl">{t("粘贴")}</span><span className="badge plain">{clip.names.length}</span>
             </button>
           )}
           <div className="tool-set">
-            {data?.vault && <button className="icon-btn" onClick={lockVault} aria-label={t("锁定加密库")} title={t("锁定加密库")}><Lock /></button>}
+            {inVault && <button className="icon-btn" aria-disabled={wait} onClick={() => { if (data) lockVault(); }} aria-label={t("锁定加密库")} title={t("锁定加密库")}><Lock /></button>}
             <button className="icon-btn" onClick={refreshAll} aria-label={t("刷新")} title={t("刷新")}>{loading ? <LoaderCircle className="spin" /> : <RefreshCw />}</button>
-            {can("offline") && <button className="icon-btn" onClick={() => setDialog({ kind: "offline" })} aria-label={t("离线下载")} title={t("离线下载")}><CloudDownload /></button>}
-            {writable && <button className="icon-btn" onClick={() => setDialog({ kind: "mkdir" })} aria-label={t("新建文件夹")} title={t("新建文件夹")}><FolderPlus /></button>}
+            {may("offline") && <button className="icon-btn" aria-disabled={wait} onClick={() => { if (data) setDialog({ kind: "offline" }); }} aria-label={t("离线下载")} title={t("离线下载")}><CloudDownload /></button>}
+            {may("write") && <button className="icon-btn" aria-disabled={wait} onClick={() => { if (data) setDialog({ kind: "mkdir" }); }} aria-label={t("新建文件夹")} title={t("新建文件夹")}><FolderPlus /></button>}
           </div>
-          {writable && (
-            <Menu align="right down" button={(_, tg) => <button className="icon-btn primary" onClick={tg} aria-haspopup="menu" aria-label={t("上传")} title={t("上传")}><Upload /></button>}>
+          {may("write") && (
+            <Menu align="right down" button={(open, tg) => <button className="icon-btn primary" aria-disabled={wait} onClick={() => { if (data || open) tg(); }} aria-haspopup="menu" aria-label={t("上传")} title={t("上传")}><Upload /></button>}>
               {(close) => <>
                 <button className="menu-item" role="menuitem" onClick={() => { close(); fileInput.current?.click(); }}><Upload />{t("上传文件")}</button>
                 {canPickFolder && <button className="menu-item" role="menuitem" onClick={() => { close(); dirInput.current?.click(); }}><FolderUp />{t("上传文件夹")}</button>}
@@ -770,8 +794,8 @@ export function Files({ guest = false, admin = false, onFind }: { guest?: boolea
         title={ctx.names.length === 1 ? ctx.names[0] : ctx.names.length ? t("已选 {n} 项", { n: ctx.names.length }) : segs[segs.length - 1] ?? t("全部文件")}
         sub={ctx.names.length === 1 ? (() => { const it = byName.get(ctx.names[0]); return it ? (it.is_dir ? fmtTime(it.mtime) : fmtSize(it.size) + " · " + fmtTime(it.mtime)) : undefined; })() : undefined} />}
 
-      {narrow && !selecting && !search && !photos && (writable || can("offline")) && (
-        <button className="m-fab" onClick={() => setSheet("add")} aria-haspopup="dialog" aria-label={t("新建或上传")} title={t("新建或上传")}><Plus /></button>
+      {narrow && !selecting && !search && !photos && (may("write") || may("offline")) && (
+        <button className="m-fab" aria-disabled={wait} onClick={() => { if (data) setSheet("add"); }} aria-haspopup="dialog" aria-label={t("新建或上传")} title={t("新建或上传")}><Plus /></button>
       )}
       {narrow && selecting && !search && (
         // 手机多选的操作栏：盖住底部标签栏，常用的几项直接放出来，其余的在“更多”里

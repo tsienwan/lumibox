@@ -56,6 +56,10 @@ func (s *Server) handleBoot(w http.ResponseWriter, r *http.Request, u *auth.User
 		out["avatar"] = s.Auth.AvatarVersion(u.ID)
 		out["version"] = s.cfg.Version
 		out["recent"] = s.Personal.RecentOn(u.ID)
+		// 收藏一起给：侧栏和首页第一次画出来时就有，不用再等一次请求、读到了又把下面的内容推下去。读不出来时页面自己再读。
+		if fs, err := s.favorites(r, u); err == nil {
+			out["favorites"] = fs
+		}
 		if u.IsAdmin() {
 			out["restore_pending"] = backupPending(s.cfg.DataDir)
 			out["origins"] = s.origins(r)

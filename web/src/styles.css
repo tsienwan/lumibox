@@ -338,6 +338,9 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline
 .lb-crumb svg { width: 16px; height: 16px; flex: none; }
 .lb-crumbs .sep { color: var(--text-3); flex: none; width: 14px; height: 14px; }
 .toolbar { display: flex; align-items: center; gap: 8px; flex: none; }
+/* 还不知道会有哪几个按钮：先占着位置不露出来，知道了一次画全；等了一秒还没有结果就照样露出来 */
+.toolbar.soon { animation: soon 1ms 1s backwards !important; } /* 只是晚一点露出来，不是动画：“减少动态效果”打开时也要，不然按钮会后冒出来 */
+@keyframes soon { from { visibility: hidden; } }
 
 .lb-filebox { display: flex; flex-direction: column; min-height: 0; height: 100%; position: relative; overflow: hidden; }
 .lb-filehead, .lb-file-row {

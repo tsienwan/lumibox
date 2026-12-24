@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Mail, MessagesSquare, Pencil, Send, Trash2, Webhook } from "lucide-react";
 import { api, type NotifyChannel, type NotifyConfig } from "../api";
 import { useT } from "../i18n";
+import { thisDeviceSoon } from "../push";
 import { Card, SaveBtn } from "../components/SettingsCard";
 import { Select } from "../components/Select";
 import { DevicesCard } from "./Devices";
@@ -55,7 +56,8 @@ export function NotifySection() {
   const [busy, setBusy] = useState(false);
   const [edit, setEdit] = useState("");
   const put = (c: NotifyConfig) => { setCfg(c); setDraft({ lang: c.lang, off: c.off }); };
-  useEffect(() => { api.notifyConfig().then(put, toastErr); }, []);
+  const [here, setHere] = useState("");
+  useEffect(() => { Promise.all([api.notifyConfig(), thisDeviceSoon()]).then(([c, h]) => { setHere(h); put(c); }, toastErr); }, []);
   if (!cfg) return <section className="glass"><Empty /></section>;
   const defs = channels(t), evs = events(t);
   const save = async () => {
@@ -76,7 +78,7 @@ export function NotifySection() {
   };
   return (
     <>
-      <DevicesCard cfg={cfg} onChange={setCfg} />
+      <DevicesCard cfg={cfg} first={here} onChange={setCfg} />
       <section className="glass" aria-label={t("通知渠道")}>
         <div className="card-head"><h2>{t("通知渠道")}</h2></div>
         <ul className="rows" role="list">

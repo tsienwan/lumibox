@@ -4,6 +4,7 @@ import { Fingerprint, Lock, LockOpen } from "lucide-react";
 import { api, type ApiError } from "../api";
 import { useT } from "../i18n";
 import { getAssertion, passkeySupported } from "../webauthn";
+import { Empty } from "./ui";
 
 export function UnlockForm({ path, onUnlocked }: { path: string; onUnlocked: () => void }) {
   const t = useT();
@@ -56,29 +57,28 @@ export function VaultUnlockForm({ path, onUnlocked }: { path: string; onUnlocked
     const credential = await getAssertion(b.options);
     await api.vaultUnlock(path, { ceremony: b.ceremony, credential });
   });
+  if (!ways) return <Empty />; // 用哪种方式问到了再整块画：先画标题的话，按钮和输入框插进来时会把它往上顶
   return (
     <div className="lb-empty vault-lock">
       <Lock />
       <b>{t("加密库已锁定")}</b>
       <span>{t("这个加密库设了空闲自动锁定，验证身份后才能查看。")}</span>
-      {ways?.passkey && (
+      {ways.passkey && (
         <>
           <button type="button" className="btn primary vault-pk" onClick={passkey} disabled={busy}><Fingerprint />{t("用 Passkey 解锁")}</button>
           <span className="vault-or">{t("或者")}</span>
         </>
       )}
-      {ways && (
-        <form className="unlock-form" onSubmit={(e) => { e.preventDefault(); if (val) submit(); }}>
-          <input type="text" name="username" autoComplete="username" hidden readOnly />
-          <label htmlFor="vault-pwd" className="sr-only">{code ? t("动态码") : t("登录密码")}</label>
-          {code
-            ? <input id="vault-pwd" key="code" className="input mono" autoFocus={!ways.passkey} inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={val}
-              onChange={(e) => setVal(e.target.value.replace(/\D/g, ""))} placeholder={t("验证器 App 里的 6 位动态码")} />
-            : <input id="vault-pwd" key="pwd" className="input" type="password" autoComplete="current-password" value={val}
-              onChange={(e) => setVal(e.target.value)} autoFocus={!ways.passkey} placeholder={t("登录密码")} />}
-          <button className={"btn" + (ways.passkey ? "" : " primary")} type="submit" disabled={busy || !val}><LockOpen />{t("解锁")}</button>
-        </form>
-      )}
+      <form className="unlock-form" onSubmit={(e) => { e.preventDefault(); if (val) submit(); }}>
+        <input type="text" name="username" autoComplete="username" hidden readOnly />
+        <label htmlFor="vault-pwd" className="sr-only">{code ? t("动态码") : t("登录密码")}</label>
+        {code
+          ? <input id="vault-pwd" key="code" className="input mono" autoFocus={!ways.passkey} inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={val}
+            onChange={(e) => setVal(e.target.value.replace(/\D/g, ""))} placeholder={t("验证器 App 里的 6 位动态码")} />
+          : <input id="vault-pwd" key="pwd" className="input" type="password" autoComplete="current-password" value={val}
+            onChange={(e) => setVal(e.target.value)} autoFocus={!ways.passkey} placeholder={t("登录密码")} />}
+        <button className={"btn" + (ways.passkey ? "" : " primary")} type="submit" disabled={busy || !val}><LockOpen />{t("解锁")}</button>
+      </form>
       {err && <span role="alert" style={{ color: "var(--crit)" }}>{err}</span>}
     </div>
   );
