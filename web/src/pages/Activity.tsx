@@ -77,14 +77,19 @@ function objects(t: T, e: ActivityEvent): string {
 function changes(t: T, detail: string): string {
   let c: { name?: string; paths?: (string[] | null)[]; read_only?: boolean; allow_settings?: boolean; expires_at?: number[] };
   try { c = JSON.parse(detail); } catch { return detail; }
-  const dirs = (l: string[] | null) => (l?.includes("/") ? t("全部目录") : l?.join(", ") || "—");
-  const until = (n: number) => (n ? fmtUnix(n) : t("不过期"));
+  // 每一项都是整句的词条，“全部”“不过期”写在句子里：拿别处的标签拼起来，英文读不通。
+  const folders = ([old, now]: (string[] | null)[]) => {
+    const list = (l: string[] | null) => l?.join(", ") || "—";
+    return old?.includes("/") ? t("目录：全部 → {b}", { b: list(now) }) : now?.includes("/") ? t("目录：{a} → 全部", { a: list(old) }) : t("目录：{a} → {b}", { a: list(old), b: list(now) });
+  };
+  const expiry = ([old, now]: number[]) =>
+    !old ? t("有效期：不过期 → {b}", { b: fmtUnix(now) }) : !now ? t("有效期：{a} → 不过期", { a: fmtUnix(old) }) : t("有效期：{a} → {b}", { a: fmtUnix(old), b: fmtUnix(now) });
   return [
     c.name && t("改名为 {name}", { name: c.name }),
-    c.paths && t("目录") + " " + c.paths.map(dirs).join(" → "),
+    c.paths && folders(c.paths),
     c.read_only !== undefined && (c.read_only ? t("改成只读") : t("取消只读")),
-    c.allow_settings !== undefined && (c.allow_settings ? t("允许修改设置") : t("不再允许修改设置")),
-    c.expires_at && t("有效期") + " " + c.expires_at.map(until).join(" → "),
+    c.allow_settings !== undefined && (c.allow_settings ? t("改成允许修改设置") : t("不再允许修改设置")),
+    c.expires_at && expiry(c.expires_at),
   ].filter(Boolean).join(" · ");
 }
 
