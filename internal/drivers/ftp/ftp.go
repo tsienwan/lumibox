@@ -153,7 +153,7 @@ func (f *FTP) dial(ctx context.Context) (*ftp.ServerConn, error) {
 	if err := c.Login(user, pass); err != nil {
 		c.Quit()
 		var te *textproto.Error
-		if errors.As(err, &te) && te.Code == ftp.StatusNotLoggedIn || te.Code == ftp.StatusInvalidCredentials {
+		if errors.As(err, &te) && (te.Code == ftp.StatusNotLoggedIn || te.Code == ftp.StatusInvalidCredentials) {
 			return nil, errors.New("用户名或密码不对")
 		}
 		return nil, fmt.Errorf("登录失败：%w", err)

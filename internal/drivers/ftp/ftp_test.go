@@ -228,3 +228,23 @@ func TestPutCancelWhileReplacing(t *testing.T) {
 		t.Fatalf("目录里应该只有换好的 a.txt：%q", s.files)
 	}
 }
+
+// 登录到一半服务器断开的，要报错，不能崩溃：取消之后换一条新连接清理临时文件时也会走到这里。
+func TestLoginHangUp(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		if c, err := l.Accept(); err == nil {
+			fmt.Fprint(c, "220 ok\r\n")
+			bufio.NewReader(c).ReadString('\n')
+			c.Close()
+		}
+	}()
+	conf, _ := json.Marshal(map[string]any{"address": l.Addr().String()})
+	if err := (&FTP{}).Init(context.Background(), testEnv{conf: conf}); err == nil {
+		t.Error("应该登录失败")
+	}
+}
