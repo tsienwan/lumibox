@@ -27,16 +27,17 @@ const insecureTransportMsg = "API 令牌只能通过 HTTPS 使用：明文连接
 
 // joinScopes 把用户填的目录（按用户看到的路径）换成全局路径。没填时表示用户能访问的全部目录。
 // 去重、去掉被包含的目录由 auth.NormalizeScopes 在保存时处理。
+// 不去掉前后的空格：名字可以用空格开头、结尾，去掉就成了旁边另一个目录。
 func joinScopes(u *auth.User, paths []string) ([]string, error) {
 	if len(paths) == 0 {
 		paths = []string{"/"}
 	}
 	out := make([]string, 0, len(paths))
 	for _, p := range paths {
-		if !strings.HasPrefix(strings.TrimSpace(p), "/") {
+		if !strings.HasPrefix(p, "/") {
 			return nil, badRequest("目录要以 / 开头：" + p)
 		}
-		g, err := access.Join(u, strings.TrimSpace(p))
+		g, err := access.Join(u, p)
 		if err != nil {
 			return nil, err
 		}

@@ -4,9 +4,9 @@
 /** 最多能限定的目录数，和服务端的 auth.MaxScopes 一致。 */
 export const maxScopes = 20;
 
-/** 把输入整理成规范路径；不以 / 开头或带 .. 时返回 null。 */
+/** 把输入整理成规范路径；不以 / 开头或带 .. 时返回 null。不去掉末尾的空格：“照片”和“照片 ”是两个目录。 */
 export function normScope(raw: string): string | null {
-  const s = raw.trim().replace(/\\/g, "/");
+  const s = raw.replace(/\\/g, "/");
   if (!s.startsWith("/")) return null;
   const segs = s.split("/").filter((x) => x !== "" && x !== ".");
   if (segs.includes("..")) return null;
