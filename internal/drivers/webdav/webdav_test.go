@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -406,6 +407,125 @@ func TestPutLeavesNothing(t *testing.T) {
 			}
 			if fis, _ := dir.Readdir(-1); len(fis) != 0 {
 				t.Errorf("留下了 %s（%d 字节）", fis[0].Name(), fis[0].Size())
+			}
+		})
+	}
+}
+
+// atEOF 读完 r 之后调用 then，再报告读完：像取消和读到结尾赶在了一起。
+type atEOF struct {
+	r    io.Reader
+	then func()
+}
+
+func (a atEOF) Read(p []byte) (int, error) {
+	n, err := a.r.Read(p)
+	if err == io.EOF {
+		a.then()
+	}
+	return n, err
+}
+
+// 读到结尾时已经取消了的，不能拿来换下旧文件，也不留下临时文件。
+func TestPutCancelAtEOF(t *testing.T) {
+	mem := xwebdav.NewMemFS()
+	srv := httptest.NewServer(&xwebdav.Handler{FileSystem: mem, LockSystem: xwebdav.NewMemLS()})
+	defer srv.Close()
+	w := &WebDAV{}
+	if err := w.Init(context.Background(), testEnv{Config{Address: srv.URL}, srv.Client()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Put(context.Background(), driver.Ref{Path: "/"}, driver.Upload{Name: "a", Size: 5, Reader: strings.NewReader("old..")}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if _, err := w.Put(ctx, driver.Ref{Path: "/"}, driver.Upload{Name: "a", Size: -1, Reader: atEOF{strings.NewReader("half"), cancel}, Overwrite: true}); err == nil {
+		t.Error("应该失败")
+	}
+	srv.Close()
+	dir, err := mem.OpenFile(context.Background(), "/", os.O_RDONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fis, _ := dir.Readdir(-1); len(fis) != 1 || fis[0].Name() != "a" || fis[0].Size() != 5 {
+		t.Errorf("旧文件应该原样保留、没有别的文件：%v", fis)
+	}
+}
+
+// noRename 不让改名。
+type noRename struct{ xwebdav.FileSystem }
+
+func (noRename) Rename(context.Context, string, string) error { return os.ErrPermission }
+
+// 覆盖时服务器先删旧文件再改名：在这中间取消、改名失败，都要留下一份完整的内容。
+func TestPutReplace(t *testing.T) {
+	const tmp = ".lumibox-upload-"
+	for _, c := range []struct {
+		name string
+		move func(w http.ResponseWriter, r *http.Request, h *xwebdav.Handler, cancel func()) // 怎么处理 MOVE
+		want string                                                                          // 最后目录里有什么，临时文件只看前缀
+		ok   bool
+	}{
+		{name: "改名时取消", want: "a=3", ok: true, move: func(w http.ResponseWriter, r *http.Request, h *xwebdav.Handler, cancel func()) {
+			cancel()
+			// 取消时要是会断开连接，服务器做到一半就停了：等一小会儿，让断开先发生。
+			select {
+			case <-r.Context().Done():
+				h.FileSystem = noRename{h.FileSystem}
+			case <-time.After(200 * time.Millisecond):
+			}
+			h.ServeHTTP(w, r)
+		}},
+		{name: "删了旧文件，改名失败", want: tmp + "=3", move: func(w http.ResponseWriter, r *http.Request, h *xwebdav.Handler, _ func()) {
+			h.FileSystem = noRename{h.FileSystem}
+			h.ServeHTTP(w, r)
+		}},
+		{name: "不让覆盖", want: "a=5", move: func(w http.ResponseWriter, _ *http.Request, _ *xwebdav.Handler, _ func()) {
+			w.WriteHeader(http.StatusForbidden)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			mem, locks := xwebdav.NewMemFS(), xwebdav.NewMemLS()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				h := &xwebdav.Handler{FileSystem: mem, LockSystem: locks}
+				if r.Method == "MOVE" && r.Header.Get("Overwrite") == "T" {
+					c.move(w, r, h, cancel)
+					return
+				}
+				h.ServeHTTP(w, r)
+			}))
+			defer srv.Close()
+			w := &WebDAV{}
+			if err := w.Init(context.Background(), testEnv{Config{Address: srv.URL}, srv.Client()}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.Put(context.Background(), driver.Ref{Path: "/"}, driver.Upload{Name: "a", Size: 5, Reader: strings.NewReader("old..")}); err != nil {
+				t.Fatal(err)
+			}
+			_, err := w.Put(ctx, driver.Ref{Path: "/"}, driver.Upload{Name: "a", Size: 3, Reader: strings.NewReader("new"), Overwrite: true})
+			srv.Close() // 等服务器把手上的请求都做完
+			dir, derr := mem.OpenFile(context.Background(), "/", os.O_RDONLY, 0)
+			if derr != nil {
+				t.Fatal(derr)
+			}
+			fis, _ := dir.Readdir(-1)
+			var got []string
+			left := ""
+			for _, fi := range fis {
+				show := fi.Name()
+				if strings.HasPrefix(show, tmp) {
+					left, show = show, tmp
+				}
+				got = append(got, fmt.Sprintf("%s=%d", show, fi.Size()))
+			}
+			if strings.Join(got, " ") != c.want {
+				t.Errorf("目录里应该是 %q，得到 %q", c.want, got)
+			}
+			if (err == nil) != c.ok || left != "" && !strings.Contains(err.Error(), left) {
+				t.Errorf("留下的是 %q，错误是 %v", left, err)
 			}
 		})
 	}

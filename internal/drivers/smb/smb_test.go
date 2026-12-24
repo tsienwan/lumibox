@@ -64,6 +64,10 @@ func TestMapErr(t *testing.T) {
 	if err := mapErr(&smb2.ResponseError{Code: statusAccessDenied}); err == nil || !strings.Contains(err.Error(), "拒绝") {
 		t.Errorf("没有权限应该有说明：%v", err)
 	}
+	// 库把“拒绝访问”换成了 fs.ErrPermission，覆盖只读的、正被别人打开的文件时就是它。
+	if err := mapErr(&os.LinkError{Op: "rename", Err: os.ErrPermission}); err == nil || !strings.Contains(err.Error(), "拒绝") {
+		t.Errorf("没有权限应该有说明：%v", err)
+	}
 	if !strings.Contains(loginErr(&smb2.ResponseError{Code: statusLogonFailure}).Error(), "用户名或密码") {
 		t.Error("登录失败应该提示用户名或密码")
 	}

@@ -136,3 +136,32 @@ func TestLocalValidName(t *testing.T) {
 		}
 	}
 }
+
+// atEOF 读完 r 之后调用 then，再报告读完：像取消和读到结尾赶在了一起。
+type atEOF struct {
+	r    io.Reader
+	then func()
+}
+
+func (a atEOF) Read(p []byte) (int, error) {
+	n, err := a.r.Read(p)
+	if err == io.EOF {
+		a.then()
+	}
+	return n, err
+}
+
+// 读到结尾时已经取消了的，不能拿来换下旧文件，也不留下临时文件。
+func TestPutCancelAtEOF(t *testing.T) {
+	l, dir := newLocal(t)
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("old"), 0o644)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if _, err := l.Put(ctx, driver.Ref{Path: "/"}, driver.Upload{Name: "a.txt", Size: -1, Reader: atEOF{strings.NewReader("half"), cancel}, Overwrite: true}); !errors.Is(err, context.Canceled) {
+		t.Errorf("应该报告取消：%v", err)
+	}
+	ents, _ := os.ReadDir(dir)
+	if b, _ := os.ReadFile(filepath.Join(dir, "a.txt")); len(ents) != 1 || string(b) != "old" {
+		t.Errorf("旧文件应该原样保留、没有别的文件：%v %q", ents, b)
+	}
+}

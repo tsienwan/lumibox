@@ -112,7 +112,8 @@ func ReadSmall(ctx context.Context, r io.Reader, size, limit int64) ([]byte, boo
 	return buf[:n], false, nil
 }
 
-// ContextReader 在每次读之前检查取消。
+// ContextReader 在每次读之前检查取消；读到结尾时再看一次，这时已经取消了的，读到的可能只是半截内容，不能当成读完了：
+// 一个请求就传完的（见 Request.Stream），发出去就盖掉旧文件了。
 func ContextReader(ctx context.Context, r io.Reader) io.Reader {
 	return ctxReader{ctx, r}
 }
@@ -126,7 +127,11 @@ func (c ctxReader) Read(p []byte) (int, error) {
 	if err := c.ctx.Err(); err != nil {
 		return 0, err
 	}
-	return c.r.Read(p)
+	n, err := c.r.Read(p)
+	if err == io.EOF && c.ctx.Err() != nil {
+		err = c.ctx.Err()
+	}
+	return n, err
 }
 
 // ---- 名字和路径 ----

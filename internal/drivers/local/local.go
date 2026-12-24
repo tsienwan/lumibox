@@ -317,6 +317,10 @@ func (l *Local) Put(ctx context.Context, dir driver.Ref, up driver.Upload) (driv
 	if _, err := io.Copy(f, ctxReader{ctx, up.Reader}); err != nil {
 		return driver.Entry{}, err
 	}
+	// 取消和读到结尾赶在一起时，读到的可能只是半截内容：不能拿它换下旧文件。
+	if err := ctx.Err(); err != nil {
+		return driver.Entry{}, err
+	}
 	if err := f.Close(); err != nil {
 		return driver.Entry{}, err
 	}

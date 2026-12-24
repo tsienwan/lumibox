@@ -506,6 +506,7 @@ type writer struct {
 	errc chan error
 	once sync.Once
 	ctx  context.Context
+	cut  bool // 内容没有读完整
 }
 
 func newWriter(ctx context.Context, f *fsys, g string) *writer {
@@ -529,9 +530,27 @@ func (w *writer) Write(p []byte) (int, error) {
 	return w.pw.Write(p)
 }
 
+// ReadFrom 记下内容有没有读完整。x/net/webdav 用 io.Copy 写进来（上传时从请求体，COPY 时从源文件），
+// 读到一半断了也照样调用 Close，不说出过错；不在这里记下，驱动就会把半截内容当成传完的，换下原来的文件。
+func (w *writer) ReadFrom(r io.Reader) (int64, error) {
+	n, err := io.Copy(struct{ io.Writer }{w}, r)
+	if err != nil {
+		w.cut = true
+	}
+	return n, err
+}
+
+// errCut 代替读到的错误交给驱动：那个错误常常是 io.ErrUnexpectedEOF，有的驱动和库会把它当成读完了，
+// 有的会以为是自己和服务器的连接断了。
+var errCut = errors.New("内容不完整")
+
 func (w *writer) Close() error {
 	w.start()
-	w.pw.Close()
+	var cut error
+	if w.cut || w.ctx.Err() != nil {
+		cut = errCut
+	}
+	w.pw.CloseWithError(cut) // 为空就是正常读完
 	err := <-w.errc
 	return w.f.done(err, "file.upload", "", w.g)
 }

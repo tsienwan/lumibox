@@ -7,6 +7,7 @@ package driver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -22,6 +23,12 @@ var ErrNotFound = errors.New("文件或目录不存在")
 
 // ErrExists 表示目标已经存在。
 var ErrExists = errors.New("目标已经存在")
+
+// LeftAs 是覆盖到一半的错误：旧文件已经删掉（或者说不准删没删），新的又没能改成原来的名字。这时临时文件可能是唯一的一份内容，
+// 驱动要留着它，用这条错误告诉用户它叫什么。不包住 err：包住“不存在”这类的，上层会按那一类去处理。
+func LeftAs(name string, err error) error {
+	return fmt.Errorf("没能换上新文件，旧文件可能已经删掉了。新内容留在同一个目录里，名字是 %s：%v", name, err)
+}
 
 // Driver 是所有驱动必须实现的最小接口。
 type Driver interface {

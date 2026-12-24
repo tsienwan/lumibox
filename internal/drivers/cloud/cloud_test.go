@@ -255,3 +255,29 @@ func TestNames(t *testing.T) {
 		t.Error("路径拼接逃出了根目录")
 	}
 }
+
+// atEOF 读完 r 之后调用 then，再报告读完：像取消和读到结尾赶在了一起。
+type atEOF struct {
+	r    io.Reader
+	then func()
+}
+
+func (a atEOF) Read(p []byte) (int, error) {
+	n, err := a.r.Read(p)
+	if err == io.EOF {
+		a.then()
+	}
+	return n, err
+}
+
+// 边读边传、一个请求就传完的，读到的结尾要是在取消之后，不能当成传完了。
+func TestContextReaderCancelAtEOF(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if b, err := io.ReadAll(ContextReader(ctx, atEOF{strings.NewReader("half"), cancel})); !errors.Is(err, context.Canceled) {
+		t.Errorf("应该报告取消：%q %v", b, err)
+	}
+	if b, err := io.ReadAll(ContextReader(context.Background(), strings.NewReader("whole"))); string(b) != "whole" || err != nil {
+		t.Errorf("没取消的应该照常读完：%q %v", b, err)
+	}
+}

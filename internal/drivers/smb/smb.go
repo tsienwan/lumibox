@@ -258,6 +258,9 @@ func mapErr(err error) error {
 	if errors.Is(err, fs.ErrExist) {
 		return driver.ErrExists
 	}
+	if errors.Is(err, fs.ErrPermission) {
+		return errors.New("SMB 服务器拒绝了这个操作")
+	}
 	var re *smb2.ResponseError
 	if errors.As(err, &re) {
 		switch re.Code {
@@ -524,8 +527,14 @@ func (s *SMB) Put(ctx context.Context, dir driver.Ref, up driver.Upload) (driver
 			cancel()
 		}
 	}()
-	if _, err := io.Copy(f, ctxReader{ctx, up.Reader}); err != nil {
-		if isConnErr(err) {
+	_, err = io.Copy(f, ctxReader{ctx, up.Reader})
+	if err == nil {
+		// 取消和读到结尾赶在一起时，读到的可能只是半截内容：不能拿它换下旧文件。
+		err = ctx.Err()
+	}
+	if err != nil {
+		// 上传的人断开时，读到的也像连接错误，坏的却不是和 SMB 服务器的这条：断开它就清理不了临时文件了。
+		if isConnErr(err) && ctx.Err() == nil {
 			s.drop(c)
 		}
 		return driver.Entry{}, mapErr(err)
@@ -533,23 +542,26 @@ func (s *SMB) Put(ctx context.Context, dir driver.Ref, up driver.Upload) (driver
 	if err := f.Close(); err != nil {
 		return driver.Entry{}, mapErr(err)
 	}
-	// 从这里开始，取消了也要换完：停在删掉旧文件和改名之间的话，新旧两份都没有了。
+	// 从这里开始，取消了也要换完：换好了才取消的，不能报成失败。
 	fin, done := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer done()
 	sh := c.share.WithContext(fin)
 	if !up.ModTime.IsZero() {
 		sh.Chtimes(tmp, time.Now(), up.ModTime)
 	}
-	if old != nil {
-		if err := sh.Remove(dst); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return driver.Entry{}, mapErr(err)
+	// 不先删旧文件：这个库的 Rename 会让服务器直接盖掉同名的，换不上时旧文件还在。
+	err = sh.Rename(tmp, dst)
+	if errors.Is(err, fs.ErrPermission) && old != nil && old.Mode()&0o200 == 0 && sh.Chmod(dst, 0o666) == nil {
+		// 只读的文件不让盖掉，去掉只读再换一次；还是不行就改回只读。
+		if err = sh.Rename(tmp, dst); err != nil {
+			sh.Chmod(dst, 0o444)
 		}
 	}
-	if err := sh.Rename(tmp, dst); err != nil {
+	if err != nil {
 		return driver.Entry{}, mapErr(err)
 	}
 	ok = true
-	return s.Stat(ctx, driver.Ref{Path: path.Join(d, up.Name)})
+	return s.Stat(fin, driver.Ref{Path: path.Join(d, up.Name)})
 }
 
 // Space 报告共享所在卷的容量。

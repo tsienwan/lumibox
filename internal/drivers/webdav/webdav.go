@@ -492,7 +492,9 @@ func (w *WebDAV) Put(ctx context.Context, dir driver.Ref, up driver.Upload) (dri
 	}
 	d := cleanPath(dir.Path)
 	dst := path.Join(d, up.Name)
-	if old, err := w.Stat(ctx, driver.Ref{Path: dst}); err == nil {
+	old, err := w.Stat(ctx, driver.Ref{Path: dst})
+	exists := err == nil
+	if exists {
 		if !up.Overwrite {
 			return driver.Entry{}, driver.ErrExists
 		}
@@ -546,7 +548,23 @@ func (w *WebDAV) Put(ctx context.Context, dir driver.Ref, up driver.Upload) (dri
 		return driver.Entry{}, err
 	}
 	drain(resp)
-	e, err := w.transfer(ctx, "MOVE", tmp, dst, up.Overwrite)
+	// 取消和读到结尾赶在一起时，读到的可能只是半截内容：不能拿它换下旧文件。
+	if err := ctx.Err(); err != nil {
+		clean(8)
+		return driver.Entry{}, err
+	}
+	// 从这里开始，取消了也要换完，再留 30 秒：协议规定 MOVE 覆盖时服务器先删旧文件，我们一断开，有的服务器就停在改名之前，
+	// 接着临时文件又被清理掉，新旧两份都没有了。
+	fin, stop := context.WithCancel(context.WithoutCancel(ctx))
+	defer stop()
+	defer context.AfterFunc(ctx, func() { time.AfterFunc(30*time.Second, stop) })()
+	e, err := w.transfer(fin, "MOVE", tmp, dst, up.Overwrite)
+	if err != nil && exists {
+		// 服务器删掉旧文件之后才失败的，临时文件是唯一的一份内容：看到旧文件还在才清理。
+		if _, serr := w.Stat(fin, driver.Ref{Path: dst}); serr != nil {
+			return driver.Entry{}, driver.LeftAs(path.Base(tmp), err)
+		}
+	}
 	if err != nil {
 		clean(8)
 		return driver.Entry{}, err

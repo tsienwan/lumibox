@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/textproto"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -554,13 +555,23 @@ func (f *FTP) Put(ctx context.Context, dir driver.Ref, up driver.Upload) (driver
 	if err == nil && !up.ModTime.IsZero() && c.IsSetTimeSupported() {
 		c.SetTime(tmp, up.ModTime)
 	}
-	cancelled := !stop()
+	stop()
+	// 取消和读到结尾赶在一起时，读到的可能只是半截内容：不能拿它换下旧文件。
+	cancelled := ctx.Err() != nil
+	only := false // 旧文件已经没了，或者说不准还在不在：临时文件可能是唯一的一份内容
 	if err == nil && !cancelled {
 		// 从这里开始，取消了也要换完：停在删掉旧文件和改名之间的话，新旧两份都没有了。
 		limit := time.AfterFunc(30*time.Second, func() { c.Quit() })
 		if exists {
 			// RNTO 覆盖已有文件的行为各服务器不同，先删掉旧文件。
-			if err = c.Delete(dst); mapErr(err) == driver.ErrNotFound {
+			err = c.Delete(dst)
+			// 服务器明确说没删的，旧文件还在；没等到回答的说不准。
+			var te *textproto.Error
+			only = !errors.As(err, &te) || isConnErr(err)
+			if mapErr(err) == driver.ErrNotFound {
+				// 正在用、没有权限的，也是这个应答码：列一次目录，看旧文件是不是真的没了。
+				ents, lerr := list(c, f.full(d))
+				only = lerr != nil || !slices.ContainsFunc(ents, func(e driver.Entry) bool { return e.Name == up.Name })
 				err = nil
 			}
 		}
@@ -580,13 +591,20 @@ func (f *FTP) Put(ctx context.Context, dir driver.Ref, up driver.Upload) (driver
 		}
 		return driver.Entry{}, err
 	}
+	if err != nil && only {
+		f.release(p, err)
+		return driver.Entry{}, driver.LeftAs(path.Base(tmp), err)
+	}
 	if err != nil {
 		c.Delete(tmp)
 		f.release(p, err)
 		return driver.Entry{}, mapErr(err)
 	}
 	f.release(p, nil)
-	return f.Stat(ctx, driver.Ref{Path: dstRel})
+	// 已经换好了：这时才取消的，不能报成失败。
+	fin, done := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer done()
+	return f.Stat(fin, driver.Ref{Path: dstRel})
 }
 
 // ctxReader 在每次读之前检查取消。

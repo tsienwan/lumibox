@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -132,7 +133,8 @@ func (s *testServer) kill() {
 	s.nets = nil
 }
 
-func newServer(t *testing.T, password string) *testServer {
+// newServer 起一个服务端。给了 h 时用它代替真实的文件系统。
+func newServer(t *testing.T, password string, h ...sftp.Handlers) *testServer {
 	_, hostPriv, _ := ed25519.GenerateKey(rand.Reader)
 	signer, err := ssh.NewSignerFromKey(hostPriv)
 	if err != nil {
@@ -161,13 +163,13 @@ func newServer(t *testing.T, password string) *testServer {
 			srv.mu.Lock()
 			srv.nets = append(srv.nets, nc)
 			srv.mu.Unlock()
-			go serveConn(nc, cfg)
+			go serveConn(nc, cfg, h)
 		}
 	}()
 	return srv
 }
 
-func serveConn(nc net.Conn, cfg *ssh.ServerConfig) {
+func serveConn(nc net.Conn, cfg *ssh.ServerConfig, h []sftp.Handlers) {
 	_, chans, reqs, err := ssh.NewServerConn(nc, cfg)
 	if err != nil {
 		nc.Close()
@@ -189,7 +191,9 @@ func serveConn(nc net.Conn, cfg *ssh.ServerConfig) {
 				r.Reply(ok, nil)
 				if ok {
 					go func() {
-						if s, err := sftp.NewServer(ch); err == nil {
+						if len(h) > 0 {
+							sftp.NewRequestServer(ch, h[0]).Serve()
+						} else if s, err := sftp.NewServer(ch); err == nil {
 							s.Serve()
 						}
 						ch.Close()
@@ -301,5 +305,99 @@ func TestSFTPRoundTrip(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(base, "outside.txt")); err != nil {
 		t.Fatal("根路径外的文件被动了")
+	}
+}
+
+// atEOF 读完 r 之后调用 then，再报告读完：像取消和读到结尾赶在了一起。
+type atEOF struct {
+	r    io.Reader
+	then func()
+}
+
+func (a atEOF) Read(p []byte) (int, error) {
+	n, err := a.r.Read(p)
+	if err == io.EOF {
+		a.then()
+	}
+	return n, err
+}
+
+// refuse 对 a.txt 拒绝一种操作。
+type refuse struct {
+	sftp.FileCmder
+	method string
+}
+
+func (c refuse) Filecmd(r *sftp.Request) error {
+	if r.Method == c.method && (r.Filepath == "/a.txt" || r.Target == "/a.txt") {
+		return sftp.ErrSSHFxPermissionDenied
+	}
+	return c.FileCmder.Filecmd(r)
+}
+
+// 换文件的那几步里取消、出错：总要留下一份完整的内容，不完整的不能换上去。
+func TestPutReplace(t *testing.T) {
+	const tmp = ".lumibox-upload-"
+	// 服务器不支持一步覆盖时，驱动要先删旧文件再改名。
+	if err := sftp.SetSFTPExtensions(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		sftp.SetSFTPExtensions("hardlink@openssh.com", "posix-rename@openssh.com", "statvfs@openssh.com")
+	})
+	for _, c := range []struct {
+		name, refuse string
+		eof          bool
+		want         string // 最后目录里有什么，临时文件只看前缀
+	}{
+		{name: "正常", want: "a.txt=3"},
+		{name: "读完时已经取消", eof: true, want: "a.txt=5"},
+		{name: "不让删旧文件", refuse: "Remove", want: "a.txt=5"},
+		{name: "改名被拒绝", refuse: "Rename", want: tmp + "=3"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := sftp.InMemHandler()
+			cmd := &refuse{FileCmder: h.FileCmd}
+			h.FileCmd = cmd
+			srv := newServer(t, "pw-for-test", h)
+			host, port, _ := net.SplitHostPort(srv.addr)
+			pn, _ := strconv.Atoi(port)
+			s := &SFTP{}
+			if err := s.Init(context.Background(), testEnv{Config{Host: host, Port: pn, Username: "u", Password: "pw-for-test", Root: "/", Fingerprint: srv.fp}}); err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			dir := driver.Ref{Path: "/"}
+			if _, err := s.Put(context.Background(), dir, driver.Upload{Name: "a.txt", Reader: strings.NewReader("old..")}); err != nil {
+				t.Fatal(err)
+			}
+			cmd.method = c.refuse
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var body io.Reader = strings.NewReader("new")
+			if c.eof {
+				body = atEOF{body, cancel}
+			}
+			_, err := s.Put(ctx, dir, driver.Upload{Name: "a.txt", Size: -1, Reader: body, Overwrite: true})
+			ents, lerr := s.List(context.Background(), dir)
+			if lerr != nil {
+				t.Fatal(lerr)
+			}
+			var got []string
+			left := ""
+			for _, e := range ents {
+				show := e.Name
+				if strings.HasPrefix(e.Name, tmp) {
+					left, show = e.Name, tmp
+				}
+				got = append(got, fmt.Sprintf("%s=%d", show, e.Size))
+			}
+			if strings.Join(got, " ") != c.want {
+				t.Errorf("目录里应该是 %q，得到 %q", c.want, got)
+			}
+			if (err == nil) != (c.name == "正常") || left != "" && !strings.Contains(err.Error(), left) {
+				t.Errorf("留下的是 %q，错误是 %v", left, err)
+			}
+		})
 	}
 }

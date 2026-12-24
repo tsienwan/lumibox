@@ -1222,6 +1222,7 @@ export default {
   "上传前先把文件写到临时目录并计算 SHA-1，网盘里已有相同内容时不用再传数据": "Write the file to a temporary folder and compute its SHA-1 before uploading; if the drive already has identical content, no data needs to be sent",
   "上传时每片的大小，1 到 256": "Chunk size for uploads, 1 to 256",
   "上传的数据比声明的大小短": "The uploaded data is shorter than the declared size",
+  "没能换上新文件，旧文件可能已经删掉了。新内容留在同一个目录里，名字是 {file}：{err}": "Couldn't replace the file, and the old one may already be deleted. The new content is in the same folder, named {file}: {err}",
   "上传的数据比声明的大小短，可能是连接中断了": "The uploaded data is shorter than the declared size; the connection may have been interrupted",
   "下载用的 User-Agent": "User-Agent for downloads",
   "不加密文件名时的后缀": "Suffix when file names are not encrypted",
