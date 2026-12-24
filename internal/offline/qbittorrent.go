@@ -305,6 +305,13 @@ func (q *Qbit) Status(ctx context.Context, handle string) (Status, error) {
 	return out, nil
 }
 
+// justAdded 说明任务是这几秒里加的、还没有在列表里出现过。
+func (q *Qbit) justAdded() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return !q.fetched && time.Since(q.since) < 5*time.Second
+}
+
 // Remove 删除任务和它的标签，deleteFiles 时让 qBittorrent 一起删掉下载的文件。
 func (q *Qbit) Remove(ctx context.Context, handle string, deleteFiles bool) error {
 	hash := handle
@@ -312,6 +319,15 @@ func (q *Qbit) Remove(ctx context.Context, handle string, deleteFiles bool) erro
 		// 任务没了标签还在，不删的话 qBittorrent 的标签列表会越来越长。
 		defer q.do(ctx, http.MethodPost, "/api/v2/torrents/deleteTags", []byte(url.Values{"tags": {tag}}.Encode()), "application/x-www-form-urlencoded")
 		t, err := q.find(ctx, handle)
+		// 刚加的任务过一会儿才查得到：马上取消时扑个空就走，它会在 qBittorrent 里一直下、没有人管。
+		for errors.Is(err, ErrNotFound) && q.justAdded() {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(100 * time.Millisecond):
+			}
+			t, err = q.find(ctx, handle)
+		}
 		if err != nil {
 			return err
 		}

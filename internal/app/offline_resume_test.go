@@ -25,6 +25,8 @@ type keepTool struct {
 	states  []offline.State // 每问一次用掉一个，剩最后一个时一直用它
 	have    bool            // 工具里有这个任务
 	fail    error           // 下一次问时给的错误，给一次就没了
+	refuse  error           // 添加时给的错误
+	hold    chan struct{}   // 添加时收下任务以后，等它关上才回话
 	added   int
 	removed int
 	asked   int
@@ -32,11 +34,25 @@ type keepTool struct {
 
 func (k *keepTool) Slug() string                { return "qbittorrent" }
 func (k *keepTool) Ready(context.Context) error { return nil }
-func (k *keepTool) Add(_ context.Context, _ offline.Source, dir string) (string, error) {
+func (k *keepTool) Add(ctx context.Context, _ offline.Source, dir string) (string, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.added++
+	if k.refuse != nil {
+		return "", k.refuse
+	}
 	k.have = true
+	if k.hold != nil {
+		k.mu.Unlock()
+		select {
+		case <-ctx.Done():
+		case <-k.hold:
+		}
+		k.mu.Lock()
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+	}
 	for _, f := range k.files {
 		if f == k.miss {
 			continue
@@ -283,5 +299,43 @@ func TestOfflineCancelAndRetry(t *testing.T) {
 	slices.Sort(got)
 	if tk.State != task.Succeeded || tk.DoneItems != 2 || tk.TotalItems != 2 || !slices.Equal(got, []string{"字幕.srt", "影片.mkv"}) {
 		t.Fatalf("少了文件以后重试，应该从头再下、进度也从头算：%s %q %d/%d，存下来的是 %v", tk.State, tk.Error, tk.DoneItems, tk.TotalItems, got)
+	}
+}
+
+// 正在交给下载工具时取消：工具可能已经收下了，要等到任务号再把它删掉，不能丢在那边自己下、没有人管。
+func TestOfflineCancelWhileAdding(t *testing.T) {
+	e := newEnv(t)
+	tool := &keepTool{hold: make(chan struct{}), states: []offline.State{offline.Downloading}}
+	tmp, tools := offlineDir(t, e, tool)
+	e.xfer.RegisterOffline(e.tasks, 1, tools)
+	id, err := e.tasks.Submit(transfer.KindOffline, e.admin.ID, "离线下载", transfer.OfflineParams{V: 1, URL: "magnet:?xt=urn:btih:x", Dst: "/甲"})
+	noErr(t, err)
+	eventually(t, "交给下载工具", func() bool { added, _, _ := tool.counts(); return added > 0 })
+	noErr(t, e.tasks.Cancel(id))
+	time.Sleep(50 * time.Millisecond)
+	close(tool.hold)
+	if tk := e.wait(id); tk.State != task.Canceled {
+		t.Fatalf("应该是已取消：%s %q", tk.State, tk.Error)
+	}
+	if _, removed, _ := tool.counts(); removed != 1 {
+		t.Error("下载工具已经收下的任务没有删掉")
+	}
+	if _, err := os.Stat(filepath.Join(tmp, "task-1")); err == nil {
+		t.Error("临时目录没有清掉")
+	}
+}
+
+// 下载工具不收的，也不留下空的临时目录。
+func TestOfflineRefusedLeavesNothing(t *testing.T) {
+	e := newEnv(t)
+	tmp, tools := offlineDir(t, e, &keepTool{refuse: offline.ErrAuth})
+	e.xfer.RegisterOffline(e.tasks, 1, tools)
+	id, err := e.tasks.Submit(transfer.KindOffline, e.admin.ID, "离线下载", transfer.OfflineParams{V: 1, URL: "magnet:?xt=urn:btih:x", Dst: "/甲"})
+	noErr(t, err)
+	if tk := e.wait(id); tk.State != task.Failed || tk.Error != offline.ErrAuth.Error() {
+		t.Fatalf("应该失败，写明是账号密码不对：%s %q", tk.State, tk.Error)
+	}
+	if _, err := os.Stat(filepath.Join(tmp, "task-1")); err == nil {
+		t.Error("留下了空的临时目录")
 	}
 }

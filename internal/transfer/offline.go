@@ -129,8 +129,13 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 		h.Restart()
 		ctx := flow.At(ctx, s.FS.Bottom(path.Join(p.Dst, "*")))
 		src.Wrap = func(r io.Reader) io.Reader { return s.FS.Flow.FromRemote(ctx, r) }
-		hd, err := tool.Add(ctx, src, toolDir)
+		// 这一步不跟着取消停下：请求可能已经送到了，不等到任务号就走，它会在工具里一直下、没有人管。
+		// 拿到以后，下面第一次问进度时就会发现已经取消，再一起清掉。
+		addCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		hd, err := tool.Add(addCtx, src, toolDir)
+		cancel()
 		if err != nil {
+			os.RemoveAll(localDir)
 			return err
 		}
 		cp = offlineCP{Tool: tool.Slug(), Handle: hd}

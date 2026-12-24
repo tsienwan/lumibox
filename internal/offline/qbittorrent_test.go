@@ -339,3 +339,30 @@ func TestQbit53(t *testing.T) {
 		t.Fatalf("没接受时应该说明原因，得到 %v", err)
 	}
 }
+
+// 刚加的任务过一会儿才出现在 qBittorrent 的列表里：马上取消时要等到它出现再删，不能扑个空就算了。
+func TestQbitRemoveJustAdded(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeQbit{t: t, user: "admin", password: "pw-" + randomID(4), torrents: map[string]map[string]any{}, deleted: map[string]string{}}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	q, _ := NewQbit(QbitConfig{URL: srv.URL, Username: f.user, Password: f.password}, srv.Client())
+	h, err := q.Add(ctx, Source{URL: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tag, _ := cutTag(h)
+	time.AfterFunc(150*time.Millisecond, func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.torrents["h"] = map[string]any{"hash": "h", "tags": tag}
+	})
+	if err := q.Remove(ctx, h, true); err != nil {
+		t.Fatalf("删除刚加的任务：%v", err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.deleted["h"] != "true" || !slices.Contains(f.tagsGone, tag) {
+		t.Fatalf("任务、文件和标签都要删掉：%v %v", f.deleted, f.tagsGone)
+	}
+}
