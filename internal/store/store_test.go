@@ -122,3 +122,57 @@ func TestOpenRead(t *testing.T) {
 		t.Fatalf("提交之后应该马上看到：%d", n)
 	}
 }
+
+// 服务运行时可能还有一个写者（命令行重设密码）。先读后写的事务不能因为中间别处写过就失败，要排队等。
+func TestTwoWriters(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "lumibox.db")
+	var dbs [2]*sql.DB
+	for i := range dbs {
+		db, err := Open(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		dbs[i] = db
+	}
+	if _, err := dbs[0].Exec(`INSERT INTO groups(name, created_at) VALUES ('甲', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	add := func(db *sql.DB) error {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		var n int
+		if err := tx.QueryRow(`SELECT created_at FROM groups WHERE name = '甲'`).Scan(&n); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE groups SET created_at = ? WHERE name = '甲'`, n+1); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	const each = 40
+	errs := make(chan error, len(dbs))
+	for _, db := range dbs {
+		go func() {
+			for range each {
+				if err := add(db); err != nil {
+					errs <- err
+					return
+				}
+			}
+			errs <- nil
+		}()
+	}
+	for range dbs {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	var n int
+	if err := dbs[0].QueryRow(`SELECT created_at FROM groups WHERE name = '甲'`).Scan(&n); err != nil || n != each*len(dbs) {
+		t.Fatalf("应该加到 %d：%d %v", each*len(dbs), n, err)
+	}
+}

@@ -503,7 +503,8 @@ func dsn(path string) string {
 
 // open 打开数据库，返回它的结构版本（新建的是 0）。
 func open(path string) (*sql.DB, int, error) {
-	db, err := sql.Open("sqlite", dsn(path))
+	// 事务一开始就取写锁：先读后写的事务，中间别的写者（比如命令行重设密码）写过库就会直接失败，等也没用。
+	db, err := sql.Open("sqlite", dsn(path)+"&_txlock=immediate")
 	if err != nil {
 		return nil, 0, err
 	}
