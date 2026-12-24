@@ -223,8 +223,9 @@ export interface UpdateStatus {
 }
 export interface OIDCProvider { id: string; name: string; issuer: string; client_id: string; client_secret: string; auto_register: boolean; default_group: number }
 export interface OfflineTool { slug: string; name: string; enabled: boolean; fields: Field[]; config: Record<string, unknown>; secrets_set?: string[] }
-export interface OfflineConfig { default: string; tools: OfflineTool[] }
-export interface OfflineInput { default: string; tools: { slug: string; enabled: boolean; config: Record<string, unknown> }[] }
+export interface OfflineConfig { default: string; temp_dir: string; tool_temp_dir: string; tools: OfflineTool[] }
+/** 两个目录不带表示不改，空串表示清空。 */
+export interface OfflineInput { default: string; temp_dir?: string; tool_temp_dir?: string; tools: { slug: string; enabled: boolean; config: Record<string, unknown> }[] }
 
 // ---------- 基础 ----------
 

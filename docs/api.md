@@ -241,7 +241,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | PUT | `/admin/site/logo` | 请求体是图片（PNG、JPEG、GIF，不超过 1 MiB）→ `{logo}`（更新时间）。服务器按比例缩放到 256×256 以内、居中放在透明底上，重新编码成 PNG |
 | DELETE | `/admin/site/logo` | 恢复默认标志 |
 | GET/PUT | `/admin/oidc` | `[{id,name,issuer,client_id,client_secret,auto_register,default_group}]`（`client_secret` 不回显，保存时为空表示不改） |
-| GET/PUT | `/admin/offline` | `{default, tools:[{slug,name,enabled,fields:[表单字段],config}]}`；保存 `{default, tools:[{slug,enabled,config}]}`（凭据字段为空表示不改） |
+| GET/PUT | `/admin/offline` | `{default, temp_dir, tool_temp_dir, tools:[{slug,name,enabled,fields:[表单字段],config}]}`；保存 `{default, temp_dir, tool_temp_dir, tools:[{slug,enabled,config}]}`（凭据字段为空表示不改）。`temp_dir` 是本机的临时下载目录，要写绝对路径，空表示用数据目录下的 `offline/`；`tool_temp_dir` 是外部工具看到的同一个目录，空表示两边路径一样。`default`、`temp_dir`、`tool_temp_dir` 不带表示不改，传空串表示清空 |
 | GET | `/admin/index` | **设置令牌**。`{count}` |
 | POST | `/admin/index/build` | **设置令牌**。`{paths, ignore, depth}` → `{task}` |
 | POST | `/admin/index/clear` | |

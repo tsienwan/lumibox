@@ -489,10 +489,11 @@ func (s *Server) handleGetOffline(w http.ResponseWriter, _ *http.Request, _ *aut
 }
 
 func (s *Server) handleSetOffline(w http.ResponseWriter, r *http.Request, _ *auth.User) error {
+	// 没带的项不改，带了空串才是清空：设置页只带改过的目录，不能把用接口配好的清掉。
 	var in struct {
-		Default     string `json:"default"`
-		TempDir     string `json:"temp_dir"`
-		ToolTempDir string `json:"tool_temp_dir"`
+		Default     *string `json:"default"`
+		TempDir     *string `json:"temp_dir"`
+		ToolTempDir *string `json:"tool_temp_dir"`
 		Tools       []struct {
 			Slug    string         `json:"slug"`
 			Enabled bool           `json:"enabled"`
@@ -503,7 +504,14 @@ func (s *Server) handleSetOffline(w http.ResponseWriter, r *http.Request, _ *aut
 		return err
 	}
 	st := s.Settings.Offline()
-	st.Default, st.TempDir, st.ToolTempDir = in.Default, strings.TrimSpace(in.TempDir), strings.TrimSpace(in.ToolTempDir)
+	for _, f := range []struct {
+		dst *string
+		in  *string
+	}{{&st.Default, in.Default}, {&st.TempDir, in.TempDir}, {&st.ToolTempDir, in.ToolTempDir}} {
+		if f.in != nil {
+			*f.dst = strings.TrimSpace(*f.in)
+		}
+	}
 	for _, t := range in.Tools {
 		var info *offline.Info
 		for _, i := range offline.Registry() {

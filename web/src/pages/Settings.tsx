@@ -424,9 +424,14 @@ function FieldInput({ f, value, onChange, prefix }: { f: Field; value: unknown; 
 function OfflineSection() {
   const t = useT();
   const [cfg, setCfg] = useState<OfflineConfig | null>(null);
+  // 服务器上现在的两个目录。用接口配过才显示；没改过的保存时不带，别处刚改的不会被这一页盖回去。
+  const [dirs, setDirs] = useState({ temp_dir: "", tool_temp_dir: "" });
+  const [shown, setShown] = useState({ temp_dir: false, tool_temp_dir: false });
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     api.offlineConfig().then((c) => {
+      setDirs({ temp_dir: c.temp_dir, tool_temp_dir: c.tool_temp_dir });
+      setShown({ temp_dir: !!c.temp_dir, tool_temp_dir: !!c.tool_temp_dir });
       // 凭据不回显：密码类字段一律从空开始，留空表示不改。
       setCfg({ ...c, tools: (c.tools ?? []).map((tl) => {
         const config: Record<string, unknown> = {};
@@ -442,15 +447,25 @@ function OfflineSection() {
     try {
       await api.setOfflineConfig({
         default: cfg.default,
+        temp_dir: cfg.temp_dir === dirs.temp_dir ? undefined : cfg.temp_dir,
+        tool_temp_dir: cfg.tool_temp_dir === dirs.tool_temp_dir ? undefined : cfg.tool_temp_dir,
         tools: cfg.tools.map((tl) => {
           const config: Record<string, unknown> = {};
           for (const f of tl.fields ?? []) { const v = tl.config[f.name]; config[f.name] = f.type === "number" ? (v === "" ? undefined : Number(v)) : v; }
           return { slug: tl.slug, enabled: tl.enabled, config };
         }),
       });
+      setDirs({ temp_dir: cfg.temp_dir, tool_temp_dir: cfg.tool_temp_dir });
       toast(t("已保存"));
     } catch (e) { toastErr(e); } finally { setBusy(false); }
   };
+  const dir = (k: keyof typeof dirs, label: string, hint: string) => shown[k] && (
+    <div className="field">
+      <label htmlFor={"off-" + k}>{label}</label>
+      <input id={"off-" + k} className="input mono" value={cfg[k]} onChange={(e) => setCfg({ ...cfg, [k]: e.target.value })} spellCheck={false} autoComplete="off" />
+      <span className="hint">{hint}</span>
+    </div>
+  );
   const enabled = cfg.tools.filter((x) => x.enabled);
   return (
     <Card title={t("离线下载工具")} foot={<SaveBtn busy={busy} onClick={save} />}>
@@ -462,6 +477,12 @@ function OfflineSection() {
         </Select>
         <span className="hint">{t("添加下载时没指定工具就先用它。它下不了的，例如内置下载遇到磁力链，换成下面另一个启用了的工具。")}</span>
       </div>
+      {(shown.temp_dir || shown.tool_temp_dir) && (
+        <div className="form-grid">
+          {dir("temp_dir", t("临时目录"), t("下载时先放在这里，存进网盘后清掉。留空就用数据目录下的 offline。"))}
+          {dir("tool_temp_dir", t("工具看到的目录"), t("外部工具在另一个容器里时，临时目录在它那边的路径。留空表示和 Lumibox 这边一样。"))}
+        </div>
+      )}
       {cfg.tools.map((tl) => (
         <fieldset key={tl.slug} className={"sub-card" + (tl.enabled ? "" : " off")}>
           <legend className="sr-only">{t(tl.name)}</legend>
