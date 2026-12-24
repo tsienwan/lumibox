@@ -6,12 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/tsienwan/lumibox/internal/access"
@@ -72,9 +75,14 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 	if toolTmp != "" {
 		toolDir = path.Join(strings.ReplaceAll(toolTmp, `\`, "/"), sub)
 	}
-	if err := os.MkdirAll(localDir, 0o755); err != nil {
+	if err := os.MkdirAll(localTmp, 0o755); err != nil {
 		return err
 	}
+	dir, err := openTaskDir(localTmp, sub)
+	if err != nil {
+		return err
+	}
+	dir.Close() // 下载要很久，不一直占着；传的时候重新打开、重新核对
 	var cp offlineCP
 	json.Unmarshal([]byte(h.Checkpoint()), &cp)
 	save := func() {
@@ -139,19 +147,23 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 			return err
 		}
 	}
-	// 只信任本机临时目录：工具报告的路径只取相对部分，拼到本机目录下并确认没有越界。
+	// 只信任本机临时目录：工具报告的路径只取相对部分，在任务目录里打开。
+	if dir, err = openTaskDir(localTmp, sub); err != nil {
+		cleanup()
+		return err
+	}
+	defer dir.Close()
 	h.SetTotal(int64(len(st.Files)), -1)
 	for _, f := range st.Files {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		rel := path.Clean("/" + strings.ReplaceAll(f.Path, `\`, "/"))
-		local := filepath.Join(localDir, filepath.FromSlash(strings.TrimPrefix(rel, "/")))
-		if !strings.HasPrefix(local, filepath.Clean(localDir)+string(filepath.Separator)) {
+		if rel == "/" {
 			h.Fail(f.Path, errors.New("路径不合法"))
 			continue
 		}
-		if err := s.uploadLocal(ctx, h, local, path.Join(p.Dst, path.Dir(rel)), path.Base(rel)); err != nil {
+		if err := s.uploadLocal(ctx, dir, rel[1:], path.Join(p.Dst, path.Dir(rel)), path.Base(rel)); err != nil {
 			h.Fail(rel, err)
 			continue
 		}
@@ -159,11 +171,87 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 		top, _, _ := strings.Cut(strings.TrimPrefix(rel, "/"), "/")
 		h.SetResult(top) // 下载到的文件，或者装着它们的目录
 	}
+	dir.Close() // Windows 上目录开着时删不掉
 	cleanup()
 	return nil
 }
 
-func (s *Service) uploadLocal(ctx context.Context, h *task.Handle, local, dstDir, name string) error {
+var (
+	errTaskDir  = errors.New("这个任务的下载目录被换成了别的东西，没有继续")
+	errBadLink  = errors.New("这是个链接，没有指向这次下载的文件，没有存进网盘")
+	errNotAFile = errors.New("不是普通文件，没有存进网盘")
+)
+
+// openTaskDir 打开临时目录里这个任务自己的目录，没有时新建。临时目录外部工具也能写，这个名字可能先被占了，
+// 或者下载途中被换成链接：不是真正的目录就不用，免得跟着链接走到数据库、主密钥那里。
+func openTaskDir(tmp, sub string) (*os.Root, error) {
+	base, err := os.OpenRoot(tmp)
+	if err != nil {
+		return nil, err
+	}
+	defer base.Close()
+	if err := base.Mkdir(sub, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, err
+	}
+	want, err := base.Lstat(sub)
+	if err != nil {
+		return nil, err
+	}
+	if !want.IsDir() {
+		return nil, errTaskDir
+	}
+	dir, err := base.OpenRoot(sub)
+	if err != nil {
+		return nil, err
+	}
+	// 看完到打开之间也可能被换掉，核对打开的就是刚才看到的那个。
+	if got, err := dir.Stat("."); err != nil || !os.SameFile(want, got) {
+		dir.Close()
+		return nil, errTaskDir
+	}
+	return dir, nil
+}
+
+// openDownloaded 打开任务目录里下载好的文件。指向同一个任务里别的文件的链接照常，指到外面的打不开；
+// 只接受普通文件，大小以打开的这个文件为准。
+func openDownloaded(dir *os.Root, name string) (*os.File, fs.FileInfo, error) {
+	flag := os.O_RDONLY
+	if runtime.GOOS != "windows" {
+		flag |= syscall.O_NONBLOCK // 不然打开命名管道会一直等到有人往里写
+	}
+	f, err := dir.OpenFile(name, flag, 0)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, nil, fmt.Errorf("找不到下载好的文件：%w", err)
+	case errors.Is(err, fs.ErrPermission):
+		return nil, nil, fmt.Errorf("没有权限读下载好的文件：%w", err)
+	case err != nil:
+		// os.Root 没有给“越界”单独的错误值：路上有链接又打不开，就是它指到外面去了，或者绕回了自己。
+		for p := name; p != "."; p = path.Dir(p) {
+			if fi, err := dir.Lstat(p); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+				return nil, nil, errBadLink
+			}
+		}
+		return nil, nil, fmt.Errorf("打不开下载好的文件：%w", err)
+	}
+	fi, err := f.Stat()
+	if err == nil && !fi.Mode().IsRegular() {
+		err = errNotAFile
+	}
+	if err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	return f, fi, nil
+}
+
+// uploadLocal 把任务目录里的一个文件传进网盘。
+func (s *Service) uploadLocal(ctx context.Context, dir *os.Root, file, dstDir, name string) error {
+	f, fi, err := openDownloaded(dir, file)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
 	// 逐级建目录。
 	cur := "/"
 	for _, seg := range strings.Split(strings.Trim(dstDir, "/"), "/") {
@@ -177,12 +265,6 @@ func (s *Service) uploadLocal(ctx context.Context, h *task.Handle, local, dstDir
 		}
 		cur = path.Join(cur, seg)
 	}
-	f, err := os.Open(local)
-	if err != nil {
-		return fmt.Errorf("找不到下载好的文件：%w", err)
-	}
-	defer f.Close()
-	fi, _ := f.Stat()
 	if _, err := s.FS.Stat(ctx, path.Join(dstDir, name)); err == nil {
 		name = s.freeName(ctx, dstDir, name)
 	}
