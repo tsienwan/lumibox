@@ -53,6 +53,7 @@ type fake struct {
 	tasks   map[string]*task
 	next    int
 	calls   map[string]int
+	deny    map[string]string // 路径 → 下一次请求直接回的业务错误
 }
 
 const partSize = 4
@@ -193,6 +194,11 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	str := func(k string) string { s, _ := body[k].(string); return s }
 	notFound := func() { fail(w, 404, 41006, "file not exist") }
+	if msg := f.deny[r.URL.Path]; msg != "" {
+		delete(f.deny, r.URL.Path)
+		fail(w, 400, 40001, msg)
+		return
+	}
 	q := r.URL.Query()
 	switch r.URL.Path {
 	case "/config":
@@ -523,6 +529,50 @@ func TestWriteOps(t *testing.T) {
 	}
 	if f.calls["/task"] == 0 {
 		t.Fatal("移动、删除应当等异步任务完成")
+	}
+}
+
+// 覆盖到一半出错：新旧两份至少留下一份；旧的可能已经没了的，错误里写着新的叫什么。
+func TestOverwriteFails(t *testing.T) {
+	for _, c := range []struct {
+		name, deny string
+		want       string // 目录里留下的内容，按名字排；临时名字写成 tmp
+		left       bool   // 错误里要写明临时名字
+	}{
+		{"网盘不让删旧文件", "/file/delete", "s.txt=old", false},
+		{"交了删除，没查到结果", "/task", "s.txt=new", false},
+		{"删了旧文件，改名失败", "/file/rename", "tmp=new", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, d, _ := setup(t)
+			f.add("0", "s.txt", false, []byte("old"))
+			f.deny = map[string]string{c.deny: "系统繁忙"}
+			_, err := d.Put(context.Background(), driver.Ref{Path: "/"}, driver.Upload{Name: "s.txt", Size: 3, Reader: strings.NewReader("new"), Overwrite: true})
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			var got []string
+			tmp := ""
+			for _, n := range f.nodes {
+				if n.id == "0" {
+					continue
+				}
+				name := n.name
+				if name != "s.txt" {
+					name, tmp = "tmp", n.name
+				}
+				got = append(got, name+"="+string(n.data))
+			}
+			sort.Strings(got)
+			if s := strings.Join(got, " "); s != c.want {
+				t.Fatalf("目录里应该是 %q，得到 %q（%v）", c.want, s, err)
+			}
+			if done := c.want == "s.txt=new"; done != (err == nil) {
+				t.Fatalf("得到的错误不对：%v", err)
+			}
+			if c.left != (tmp != "" && err != nil && strings.Contains(err.Error(), tmp)) {
+				t.Fatalf("错误里该不该写临时名字 %q：%v", tmp, err)
+			}
+		})
 	}
 }
 

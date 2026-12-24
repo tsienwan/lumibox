@@ -513,16 +513,16 @@ func (d *Quark) runTask(ctx context.Context, uri string, body map[string]any) er
 		var t taskResp
 		q := url.Values{"task_id": {r.Data.TaskID}, "retry_index": {strconv.Itoa(i)}}
 		if err := d.call(ctx, http.MethodGet, "/task", q, nil, &t); err != nil {
-			return err
+			return cnbase.Unsure{Err: err}
 		}
 		if t.Data.Status == 2 {
 			return nil
 		}
 		if err := cnbase.Sleep(ctx, d.poll); err != nil {
-			return err
+			return cnbase.Unsure{Err: err}
 		}
 	}
-	return errors.New("网盘的任务迟迟没有完成")
+	return cnbase.Unsure{Err: errors.New("网盘的任务迟迟没有完成")}
 }
 
 // Move 移动到另一个目录。
@@ -655,15 +655,7 @@ func (d *Quark) Put(ctx context.Context, dir driver.Ref, up driver.Upload) (driv
 		fid = e.ID
 	}
 	if had {
-		// 取消了也要换完：停在删掉旧文件和改名之间的话，文件就只剩临时名字了。
-		ctx, done := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-		defer done()
-		if err := d.removeID(ctx, old.ID); err != nil {
-			_ = d.removeID(ctx, fid)
-			return driver.Entry{}, err
-		}
-		d.tree.Drop(p)
-		if err := d.renameID(ctx, fid, up.Name); err != nil {
+		if err := d.tree.Swap(ctx, p, old.ID, fid, name, d.removeID, d.renameID); err != nil {
 			return driver.Entry{}, err
 		}
 	}

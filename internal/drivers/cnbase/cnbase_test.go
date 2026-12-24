@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -99,5 +100,69 @@ func TestValidName(t *testing.T) {
 	}
 	if ValidName("正常 名字.txt") != nil {
 		t.Fatal("正常名字应当合法")
+	}
+}
+
+// 覆盖上传的最后一步：什么时候清理新传的、什么时候留着。
+func TestSwap(t *testing.T) {
+	refuse := &APIError{Code: "40001", Msg: "不行"}
+	for _, c := range []struct {
+		name      string
+		remove    error // 删旧文件得到的错误
+		removed   bool  // 实际删没删
+		rename    error
+		renamed   bool
+		wantFresh string // 新的一份最后叫什么；空表示被清理了
+		wantOld   bool
+		wantErr   bool
+	}{
+		{"都顺利", nil, true, nil, true, "a", false, false},
+		{"明确拒绝删除", refuse, false, nil, true, "", true, true},
+		{"没等到删除的回答，旧的还列得出来", errors.New("连接断了"), false, nil, true, "tmp", true, true},
+		{"网盘出错 502，旧的还列得出来", &APIError{Code: "502"}, false, nil, true, "tmp", true, true},
+		{"任务交了没查到结果，旧的还列得出来", Unsure{refuse}, false, nil, true, "tmp", true, true},
+		{"没等到删除的回答，其实删了", errors.New("连接断了"), true, nil, true, "a", false, false},
+		{"旧的早就没了", driver.ErrNotFound, true, nil, true, "a", false, false},
+		{"改名失败", nil, true, refuse, false, "tmp", false, true},
+		{"没等到改名的回答，其实改好了", nil, true, errors.New("连接断了"), true, "a", false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			files := map[string]string{"old": "a", "new": "tmp"}
+			tr := NewTree("0", func(context.Context, string, string) ([]driver.Entry, error) {
+				var out []driver.Entry
+				for id, n := range files {
+					out = append(out, driver.Entry{Name: n, ID: id})
+				}
+				return out, nil
+			})
+			remove := func(_ context.Context, id string) error {
+				if id == "new" {
+					delete(files, id)
+					return nil
+				}
+				if c.removed {
+					delete(files, id)
+				}
+				return c.remove
+			}
+			rename := func(ctx context.Context, id, name string) error {
+				if ctx.Err() != nil {
+					t.Error("取消以后也要换完")
+				}
+				if c.renamed {
+					files[id] = name
+				}
+				return c.rename
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			err := tr.Swap(ctx, "/a", "old", "new", "tmp", remove, rename)
+			if (err != nil) != c.wantErr || files["new"] != c.wantFresh || (files["old"] != "") != c.wantOld {
+				t.Fatalf("得到 %v，剩下 %v", err, files)
+			}
+			if c.wantFresh == "tmp" && !strings.Contains(err.Error(), "tmp") {
+				t.Fatalf("错误里应该写明新的叫什么：%v", err)
+			}
+		})
 	}
 }
