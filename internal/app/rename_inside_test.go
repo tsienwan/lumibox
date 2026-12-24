@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minio/minio-go/v7"
 	"github.com/tsienwan/lumibox/internal/access"
 	"github.com/tsienwan/lumibox/internal/auth"
 	_ "github.com/tsienwan/lumibox/internal/drivers/s3"
@@ -225,6 +226,9 @@ func TestSettingsFollowInside(t *testing.T) {
 
 // 改到一半程序退出：下次启动从那一对接着做完，不会说已经存在，也不会漏。
 func TestRenameSurvivesRestart(t *testing.T) {
+	// 真的退出时旧的那次就没了；这里它还在同一个程序里，不让它反复重试，不然服务恢复以后它接着收拾，和新的那次打架。
+	defer func(n int) { minio.MaxRetry = n }(minio.MaxRetry)
+	minio.MaxRetry = 1
 	e := newEnv(t)
 	srv := bucket(e)
 	for _, k := range []string{"旧/a", "旧/b", "旧/c", "别的"} {
