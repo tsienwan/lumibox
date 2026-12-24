@@ -29,6 +29,7 @@ func TestPrepare(t *testing.T) {
 	fakeMounts(t, "", false)
 	dir := t.TempDir()
 	at := func(p string) map[string]any { return map[string]any{"root": p} }
+	used := func(p string) []map[string]any { return []map[string]any{{"root": p}} }
 	l := &Local{}
 	film := filepath.Join(dir, "电影")
 
@@ -36,8 +37,10 @@ func TestPrepare(t *testing.T) {
 	if err := l.Prepare(at(film), nil, false); !errors.As(err, &miss) || miss.Dir != film || isDir(film) {
 		t.Fatalf("没确认之前只报告缺哪个目录，不能建：%v", err)
 	}
-	if err := l.Prepare(at(film), at(film), true); err != nil || isDir(film) {
-		t.Fatalf("目录没改过时不能建，多半是硬盘没挂上：%v", err)
+	for _, u := range []string{film, film + "/", film + "/动画"} {
+		if err := l.Prepare(at(film), used(u), true); err != nil || isDir(film) {
+			t.Fatalf("现有的存储用着 %s，不在了多半是硬盘没挂上，不能建：%v", u, err)
+		}
 	}
 	for _, p := range []string{filepath.Join(dir, "没挂上", "电影"), filepath.Join(dir, "没挂上", "a", "b")} {
 		if err := l.Prepare(at(p), nil, true); err == nil || !strings.Contains(err.Error(), "上一级目录也不存在") || isDir(filepath.Join(dir, "没挂上")) {
@@ -47,7 +50,7 @@ func TestPrepare(t *testing.T) {
 	if err := l.Prepare(at(dir+"/x/../电影"), nil, true); err == nil || isDir(film) {
 		t.Fatalf("带 .. 的路径不能建：%v", err)
 	}
-	if err := l.Prepare(at(film+"/"), at(dir), true); err != nil || !isDir(film) {
+	if err := l.Prepare(at(film+"/"), append(used(dir), used(film+"2")...), true); err != nil || !isDir(film) {
 		t.Fatalf("确认之后应该建好：%v", err)
 	}
 	if err := l.Prepare(at(film), nil, false); err != nil {

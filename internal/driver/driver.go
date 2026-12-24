@@ -192,10 +192,10 @@ type Mirrored interface {
 }
 
 // Preparer 由用之前可能要先在本机建目录的驱动实现。管理员新建存储、修改配置时，保存之前调用；
-// config 是提交上来的配置，old 是原来的（新建时为空）。目录还不存在、可以代建时返回 *MissingDirError，
+// config 是提交上来的配置，used 是现有的同类存储的配置（修改时包括它自己原来的）。目录还不存在、可以代建时返回 *MissingDirError，
 // 管理员确认之后再带着 create 调用一次。启动和重新加载时不调用：那时不在多半是硬盘没挂上，不能建一个空的顶上去。
 type Preparer interface {
-	Prepare(config, old map[string]any, create bool) error
+	Prepare(config map[string]any, used []map[string]any, create bool) error
 }
 
 // MissingDirError 表示目录还不存在，管理员确认之后可以代建。

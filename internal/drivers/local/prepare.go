@@ -18,11 +18,11 @@ import (
 // 建错地方比建不了更糟：硬盘没挂上时，文件会写到别处，挂上之后又看不见；写进容器自己的文件系统的，重建容器就没了。所以
 //   - 只建最后一级，上一级不在多半是路径写错了或者没挂上；
 //   - 容器自己的文件系统和内存盘里不建；
-//   - 目录和原来一样时不建：它以前是在的，现在不在是没挂上。
-func (l *Local) Prepare(config, old map[string]any, create bool) error {
+//   - 它自己原来的、别的存储用着的目录不建，包括它们的上级：以前是在的，现在不在是没挂上。
+func (l *Local) Prepare(config map[string]any, used []map[string]any, create bool) error {
 	text := func(m map[string]any) string { s, _ := m["root"].(string); return strings.TrimSpace(s) }
 	root := text(config)
-	if !filepath.IsAbs(root) || root == text(old) {
+	if !filepath.IsAbs(root) {
 		return nil // 写得不对的由 Init 报
 	}
 	if _, err := os.Stat(root); !errors.Is(err, fs.ErrNotExist) {
@@ -32,6 +32,11 @@ func (l *Local) Prepare(config, old map[string]any, create bool) error {
 		return errors.New("要新建的目录，路径里不能有 ..")
 	}
 	root = filepath.Clean(root)
+	for _, u := range used {
+		if dir := filepath.Clean(text(u)); dir == root || strings.HasPrefix(dir, root+string(filepath.Separator)) {
+			return nil // 由 Init 报目录不存在
+		}
+	}
 	parent := filepath.Dir(root)
 	at := parent // 最近的一级存在的目录
 	for !exists(at) && at != filepath.Dir(at) {

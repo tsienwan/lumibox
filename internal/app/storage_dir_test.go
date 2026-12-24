@@ -76,3 +76,36 @@ func TestStorageDirCreatedOnlyWhenConfirmed(t *testing.T) {
 		t.Fatalf("只有管理员能加存储：%d", code)
 	}
 }
+
+// 别的存储用着的目录不在了，也是没挂上：再加一个指到同一处的存储，不能建一个空的顶上去。
+// 不然原来那个会跟着“恢复”，看着是空的，文件写到别处。
+func TestStorageDirInUseIsNotRecreated(t *testing.T) {
+	g := newGW(t)
+	admin := g.login("admin")
+	disk := filepath.Join(g.dir, "硬盘")
+	root := filepath.Join(disk, "电影")
+	os.MkdirAll(root, 0o755)
+	body := func(mount, root string) map[string]any {
+		return map[string]any{"mount_path": mount, "driver": "local", "config": map[string]any{"root": root}, "create_dir": true}
+	}
+	code, out := admin.do("POST", "/api/v1/admin/storages", body("/丙", root))
+	if code != 200 || out["status"] != "ok" {
+		t.Fatalf("%d %v", code, out)
+	}
+	id := "/api/v1/admin/storages/" + strconv.Itoa(int(out["id"].(float64)))
+	gone := func(what, dir string) {
+		t.Helper()
+		if _, err := os.Stat(dir); err == nil {
+			t.Errorf("%s：不能在原处建目录", what)
+		}
+		os.RemoveAll(dir)
+	}
+	os.RemoveAll(disk) // 硬盘没挂上，挂载点也不在
+	admin.do("POST", "/api/v1/admin/storages", body("/戊", disk))
+	gone("新存储用它的上一级", disk)
+	os.Mkdir(disk, 0o755) // 挂载点在，里面是空的
+	admin.do("POST", "/api/v1/admin/storages", body("/丁", root))
+	gone("新存储用同一个目录", root)
+	admin.do("PUT", id, body("/丙", root+"/"))
+	gone("只在后面多写了一个斜杠", root)
+}

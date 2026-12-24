@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
@@ -224,10 +223,22 @@ type storageInput struct {
 	CreateDir bool `json:"create_dir"` // 管理员确认了：要用的本机目录还不存在时替他建好
 }
 
-// prepareStorage 在保存之前看存储要用的本机目录在不在（见 driver.Preparer）。old 是原来的存储，新建时为空。
+// prepareStorage 在保存之前看存储要用的本机目录在不在（见 driver.Preparer）。id 是要修改的存储，新建时为 0。
 // 停用着的不挂载，不用看。
-func prepareStorage(in storageInput, old vfs.StorageView) error {
-	info, ok := driver.Lookup(cmp.Or(old.Driver, in.Driver))
+func (s *Server) prepareStorage(in storageInput, id int64) error {
+	list, err := s.FS.ListStorages()
+	if err != nil {
+		return err
+	}
+	slug := in.Driver
+	if id != 0 {
+		i := slices.IndexFunc(list, func(v vfs.StorageView) bool { return v.ID == id })
+		if i < 0 {
+			return nil // 由 UpdateStorage 报
+		}
+		slug = list[i].Driver
+	}
+	info, ok := driver.Lookup(slug)
 	if !ok || in.Disabled {
 		return nil
 	}
@@ -235,7 +246,13 @@ func prepareStorage(in storageInput, old vfs.StorageView) error {
 	if !ok {
 		return nil
 	}
-	err := p.Prepare(in.Config, old.Config, in.CreateDir)
+	var used []map[string]any
+	for _, v := range list {
+		if v.Driver == slug {
+			used = append(used, v.Config)
+		}
+	}
+	err = p.Prepare(in.Config, used, in.CreateDir)
 	var miss *driver.MissingDirError
 	switch {
 	case errors.As(err, &miss):
@@ -251,7 +268,7 @@ func (s *Server) handleCreateStorage(w http.ResponseWriter, r *http.Request, _ *
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	if err := prepareStorage(in, vfs.StorageView{}); err != nil {
+	if err := s.prepareStorage(in, 0); err != nil {
 		return err
 	}
 	v, err := s.FS.CreateStorage(r.Context(), in.StorageInput)
@@ -272,14 +289,8 @@ func (s *Server) handleUpdateStorage(w http.ResponseWriter, r *http.Request, _ *
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	list, err := s.FS.ListStorages()
-	if err != nil {
+	if err := s.prepareStorage(in, id); err != nil {
 		return err
-	}
-	if i := slices.IndexFunc(list, func(v vfs.StorageView) bool { return v.ID == id }); i >= 0 {
-		if err := prepareStorage(in, list[i]); err != nil {
-			return err
-		}
 	}
 	v, err := s.FS.UpdateStorage(r.Context(), id, in.StorageInput)
 	if err != nil {
