@@ -31,7 +31,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/token` | **令牌**。→ `{user:{id,name,role}, paths, read_only}`：令牌属于谁、限定在哪些目录、是不是只读 |
+| GET | `/token` | **令牌**。→ `{user:{id,name,role}, paths, read_only, rename_inside}`：令牌属于谁、限定在哪些目录、是不是只读。`rename_inside` 为 1 表示 `/fs/batch-rename` 认 `inside`，旧版没有这一项 |
 
 ## 启动和登录
 
@@ -120,7 +120,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | DELETE | `/fs/upload/{id}` | **令牌**。放弃 |
 | POST | `/fs/copy` | **令牌**。`{src:[路径], dst, conflict:"skip"|"overwrite"|"rename"}` → `{task}` |
 | POST | `/fs/move` | **令牌**。同上。来源也要能读取。同一存储内交给驱动；跨存储时逐个文件复制后删除源文件，失败或因同名被跳过的文件留在原处，源目录只在全部搬完后删除 |
-| POST | `/fs/batch-rename` | **令牌**。`{dir, pairs:[{from,to}]}` → `{task}` |
+| POST | `/fs/batch-rename` | **令牌**。`{dir, pairs:[{from,to,inside?:[{from,to}]}]}` → `{task}`，连同 `inside` 一次最多 10000 项。`pairs` 里的 `from`、`to` 是 `dir` 下面的名字。`from` 是文件夹时可以带 `inside`，把里面的一起改掉：它的 `from` 是相对这个文件夹的路径（写原来的名字，可以是文件或子文件夹），`to` 是新名字，还在原来那一层。带 `inside` 的一对要么全改好，要么不动；文件夹的 `to` 可以和 `from` 一样，只改里面的。对象存储上改名要把内容复制一遍，写在一起只复制一次 |
 | GET | `/fs/video?path=` | 网盘转码好的清晰度 → `{streams:[{key,label,height,hls,url}]}`，按高度从高到低；存储不支持时是空列表。`url` 是下面的播放地址 |
 | GET | `/fs/video/play?path=&key=` | 某个清晰度：HLS 时返回改写过的播放列表，整段视频时跳到代取地址 |
 | GET | `/fs/video/seg?…` | 代取播放列表里的分片、密钥、子播放列表。地址由服务器生成并签名（绑定请求者、文件、清晰度、上游地址、有效期），不能自己拼；上游内容一律按音视频或二进制返回 |

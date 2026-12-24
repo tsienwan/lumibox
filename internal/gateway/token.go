@@ -19,6 +19,8 @@ func (s *Server) handleTokenInfo(w http.ResponseWriter, _ *http.Request, u *auth
 		"user":      map[string]any{"id": u.ID, "name": u.Name, "role": u.Role},
 		"paths":     shownScopes(u, u.Limit.Paths),
 		"read_only": u.Limit.ReadOnly,
+		// 能力：调用方先看这里再用新参数，旧版没有这一项。
+		"rename_inside": 1, // /fs/batch-rename 认 inside
 	})
 }
 

@@ -1060,7 +1060,11 @@ func (s *Server) handleBatchRename(w http.ResponseWriter, r *http.Request, u *au
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	if len(in.Pairs) == 0 || len(in.Pairs) > 10000 {
+	total := len(in.Pairs)
+	for _, p := range in.Pairs {
+		total += len(p.Inside)
+	}
+	if len(in.Pairs) == 0 || total > 10000 {
 		return badRequest("一次最多 10000 项")
 	}
 	g, err := s.userPath(u, in.Dir, access.Rename)
@@ -1078,6 +1082,9 @@ func (s *Server) handleBatchRename(w http.ResponseWriter, r *http.Request, u *au
 		if err := checkName(p.To); err != nil {
 			return err
 		}
+		if err := s.checkInside(u, path.Join(g, p.From), p.Inside); err != nil {
+			return err
+		}
 		if err := s.checkWhole(r, u, path.Join(g, p.From), path.Join(g, p.To)); err != nil {
 			return err
 		}
@@ -1093,6 +1100,30 @@ func (s *Server) handleBatchRename(w http.ResponseWriter, r *http.Request, u *au
 		return err
 	}
 	return writeJSON(w, map[string]int64{"task": id})
+}
+
+// checkInside 检查一个文件夹里面跟着改的名字：路径只能在文件夹里面，新名字还在原来那一层，每一项都要能改名。
+func (s *Server) checkInside(u *auth.User, dir string, inside []vfs.Inner) error {
+	from, to := map[string]bool{}, map[string]bool{}
+	for _, in := range inside {
+		for _, n := range strings.Split(in.From, "/") {
+			if err := checkName(n); err != nil {
+				return err
+			}
+		}
+		if err := checkName(in.To); err != nil {
+			return err
+		}
+		now := path.Join(path.Dir(in.From), strings.TrimSpace(in.To))
+		if from[in.From] || to[now] {
+			return badRequest("新名字有重复：" + now)
+		}
+		from[in.From], to[now] = true, true
+		if err := s.Access.Decide(u, path.Join(dir, in.From), access.Rename); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Server) handleDecompress(w http.ResponseWriter, r *http.Request, u *auth.User) error {

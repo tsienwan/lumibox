@@ -50,10 +50,11 @@ type RenameParams struct {
 	Pairs []Rename `json:"pairs"`
 }
 
-// Rename 是一对改名。
+// Rename 是一对改名。Inside 是这个文件夹里面跟着一起改的名字：在对象存储上改名等于复制，合在一起只复制一遍。
 type Rename struct {
-	From string `json:"from"`
-	To   string `json:"to"`
+	From   string      `json:"from"`
+	To     string      `json:"to"`
+	Inside []vfs.Inner `json:"inside,omitempty"`
 }
 
 // Service 提供任务执行器。
@@ -384,6 +385,29 @@ func (c *counter) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// renamePoint 是批量重命名的检查点：下一个要改的是第几对，加上几个标记。
+type renamePoint struct {
+	next  int
+	began bool // “+”：这一对已经开始改了，程序中途被结束时接着做
+	again bool // “r”：在重试，之前改好的跳过
+}
+
+func parsePoint(s string) renamePoint {
+	n, _ := strconv.Atoi(strings.TrimRight(s, "r+"))
+	return renamePoint{next: n, began: strings.Contains(s, "+"), again: strings.Contains(s, "r")}
+}
+
+func (p renamePoint) String() string {
+	s := strconv.Itoa(p.next)
+	if p.again {
+		s += "r"
+	}
+	if p.began {
+		s += "+"
+	}
+	return s
+}
+
 func (s *Service) runRename(ctx context.Context, h *task.Handle) error {
 	var p RenameParams
 	if err := h.Params(&p); err != nil {
@@ -393,27 +417,80 @@ func (s *Service) runRename(ctx context.Context, h *task.Handle) error {
 	if err != nil {
 		return err
 	}
+	at := parsePoint(h.Checkpoint())
+	if at.next >= len(p.Pairs) && h.Failures() == 0 {
+		// 每一对都试过了又重试（失败记录已经清掉）：从头再来，没改成的才会再改。
+		at = renamePoint{again: true}
+		h.Restart()
+	}
 	h.SetTotal(int64(len(p.Pairs)), -1)
-	skip, _ := strconv.Atoi(h.Checkpoint())
-	for i, r := range p.Pairs {
-		if i < skip {
-			continue
-		}
+	for ; at.next < len(p.Pairs); at.next, at.began = at.next+1, false {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		src := path.Join(p.Dir, r.From)
-		if strings.ContainsAny(r.To, "/\\") || r.To == "" || r.To == "." || r.To == ".." {
-			h.Fail(src, errors.New("名字不合法"))
-		} else if err := s.Access.Decide(u, src, access.Rename); err != nil {
-			h.Fail(src, err)
-		} else if r.From != r.To {
-			if _, err := s.FS.Rename(ctx, src, r.To); err != nil {
-				h.Fail(src, err)
+		r := p.Pairs[at.next]
+		if err := s.renameOne(ctx, h, u, p.Dir, r, &at); err != nil {
+			if ctx.Err() != nil {
+				// 被取消，或者程序在退出：这一对没做完，不算失败，下次还从它开始。
+				if !h.Quitting() {
+					at.began = false // 取消时已经收拾过了，不能把别人之后放在那里的当成自己的
+					h.SaveCheckpoint(at.String())
+				}
+				return ctx.Err()
 			}
+			h.Fail(path.Join(p.Dir, r.From), err)
 		}
 		h.AddDone(1, 0)
-		h.SaveCheckpoint(strconv.Itoa(i + 1))
+		h.SaveCheckpoint(renamePoint{next: at.next + 1, again: at.again}.String())
 	}
 	return nil
+}
+
+// renamed 报告一对名字是不是之前就改好了。
+func (s *Service) renamed(ctx context.Context, src, dst string, inside []vfs.Inner) bool {
+	if src != dst {
+		return s.FS.Settled(ctx, src, dst)
+	}
+	for _, in := range inside {
+		p := path.Join(src, in.From)
+		if to := path.Join(path.Dir(p), in.To); to != p && !s.FS.Settled(ctx, p, to) {
+			return false
+		}
+	}
+	return true
+}
+
+// renameOne 改一对。会做到一半的（对象存储，或者连里面的一起改）先在检查点里记下开始了。
+func (s *Service) renameOne(ctx context.Context, h *task.Handle, u *auth.User, dir string, r Rename, at *renamePoint) error {
+	src, dst := path.Join(dir, r.From), path.Join(dir, r.To)
+	if strings.ContainsAny(r.To, "/\\") || r.To == "" || r.To == "." || r.To == ".." {
+		return errors.New("名字不合法")
+	}
+	if err := s.Access.Decide(u, src, access.Rename); err != nil {
+		return err
+	}
+	for _, in := range r.Inside {
+		if err := s.Access.Decide(u, path.Join(src, in.From), access.Rename); err != nil {
+			return fmt.Errorf("里面的 %s 没改成：%w", in.From, err)
+		}
+	}
+	if r.From == r.To && len(r.Inside) == 0 {
+		return nil
+	}
+	if at.again && !at.began && s.renamed(ctx, src, dst, r.Inside) {
+		return nil
+	}
+	if len(r.Inside) == 0 && !s.FS.CopiesOnRename(src) {
+		_, err := s.FS.Rename(ctx, src, r.To)
+		return err
+	}
+	resume := at.began
+	if !resume {
+		if err := s.FS.CheckRename(ctx, src, r.To, r.Inside); err != nil {
+			return err
+		}
+		at.began = true
+		h.SaveCheckpoint(at.String())
+	}
+	return s.FS.RenameTree(ctx, src, r.To, r.Inside, resume)
 }
