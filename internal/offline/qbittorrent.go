@@ -31,8 +31,8 @@ type Qbit struct {
 	mu      sync.Mutex
 	cookies []*http.Cookie // 登录拿到的会话 Cookie（SID）
 	logged  bool
-	since   time.Time // 从什么时候起等 qBittorrent 去取种子（加的是种子的地址时）
-	fetched bool      // 已经取来过了
+	since   time.Time // 从什么时候起等任务出现在 qBittorrent 里（加的是种子的地址时，它要先去取）
+	fetched bool      // 已经出现过了
 }
 
 // NewQbit 建立 qBittorrent 客户端，不发请求。
@@ -49,10 +49,10 @@ func (q *Qbit) Slug() string { return "qbittorrent" }
 var (
 	errQbitBanned  = errors.New("qBittorrent 拒绝登录：失败次数太多，这个 IP 被暂时封禁了")
 	errQbitRefused = errors.New("qBittorrent 没有接受这个任务（可能已经存在，或者种子无效）")
-	errQbitFetch   = errors.New("qBittorrent 一直没能从这个地址取来种子。请确认它是种子的地址，并且 qBittorrent 连得上")
+	errQbitFetch   = errors.New("qBittorrent 里一直没有出现这个任务。加的是种子的地址时，请确认地址没错，并且 qBittorrent 连得上")
 )
 
-// qbitFetchTimeout 是加种子的地址以后，等 qBittorrent 把种子取来的最长时间。
+// qbitFetchTimeout 是加了任务以后，等它出现在 qBittorrent 里的最长时间。
 var qbitFetchTimeout = 2 * time.Minute
 
 // succeeded：以前成功都是 200；5.3.1 登录成功是 204，加地址是 202。
@@ -159,27 +159,18 @@ func (q *Qbit) Ready(ctx context.Context) error {
 	return err
 }
 
-// Add 添加任务。handle 是 infohash；地址指向种子文件、事先算不出 infohash 时，handle 是 "tag:" 加一个唯一标签。
+// Add 添加任务。handle 是 "tag:" 加一个只有这个任务才有的标签，不用 infohash：同时带 v1 和 v2 的种子
+// 在 qBittorrent 里的标识是截短的 v2 哈希，磁力链取到元数据之后标识也可能变，按事先算好的 v1 去找会找不到。
 func (q *Qbit) Add(ctx context.Context, src Source, dir string) (string, error) {
 	if err := checkSource(src, dir); err != nil {
 		return "", err
 	}
-	var handle string
-	if src.URL != "" {
-		handle = magnetHash(src.URL)
-	} else {
-		h, err := torrentInfoHash(src.Torrent)
-		if err != nil {
+	if src.URL == "" {
+		if _, err := torrentInfoHash(src.Torrent); err != nil {
 			return "", err
 		}
-		handle = h
 	}
-	tags := qbitTag
-	if handle == "" {
-		t := qbitTag + "-" + randomID(8)
-		tags += "," + t
-		handle = "tag:" + t
-	}
+	tag := qbitTag + "-" + randomID(8)
 
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
@@ -195,7 +186,7 @@ func (q *Qbit) Add(ctx context.Context, src Source, dir string) (string, error) 
 		}
 	}
 	_ = mw.WriteField("savepath", dir)
-	_ = mw.WriteField("tags", tags)
+	_ = mw.WriteField("tags", qbitTag+","+tag)
 	if err := mw.Close(); err != nil {
 		return "", err
 	}
@@ -209,7 +200,7 @@ func (q *Qbit) Add(ctx context.Context, src Source, dir string) (string, error) 
 	q.mu.Lock()
 	q.since, q.fetched = time.Now(), false
 	q.mu.Unlock()
-	return handle, nil
+	return "tag:" + tag, nil
 }
 
 type qbitTorrent struct {
@@ -244,12 +235,12 @@ func (q *Qbit) find(ctx context.Context, handle string) (qbitTorrent, error) {
 	return list[0], nil
 }
 
-// fetching 是按标签找不到任务时的状态：加的是种子的地址，qBittorrent 先答应下来、再自己去取，取来之前列表里没有它。
+// fetching 是按标签找不到任务时的状态：qBittorrent 先答应下来，过一会儿才出现在列表里；加的是种子的地址时，它要先自己去取来。
 func (q *Qbit) fetching() (Status, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	switch {
-	case q.fetched: // 取来过又没了，是在 qBittorrent 里被删掉了
+	case q.fetched: // 出现过又没了，是在 qBittorrent 里被删掉了
 		return Status{}, ErrNotFound
 	case q.since.IsZero(): // 程序重启过，从现在算起
 		q.since = time.Now()
@@ -310,10 +301,12 @@ func (q *Qbit) Status(ctx context.Context, handle string) (Status, error) {
 	return out, nil
 }
 
-// Remove 删除任务，deleteFiles 时让 qBittorrent 一起删掉下载的文件。
+// Remove 删除任务和它的标签，deleteFiles 时让 qBittorrent 一起删掉下载的文件。
 func (q *Qbit) Remove(ctx context.Context, handle string, deleteFiles bool) error {
 	hash := handle
-	if strings.HasPrefix(handle, "tag:") {
+	if tag, ok := strings.CutPrefix(handle, "tag:"); ok {
+		// 任务没了标签还在，不删的话 qBittorrent 的标签列表会越来越长。
+		defer q.do(ctx, http.MethodPost, "/api/v2/torrents/deleteTags", []byte(url.Values{"tags": {tag}}.Encode()), "application/x-www-form-urlencoded")
 		t, err := q.find(ctx, handle)
 		if err != nil {
 			return err

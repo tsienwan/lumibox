@@ -7,7 +7,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -27,6 +29,7 @@ type fakeQbit struct {
 	lastAdd  map[string]string
 	addFile  []byte
 	deleted  map[string]string // hash → deleteFiles
+	tagsGone []string          // 删掉的标签
 }
 
 func (f *fakeQbit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -88,6 +91,9 @@ func (f *fakeQbit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		f.deleted[r.PostForm.Get("hashes")] = r.PostForm.Get("deleteFiles")
 		delete(f.torrents, r.PostForm.Get("hashes"))
+	case "/api/v2/torrents/deleteTags":
+		_ = r.ParseForm()
+		f.tagsGone = append(f.tagsGone, r.PostForm.Get("tags"))
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
@@ -109,23 +115,21 @@ func TestQbit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 磁力链：handle 是磁力链里的 infohash。
-	const hash = "0123456789abcdef0123456789abcdef01234567"
+	// 磁力链：只按自己的标签认任务。qBittorrent 里的标识和磁力链里的 v1 不一样也找得到（同时带 v1 和 v2 的种子就是这样）。
+	const hash = "8f2cbcaa6802c5ab3945f5c3a3ab6d2f24620290"
 	h, err := q.Add(ctx, Source{URL: "magnet:?xt=urn:btih:AERUKZ4JVPG66AJDIVTYTK6N54ASGRLH"}, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h != hash {
-		t.Fatalf("handle = %s", h)
-	}
-	if fake.lastAdd["savepath"] != dir || fake.lastAdd["tags"] != qbitTag || fake.lastAdd["urls"] == "" {
-		t.Fatalf("添加参数：%v", fake.lastAdd)
+	tag1, ok := cutTag(h)
+	if !ok || fake.lastAdd["savepath"] != dir || fake.lastAdd["tags"] != qbitTag+","+tag1 || fake.lastAdd["urls"] == "" {
+		t.Fatalf("handle = %s，添加参数：%v", h, fake.lastAdd)
 	}
 
 	// 下载中。
 	fake.mu.Lock()
 	fake.torrents[hash] = map[string]any{"hash": hash, "name": "demo", "state": "downloading", "size": 10,
-		"completed": 4, "dlspeed": 2048, "save_path": dir, "tags": qbitTag}
+		"completed": 4, "dlspeed": 2048, "save_path": dir, "tags": tag1}
 	fake.files[hash] = []map[string]any{
 		{"name": "demo/a.bin", "size": 6, "priority": 1},
 		{"name": "demo/b.bin", "size": 4, "priority": 1},
@@ -168,20 +172,20 @@ func TestQbit(t *testing.T) {
 	if err := q.Remove(ctx, h, true); err != nil {
 		t.Fatal(err)
 	}
-	if fake.deleted[hash] != "true" {
-		t.Fatalf("deleteFiles 参数：%v", fake.deleted)
+	if fake.deleted[hash] != "true" || !slices.Equal(fake.tagsGone, []string{tag1}) {
+		t.Fatalf("deleteFiles 参数：%v，删掉的标签：%v", fake.deleted, fake.tagsGone)
 	}
 	if _, err := q.Status(ctx, h); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("删除后应该找不到，得到 %v", err)
 	}
 
-	// 种子文件：handle 是自己算出来的 infohash，文件原样上传。
+	// 种子文件：原样上传，也按标签认。
 	h2, err := q.Add(ctx, Source{Torrent: testTorrent()}, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want, _ := torrentInfoHash(testTorrent()); h2 != want {
-		t.Fatalf("handle = %s, want %s", h2, want)
+	if tag, ok := cutTag(h2); !ok || tag == tag1 || fake.lastAdd["tags"] != qbitTag+","+tag {
+		t.Fatalf("handle = %s，tags = %s", h2, fake.lastAdd["tags"])
 	}
 	if string(fake.addFile) != string(testTorrent()) {
 		t.Fatal("上传的种子内容不对")
@@ -190,7 +194,7 @@ func TestQbit(t *testing.T) {
 		t.Fatalf("坏种子应该报错，得到 %v", err)
 	}
 
-	// 指向种子文件的地址：算不出 infohash，用唯一标签定位。
+	// 指向种子文件的地址。
 	h3, err := q.Add(ctx, Source{URL: "https://example.com/demo.torrent"}, dir)
 	if err != nil {
 		t.Fatal(err)
@@ -258,7 +262,7 @@ func TestQbit53(t *testing.T) {
 			switch {
 			case refuse:
 				http.Error(w, "Conflict", http.StatusConflict)
-			case r.FormValue("urls") != "" && magnetHash(r.FormValue("urls")) == "":
+			case strings.HasPrefix(r.FormValue("urls"), "http"):
 				w.WriteHeader(http.StatusAccepted)
 				_, _ = io.WriteString(w, `{"added_torrent_ids":[],"failure_count":0,"pending_count":1,"success_count":0}`)
 			default:
@@ -298,7 +302,7 @@ func TestQbit53(t *testing.T) {
 	if st, err := q.Status(ctx, h); err != nil || st.State != Downloading || st.Done != 4 {
 		t.Fatalf("取来以后：%+v %v", st, err)
 	}
-	// 取来过又没了，是在 qBittorrent 里被删掉了。
+	// 出现过又没了，是在 qBittorrent 里被删掉了。
 	added = ""
 	if _, err := q.Status(ctx, h); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("删掉后应该找不到，得到 %v", err)

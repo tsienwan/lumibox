@@ -275,7 +275,7 @@ export default {
   "qBittorrent 报告任务出错：{state}": "qBittorrent reported an error: {state}",
   "qBittorrent 拒绝登录：失败次数太多，这个 IP 被暂时封禁了": "qBittorrent refused to sign in: too many failed attempts, this IP is temporarily banned",
   "qBittorrent 没有接受这个任务（可能已经存在，或者种子无效）": "qBittorrent didn't accept the task (it may already exist, or the torrent is invalid)",
-  "qBittorrent 一直没能从这个地址取来种子。请确认它是种子的地址，并且 qBittorrent 连得上": "qBittorrent couldn't fetch a torrent from this URL. Check that it points to a torrent and that qBittorrent can reach it",
+  "qBittorrent 里一直没有出现这个任务。加的是种子的地址时，请确认地址没错，并且 qBittorrent 连得上": "The task never showed up in qBittorrent. If you added a torrent's URL, check that it is correct and that qBittorrent can reach it",
   "{tool} 返回错误：{msg}": "{tool} returned an error: {msg}",
   "下载工具的响应太大": "The download tool's response is too large",
   "下载工具里找不到这个任务": "The task wasn't found in the download tool",

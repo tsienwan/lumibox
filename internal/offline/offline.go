@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/base32"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -232,31 +231,6 @@ func checkSource(src Source, dir string) error {
 		return nil
 	}
 	return errBadSource
-}
-
-// magnetHash 从磁力链里取出 BitTorrent v1 的 infohash（40 位小写十六进制）。取不出来时返回空串。
-func magnetHash(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || !strings.EqualFold(u.Scheme, "magnet") {
-		return ""
-	}
-	for _, xt := range u.Query()["xt"] {
-		if len(xt) < 9 || !strings.EqualFold(xt[:9], "urn:btih:") {
-			continue
-		}
-		h := xt[9:]
-		switch len(h) {
-		case 40:
-			if b, err := hex.DecodeString(h); err == nil {
-				return hex.EncodeToString(b)
-			}
-		case 32:
-			if b, err := base32.StdEncoding.DecodeString(strings.ToUpper(h)); err == nil && len(b) == 20 {
-				return hex.EncodeToString(b)
-			}
-		}
-	}
-	return ""
 }
 
 func randomID(n int) string {

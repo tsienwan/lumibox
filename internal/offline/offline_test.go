@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/netip"
-	"strings"
 	"testing"
 	"time"
 )
@@ -31,21 +30,6 @@ func TestTorrentInfoHash(t *testing.T) {
 	for _, b := range bad {
 		if _, err := torrentInfoHash([]byte(b)); err == nil {
 			t.Errorf("%q 应该解析失败", b)
-		}
-	}
-}
-
-func TestMagnetHash(t *testing.T) {
-	hexHash := "0123456789abcdef0123456789abcdef01234567"
-	cases := map[string]string{
-		"magnet:?xt=urn:btih:" + strings.ToUpper(hexHash) + "&dn=x": hexHash,
-		"magnet:?dn=x&xt=urn:btih:AERUKZ4JVPG66AJDIVTYTK6N54ASGRLH": hexHash,
-		"magnet:?xt=urn:btmh:1220abcd":                              "",
-		"https://example.com/a.torrent":                             "",
-	}
-	for in, want := range cases {
-		if got := magnetHash(in); got != want {
-			t.Errorf("magnetHash(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
