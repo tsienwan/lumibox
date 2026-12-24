@@ -214,9 +214,16 @@ func viewAll(r *http.Request, u *auth.User) bool {
 }
 
 // linkPath 把请求里的路径换成全局路径并判定权限，和 shownPath 相反：给出去的能原样交回来。
-func (s *Server) linkPath(r *http.Request, u *auth.User, p string, act access.Action) (string, error) {
+// old 是修改之前的全局路径。管理员改过根目录以后，它可能到了外面，显示的是从整个网盘算起的路径：
+// 原样交回来时还是指它（照常按权限拒绝），不能再拼一层根目录，悄悄指到别处。
+func (s *Server) linkPath(r *http.Request, u *auth.User, p string, act access.Action, old ...string) (string, error) {
 	if viewAll(r, u) {
 		return s.globalPath(u, p, act)
+	}
+	for _, g := range old {
+		if p == access.Strip(u, g) {
+			return g, s.Access.Decide(u, g, act)
+		}
 	}
 	return s.userPath(u, p, act)
 }

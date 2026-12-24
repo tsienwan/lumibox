@@ -69,7 +69,8 @@ func (s *Server) handleReceiveLinks(w http.ResponseWriter, r *http.Request, u *a
 	return writeJSON(w, map[string]any{"items": out})
 }
 
-func (s *Server) receiveInput(r *http.Request, u *auth.User) (receive.Input, error) {
+// receiveInput 读出并核对请求里的收文件链接；修改时 old 是原来的目录（见 linkPath）。
+func (s *Server) receiveInput(r *http.Request, u *auth.User, old ...string) (receive.Input, error) {
 	var in receive.Input
 	if err := readJSON(r, &in); err != nil {
 		return in, err
@@ -77,7 +78,7 @@ func (s *Server) receiveInput(r *http.Request, u *auth.User) (receive.Input, err
 	if strings.TrimSpace(in.Path) == "" {
 		return in, badRequest("请选择目录")
 	}
-	g, err := s.linkPath(r, u, in.Path, access.Write)
+	g, err := s.linkPath(r, u, in.Path, access.Write, old...)
 	if err != nil {
 		return in, err
 	}
@@ -126,7 +127,7 @@ func (s *Server) handleReceiveUpdate(w http.ResponseWriter, r *http.Request, u *
 	if err != nil {
 		return err
 	}
-	in, err := s.receiveInput(r, u)
+	in, err := s.receiveInput(r, u, l.Path)
 	if err != nil {
 		return err
 	}

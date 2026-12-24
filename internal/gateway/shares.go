@@ -81,7 +81,8 @@ func (s *Server) handleShares(w http.ResponseWriter, r *http.Request, u *auth.Us
 	return writeJSON(w, out)
 }
 
-func (s *Server) shareInput(r *http.Request, u *auth.User) (share.Input, error) {
+// shareInput 读出并核对请求里的分享；修改时 old 是原来的路径（见 linkPath）。
+func (s *Server) shareInput(r *http.Request, u *auth.User, old ...string) (share.Input, error) {
 	var in share.Input
 	if err := readJSON(r, &in); err != nil {
 		return in, err
@@ -91,7 +92,7 @@ func (s *Server) shareInput(r *http.Request, u *auth.User) (share.Input, error) 
 		return in, badRequest("只有管理员可以自定义分享编号")
 	}
 	for i, p := range in.Paths {
-		g, err := s.linkPath(r, u, p, access.Share)
+		g, err := s.linkPath(r, u, p, access.Share, old...)
 		if err != nil {
 			return in, err
 		}
@@ -145,14 +146,15 @@ func sharesAllowed(u *auth.User, sh *share.Share) bool {
 }
 
 func (s *Server) handleShareUpdate(w http.ResponseWriter, r *http.Request, u *auth.User) error {
-	if _, err := s.ownShare(u, r.PathValue("id")); err != nil {
-		return err
-	}
-	in, err := s.shareInput(r, u)
+	sh, err := s.ownShare(u, r.PathValue("id"))
 	if err != nil {
 		return err
 	}
-	sh, err := s.Shares.Update(r.PathValue("id"), in, s.Auth.Hasher(r.Context(), u.ID))
+	in, err := s.shareInput(r, u, sh.Paths...)
+	if err != nil {
+		return err
+	}
+	sh, err = s.Shares.Update(r.PathValue("id"), in, s.Auth.Hasher(r.Context(), u.ID))
 	if err != nil {
 		return err
 	}

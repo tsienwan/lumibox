@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -115,6 +116,65 @@ func TestLinksRootedAdmin(t *testing.T) {
 			if code, out := eve.do("POST", k.api+"?all=1", k.body("/照片")); code != 200 || !strings.HasPrefix(at(out), "/照片") {
 				t.Errorf("%d %v", code, out)
 			}
+		})
+	}
+}
+
+// 管理员把用户的根目录换到别处以后，原来的分享和收文件链接到了外面，已经不能用。只改备注、把看到的路径原样存回去，
+// 不能再拼一层根目录：碰巧有同名目录时，已经发出去的链接会悄悄换成另一个目录。根目录改回来，原来的照样能用、能改。
+func TestLinksAfterRootChange(t *testing.T) {
+	for _, k := range []struct {
+		name, api string
+		body      func(p string) map[string]any
+	}{
+		{"分享", "/api/v1/shares", func(p string) map[string]any {
+			return map[string]any{"paths": []string{p}, "allow_download": true, "remark": "改过"}
+		}},
+		{"收文件", recvLinks, func(p string) map[string]any { return linkBody(p, "title", "改过") }},
+	} {
+		t.Run(k.name, func(t *testing.T) {
+			g := newGW(t)
+			for _, d := range [][2]string{{"/甲", "旧家"}, {"/甲/旧家", "照片"}, {"/甲", "新家"}, {"/甲/新家", "甲"}, {"/甲/新家/甲", "旧家"}, {"/甲/新家/甲/旧家", "照片"}} {
+				g.fs.Mkdir(g.ctx, d[0], d[1])
+			}
+			g.rule("/甲", "allow", access.List, access.Read, access.Write, access.Share)
+			u := g.user("bob", "/甲/旧家")
+			code, out := g.login("bob").do("POST", k.api, k.body("/照片"))
+			if code != 200 {
+				t.Fatalf("%d %v", code, out)
+			}
+			id := out["id"].(string)
+			// 换根目录，把列表里看到的原样存回去。
+			again := func(root string, want int) {
+				t.Helper()
+				if _, err := g.auth.SaveUser(g.admin, u.ID, auth.UserInput{Name: "bob", Role: auth.RoleUser, Root: root}); err != nil {
+					t.Fatal(err)
+				}
+				bob := g.login("bob")
+				_, out := bob.do("GET", k.api, nil)
+				raw, _ := out["_raw"].(string)
+				if raw == "" {
+					b, _ := json.Marshal(out["items"])
+					raw = string(b)
+				}
+				var l []struct {
+					Path  string
+					Paths []string
+				}
+				if err := json.Unmarshal([]byte(raw), &l); err != nil || len(l) != 1 {
+					t.Fatalf("列不出来：%v %s", err, raw)
+				}
+				if code, out := bob.do("PUT", k.api+"/"+id, k.body(strings.Join(append(l[0].Paths, l[0].Path), ""))); code != want {
+					t.Errorf("根目录是 %s 时原样存回 %+v：%d %v，应为 %d", root, l[0], code, out, want)
+				}
+				if _, out := g.login("admin").do("GET", k.api+"?all=1", nil); !strings.Contains(fmt.Sprint(out), "/甲/旧家/照片") || strings.Contains(fmt.Sprint(out), "新家") {
+					t.Errorf("根目录是 %s 时链接指到了别处：%v", root, out)
+				}
+			}
+			again("/甲/新家", 403)
+			again("/甲/旧家", 200)
+			again("/甲", 200)
+			again("/甲/旧家/照片", 200)
 		})
 	}
 }
