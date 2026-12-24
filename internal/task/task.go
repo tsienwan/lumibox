@@ -112,6 +112,14 @@ func (h *Handle) SaveCheckpoint(cp string) {
 	h.flush(true)
 }
 
+// Restart 把进度清零：重试时不从检查点继续、要从头再做的任务用。
+func (h *Handle) Restart() {
+	h.mu.Lock()
+	h.doneItems, h.total, h.doneBytes, h.totBytes = 0, 0, 0, 0
+	h.mu.Unlock()
+	h.flush(true)
+}
+
 // SetTotal 设置总数（项数和字节数，未知时传 -1 表示不改）。
 func (h *Handle) SetTotal(items, bytes int64) {
 	h.mu.Lock()

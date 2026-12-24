@@ -222,6 +222,10 @@ func (q *Qbit) find(ctx context.Context, handle string) (qbitTorrent, error) {
 		v.Set("hashes", handle)
 	}
 	data, err := q.do(ctx, http.MethodGet, "/api/v2/torrents/info?"+v.Encode(), nil, "")
+	if errors.Is(err, ErrNotFound) {
+		// 没有这个任务时它给的是空列表。404 是前面的反向代理说的，或者地址不对，不能当成任务没了、把下好的文件清掉。
+		return qbitTorrent{}, remoteErr("qBittorrent", []byte("404"))
+	}
 	if err != nil {
 		return qbitTorrent{}, err
 	}

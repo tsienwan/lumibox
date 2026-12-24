@@ -20,6 +20,7 @@ import (
 type keepTool struct {
 	mu      sync.Mutex
 	files   []string
+	miss    string          // 说下好了、其实没有的文件
 	states  []offline.State // 每问一次用掉一个，剩最后一个时一直用它
 	have    bool            // 工具里有这个任务
 	added   int
@@ -35,6 +36,9 @@ func (k *keepTool) Add(_ context.Context, _ offline.Source, dir string) (string,
 	k.added++
 	k.have = true
 	for _, f := range k.files {
+		if f == k.miss {
+			continue
+		}
 		if err := os.WriteFile(filepath.Join(dir, f), []byte("内容："+f), 0o644); err != nil {
 			return "", err
 		}
@@ -161,5 +165,70 @@ func TestOfflineResumesUpload(t *testing.T) {
 	}
 	if added, _, _ := tool.counts(); added != 0 {
 		t.Fatal("不该重新下载")
+	}
+}
+
+// 工具里已经没有这个任务了（内置下载的任务只在内存里，重启就没了）：清掉下了一半的，从头再下。
+func TestOfflineRestartsLost(t *testing.T) {
+	e := newEnv(t)
+	tool := &keepTool{files: []string{"影片.mkv"}, states: []offline.State{offline.Done}}
+	tmp, tools := offlineDir(t, e, tool)
+	res, err := e.db.Exec(`INSERT INTO tasks(kind, state, creator_id, title, params, checkpoint, created_at) VALUES (?, ?, ?, '', '{"v":1,"url":"https://example.com/x","dst":"/甲"}', '{"tool":"http","handle":"没了"}', 1)`,
+		transfer.KindOffline, task.Waiting, e.admin.ID)
+	noErr(t, err, os.Mkdir(filepath.Join(tmp, "task-1"), 0o755), os.WriteFile(filepath.Join(tmp, "task-1", "下了一半"), nil, 0o644))
+	id, _ := res.LastInsertId()
+	e.xfer.RegisterOffline(e.tasks, 1, tools)
+	if tk := e.wait(id); tk.State != task.Succeeded || !slices.Equal(saved(t, e), []string{"影片.mkv"}) {
+		t.Fatalf("应该从头再下：%s %s，存下来的是 %v", tk.State, tk.Error, saved(t, e))
+	}
+	if _, err := os.Stat(filepath.Join(tmp, "task-1")); err == nil {
+		t.Fatal("临时文件没清掉")
+	}
+}
+
+// 有人点了取消：工具里的任务和临时文件都清掉。失败或取消以后点“重试”，从头再下。
+func TestOfflineCancelAndRetry(t *testing.T) {
+	e := newEnv(t)
+	tool := &keepTool{files: []string{"影片.mkv"}, states: []offline.State{offline.Downloading}}
+	tmp, tools := offlineDir(t, e, tool)
+	e.xfer.RegisterOffline(e.tasks, 1, tools)
+	id, err := e.tasks.Submit(transfer.KindOffline, e.admin.ID, "离线下载", transfer.OfflineParams{V: 1, URL: "magnet:?xt=urn:btih:x", Dst: "/甲"})
+	noErr(t, err)
+	eventually(t, "开始下载", func() bool { _, _, asked := tool.counts(); return asked > 0 })
+	noErr(t, e.tasks.Cancel(id))
+	if tk := e.wait(id); tk.State != task.Canceled {
+		t.Fatalf("应该是已取消：%s", tk.State)
+	}
+	if _, removed, _ := tool.counts(); removed != 1 {
+		t.Fatal("取消时要删掉工具里的任务")
+	}
+	if _, err := os.Stat(filepath.Join(tmp, "task-1")); err == nil {
+		t.Fatal("取消时要清掉临时文件")
+	}
+
+	set := func(s offline.State) {
+		tool.mu.Lock()
+		tool.states = []offline.State{s}
+		tool.mu.Unlock()
+	}
+	set(offline.Failed)
+	noErr(t, e.tasks.Retry(id))
+	if tk := e.wait(id); tk.State != task.Failed || tk.Error != "没有人做种" {
+		t.Fatalf("取消以后重试，应该从头再下，这次报下载工具给的错：%s %q", tk.State, tk.Error)
+	}
+	set(offline.Done)
+	tool.files, tool.miss = []string{"字幕.srt", "影片.mkv"}, "影片.mkv"
+	noErr(t, e.tasks.Retry(id))
+	if tk := e.wait(id); tk.State != task.Failed || tk.DoneItems != 1 || len(tk.Failures) != 1 {
+		t.Fatalf("失败以后重试，应该从头再下，这次少一个文件：%s %q %+v", tk.State, tk.Error, tk)
+	}
+	noErr(t, os.Remove(filepath.Join(e.dir, "a", "字幕.srt")))
+	tool.miss = ""
+	noErr(t, e.tasks.Retry(id))
+	tk := e.wait(id)
+	got := saved(t, e)
+	slices.Sort(got)
+	if tk.State != task.Succeeded || tk.DoneItems != 2 || tk.TotalItems != 2 || !slices.Equal(got, []string{"字幕.srt", "影片.mkv"}) {
+		t.Fatalf("少了文件以后重试，应该从头再下、进度也从头算：%s %q %d/%d，存下来的是 %v", tk.State, tk.Error, tk.DoneItems, tk.TotalItems, got)
 	}
 }

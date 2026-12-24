@@ -322,6 +322,18 @@ func TestQbit53(t *testing.T) {
 		t.Fatalf("等太久应该算失败：%+v %v", st, err)
 	}
 
+	// 前面的反向代理说 404，不等于任务没了：没有这个任务时 qBittorrent 给的是空列表。
+	gone := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v2/auth/login" {
+			http.NotFound(w, r)
+		}
+	}))
+	defer gone.Close()
+	away, _ := NewQbit(QbitConfig{URL: gone.URL}, gone.Client())
+	if _, err := away.Status(ctx, h); err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("404 不能当成任务没了：%v", err)
+	}
+
 	refuse = true
 	if _, err := q.Add(ctx, Source{Torrent: testTorrent()}, t.TempDir()); !errors.Is(err, errQbitRefused) {
 		t.Fatalf("没接受时应该说明原因，得到 %v", err)

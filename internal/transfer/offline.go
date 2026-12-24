@@ -82,6 +82,25 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 	if toolTmp != "" {
 		toolDir = path.Join(strings.ReplaceAll(toolTmp, `\`, "/"), sub)
 	}
+	save := func() {
+		b, _ := json.Marshal(cp)
+		h.SaveCheckpoint(string(b))
+	}
+	// cleanup 删掉工具里的任务和临时文件，检查点也清空：以后点“重试”就从头再下，不会去找已经删掉的任务。
+	cleanup := func() {
+		rc, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		tool.Remove(rc, cp.Handle, true)
+		os.RemoveAll(localDir)
+		cp = offlineCP{}
+		save()
+	}
+	// 重启以后工具里已经没有它了（内置下载的任务只在内存里）：清掉下了一半的，从头再下。
+	if cp.Handle != "" {
+		if _, err := tool.Status(ctx, cp.Handle); errors.Is(err, offline.ErrNotFound) {
+			cleanup()
+		}
+	}
 	if err := os.MkdirAll(localTmp, 0o755); err != nil {
 		return err
 	}
@@ -90,11 +109,8 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 		return err
 	}
 	dir.Close() // 下载要很久，不一直占着；传的时候重新打开、重新核对
-	save := func() {
-		b, _ := json.Marshal(cp)
-		h.SaveCheckpoint(string(b))
-	}
 	if cp.Handle == "" {
+		h.Restart()
 		ctx := flow.At(ctx, s.FS.Bottom(path.Join(p.Dst, "*")))
 		src.Wrap = func(r io.Reader) io.Reader { return s.FS.Flow.FromRemote(ctx, r) }
 		hd, err := tool.Add(ctx, src, toolDir)
@@ -103,12 +119,6 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 		}
 		cp = offlineCP{Tool: tool.Slug(), Handle: hd}
 		save()
-	}
-	cleanup := func() {
-		rc, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		tool.Remove(rc, cp.Handle, true)
-		os.RemoveAll(localDir)
 	}
 	// stopped 在任务被打断时用：有人取消就清掉工具里的任务和临时文件；程序在退出时都留着，下次启动接着做。
 	stopped := func() error {
@@ -123,6 +133,9 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 		st, err = tool.Status(ctx, cp.Handle)
 		if ctx.Err() != nil {
 			return stopped()
+		}
+		if errors.Is(err, offline.ErrNotFound) { // 有人在工具里把它删了
+			cleanup()
 		}
 		if err != nil {
 			return err
