@@ -441,12 +441,14 @@ function OfflineSection() {
     }, toastErr);
   }, []);
   if (!cfg) return <section className="glass"><Empty /></section>;
+  const enabled = cfg.tools.filter((x) => x.enabled);
+  const def = enabled.some((x) => x.slug === cfg.default) ? cfg.default : ""; // 默认的那个被关掉了，就等于不指定
   const upd = (slug: string, p: Partial<OfflineConfig["tools"][number]>) => setCfg({ ...cfg, tools: cfg.tools.map((x) => (x.slug === slug ? { ...x, ...p } : x)) });
   const save = async () => {
     setBusy(true);
     try {
       await api.setOfflineConfig({
-        default: cfg.default,
+        default: def,
         temp_dir: cfg.temp_dir === dirs.temp_dir ? undefined : cfg.temp_dir,
         tool_temp_dir: cfg.tool_temp_dir === dirs.tool_temp_dir ? undefined : cfg.tool_temp_dir,
         tools: cfg.tools.map((tl) => {
@@ -466,12 +468,11 @@ function OfflineSection() {
       <span className="hint">{hint}</span>
     </div>
   );
-  const enabled = cfg.tools.filter((x) => x.enabled);
   return (
     <Card title={t("离线下载工具")} foot={<SaveBtn busy={busy} onClick={save} />}>
       <div className="field">
         <label htmlFor="off-def">{t("默认工具")}</label>
-        <Select id="off-def" className="select" value={cfg.default} onChange={(e) => setCfg({ ...cfg, default: e.target.value })}>
+        <Select id="off-def" className="select" value={def} onChange={(e) => setCfg({ ...cfg, default: e.target.value })}>
           <option value="">{t("不指定")}</option>
           {enabled.map((x) => <option key={x.slug} value={x.slug}>{t(x.name)}</option>)}
         </Select>

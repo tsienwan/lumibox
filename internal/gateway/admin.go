@@ -542,7 +542,7 @@ func (s *Server) handleSetOffline(w http.ResponseWriter, r *http.Request, _ *aut
 		raw, _ := json.Marshal(cfg)
 		st.Configs[t.Slug] = raw
 	}
-	if !st.Enabled[st.Default] {
+	if st.Default != "" && !st.Enabled[st.Default] {
 		return badRequest("默认工具必须是已启用的工具")
 	}
 	if err := s.Settings.SetOffline(st); err != nil {
