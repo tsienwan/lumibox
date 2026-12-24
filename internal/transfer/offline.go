@@ -45,6 +45,9 @@ func (s *Service) RegisterOffline(m *task.Manager, workers int, tools OfflineToo
 	m.Register(KindOffline, workers, func(ctx context.Context, h *task.Handle) error { return s.runOffline(ctx, h, tools) })
 }
 
+// toolPatience 是下载工具连不上时最多等多久：它可能在重启、更新，或者和 Lumibox 一起刚开机。
+const toolPatience = 5 * time.Minute
+
 type offlineCP struct {
 	Tool   string `json:"tool"` // 交给了哪个工具：重启后回到它那里找，期间改了设置也不重新选
 	Handle string `json:"handle"`
@@ -126,19 +129,23 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 	}
 	// 重启以后也从这里开始：工具可能刚启动、还在检查文件，等它说下完了才有文件列表。
 	var st offline.Status
+	answered := time.Now()
 	for {
 		st, err = tool.Status(ctx, cp.Handle)
 		if ctx.Err() != nil {
 			return stopped()
 		}
-		if errors.Is(err, offline.ErrNotFound) { // 有人在工具里把它删了
+		switch {
+		case errors.Is(err, offline.ErrNotFound): // 有人在工具里把它删了
 			cleanup()
-		}
-		if err != nil {
 			return err
+		case errors.Is(err, offline.ErrAuth) || err != nil && time.Since(answered) > toolPatience:
+			return err // 任务还在工具里，点“重试”接着下
+		case err == nil:
+			answered = time.Now()
+			h.SetTotal(-1, st.Total)
+			h.AddDone(0, st.Done-h.DoneBytes())
 		}
-		h.SetTotal(-1, st.Total)
-		h.AddDone(0, st.Done-h.DoneBytes())
 		if st.State == offline.Failed {
 			cleanup()
 			if st.Error == "" {

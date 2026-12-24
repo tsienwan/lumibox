@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -23,6 +24,7 @@ type keepTool struct {
 	miss    string          // 说下好了、其实没有的文件
 	states  []offline.State // 每问一次用掉一个，剩最后一个时一直用它
 	have    bool            // 工具里有这个任务
+	fail    error           // 下一次问时给的错误，给一次就没了
 	added   int
 	removed int
 	asked   int
@@ -49,6 +51,10 @@ func (k *keepTool) Status(context.Context, string) (offline.Status, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.asked++
+	if err := k.fail; err != nil {
+		k.fail = nil
+		return offline.Status{}, err
+	}
 	if !k.have {
 		return offline.Status{}, offline.ErrNotFound
 	}
@@ -149,6 +155,25 @@ func TestOfflineSurvivesRestart(t *testing.T) {
 	}
 	if added, removed, _ := tool.counts(); added != 1 || removed != 1 {
 		t.Fatalf("应该只添加一次、最后删掉：添加 %d 次，删掉 %d 次", added, removed)
+	}
+}
+
+// 下载工具重启、更新，或者和 Lumibox 一起刚开机时会有一会儿连不上：过一会儿再问，不能马上算失败。
+// 密码不对等也没用，马上说。
+func TestOfflineToolAway(t *testing.T) {
+	for _, c := range []struct {
+		err   error
+		state string
+	}{{errors.New("connection refused"), task.Succeeded}, {offline.ErrAuth, task.Failed}} {
+		e := newEnv(t)
+		tool := &keepTool{files: []string{"影片.mkv"}, states: []offline.State{offline.Done}, fail: c.err}
+		_, tools := offlineDir(t, e, tool)
+		e.xfer.RegisterOffline(e.tasks, 1, tools)
+		id, err := e.tasks.Submit(transfer.KindOffline, e.admin.ID, "离线下载", transfer.OfflineParams{V: 1, URL: "magnet:?xt=urn:btih:x", Dst: "/甲"})
+		noErr(t, err)
+		if tk := e.wait(id); tk.State != c.state {
+			t.Fatalf("工具报“%v”以后应该是 %s：%s %s", c.err, c.state, tk.State, tk.Error)
+		}
 	}
 }
 
