@@ -408,6 +408,27 @@ func credPaths(c *client, kind string) []string {
 	return l[0].Paths
 }
 
+// 窗口开着的时候，这个令牌在别处吊销了、又新建了一个：编号不重用，保存和吊销都回“不存在”，动不到新的那个。
+func TestStaleCredentialID(t *testing.T) {
+	g := newGW(t)
+	admin := g.login("admin")
+	for _, kind := range []string{"mcp-tokens", "app-passwords"} {
+		old, _ := must(admin, "POST", "/api/v1/me/"+kind, map[string]any{"name": "旧脚本", "paths": []string{"/"}})
+		at := credURL(kind, old)
+		must(admin, "DELETE", at, nil)
+		must(admin, "POST", "/api/v1/me/"+kind, map[string]any{"name": "给外人的", "paths": []string{"/甲"}, "read_only": true})
+		if code, out := admin.do("PUT", at, map[string]any{"name": "旧脚本", "paths": []string{"/"}, "read_only": false}); code != 404 {
+			t.Errorf("%s 已经吊销的不能再改：%d %v", kind, code, out)
+		}
+		if code, out := admin.do("DELETE", at, nil); code == 200 {
+			t.Errorf("%s 已经吊销的不能再吊销一次：%v", kind, out)
+		}
+		if got := credPaths(admin, kind); fmt.Sprint(got) != "[/甲]" {
+			t.Errorf("%s 新建的那个不该被动到：%v", kind, got)
+		}
+	}
+}
+
 // 目录太长、太多的回 400，不管新建还是修改：存着的不变，操作记录里也不多一条，不然反复改就能把数据库撑大。
 func TestCredentialPathLimits(t *testing.T) {
 	g := newGW(t)

@@ -457,6 +457,41 @@ var migrations = []string{
 		downloads INTEGER NOT NULL DEFAULT 0,
 		PRIMARY KEY (share_id, day)
 	) WITHOUT ROWID;`,
+
+	// 23：应用密码和 API 令牌的编号不再重用（AUTOINCREMENT 只能重建表加上）：修改和吊销都按编号认，
+	// 删掉编号最大的再新建一个，别处还开着的旧窗口就会改到、删到新的那个
+	`CREATE TABLE app_passwords_new (
+		id         INTEGER PRIMARY KEY AUTOINCREMENT,
+		user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		name       TEXT NOT NULL,
+		prefix     TEXT NOT NULL UNIQUE,         -- 明文的前 8 个字符，用来定位
+		hash       TEXT NOT NULL,
+		read_only  INTEGER NOT NULL DEFAULT 0,
+		paths      TEXT NOT NULL DEFAULT '["/"]', -- JSON 数组（全局路径，规范形式）
+		created_at INTEGER NOT NULL,
+		last_used  INTEGER NOT NULL DEFAULT 0
+	);
+	INSERT INTO app_passwords_new(id, user_id, name, prefix, hash, read_only, paths, created_at, last_used)
+		SELECT id, user_id, name, prefix, hash, read_only, paths, created_at, last_used FROM app_passwords;
+	DROP TABLE app_passwords;
+	ALTER TABLE app_passwords_new RENAME TO app_passwords;
+	CREATE TABLE mcp_tokens_new (
+		id             INTEGER PRIMARY KEY AUTOINCREMENT,
+		user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		name           TEXT NOT NULL,
+		prefix         TEXT NOT NULL UNIQUE,
+		hash           TEXT NOT NULL,
+		read_only      INTEGER NOT NULL DEFAULT 0,
+		paths          TEXT NOT NULL DEFAULT '["/"]',
+		allow_settings INTEGER NOT NULL DEFAULT 0,  -- 允许调用设置类工具（仍然只对管理员生效）
+		expires_at     INTEGER NOT NULL DEFAULT 0,
+		created_at     INTEGER NOT NULL,
+		last_used      INTEGER NOT NULL DEFAULT 0
+	);
+	INSERT INTO mcp_tokens_new(id, user_id, name, prefix, hash, read_only, paths, allow_settings, expires_at, created_at, last_used)
+		SELECT id, user_id, name, prefix, hash, read_only, paths, allow_settings, expires_at, created_at, last_used FROM mcp_tokens;
+	DROP TABLE mcp_tokens;
+	ALTER TABLE mcp_tokens_new RENAME TO mcp_tokens;`,
 }
 
 // Open 打开（必要时创建）数据库并执行未执行过的迁移；要改结构时先留一份快照（见 snapshot.go）。
