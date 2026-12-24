@@ -51,7 +51,9 @@ func insert(t *testing.T, db *sql.DB, table string) int64 {
 func TestIDsNeverReused(t *testing.T) {
 	db := mustOpen(t, filepath.Join(t.TempDir(), "t.db"))
 	defer db.Close()
-	insert(t, db, "users") // 1 号，别的表要引用
+	if id := insert(t, db, "users"); id != 1 { // 别的表要引用 1 号
+		t.Errorf("全新的库应该从 1 开始编号：%d", id)
+	}
 	rs, err := db.Query(`SELECT s.name, s.sql LIKE '%AUTOINCREMENT%' FROM sqlite_schema s JOIN pragma_table_info(s.name) c
 		WHERE s.type = 'table' AND s.name NOT LIKE 'search\_fts%' ESCAPE '\' AND c.name = 'id' AND c.pk = 1 AND c.type = 'INTEGER' ORDER BY 1`)
 	if err != nil {
@@ -260,7 +262,9 @@ func TestMigrateStableIDs(t *testing.T) {
 	for k, v := range schema {
 		want[k] = v
 	}
+	gap := map[string]int64{} // 这次才改过来的表，编号多空出来一段
 	for _, table := range []string{"users", "groups", "rules", "storages", "tasks", "favorites", "versions"} {
+		gap[table] = idGap
 		k := "table " + table
 		if want[k] = strings.Replace(schema[k], "INTEGER PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT", 1); want[k] == schema[k] {
 			t.Fatalf("%s 原来的定义不对：%s", table, schema[k])
@@ -281,8 +285,8 @@ func TestMigrateStableIDs(t *testing.T) {
 		`PRAGMA foreign_keys`:                                                 "1",
 		`PRAGMA writable_schema`:                                              "0",
 		`SELECT name FROM search_fts WHERE search_fts MATCH '海边照'`:            "海边照片",
-		`SELECT group_concat(seq) FROM sqlite_sequence WHERE name = 'users'`:  "7",
-		`SELECT group_concat(seq) FROM sqlite_sequence WHERE name = 'tasks'`:  "9",
+		`SELECT group_concat(seq) FROM sqlite_sequence WHERE name = 'users'`:  "1007",
+		`SELECT group_concat(seq) FROM sqlite_sequence WHERE name = 'tasks'`:  "1009",
 		`SELECT group_concat(seq) FROM sqlite_sequence WHERE name = 'events'`: "12",
 	} {
 		var got string
@@ -307,8 +311,8 @@ func TestMigrateStableIDs(t *testing.T) {
 		if _, err := db.Exec(`PRAGMA foreign_keys = OFF; DELETE FROM ` + table); err != nil {
 			t.Fatal(err)
 		}
-		if id := insert(t, db, table); id != last+1 {
-			t.Errorf("升级之后 %s 删光再新建，编号是 %d，应该接着 %d", table, id, last)
+		if id := insert(t, db, table); id != last+gap[table]+1 {
+			t.Errorf("升级之后 %s 删光再新建，编号是 %d，应该接着 %d", table, id, last+gap[table])
 		}
 	}
 	db.Close()
@@ -344,18 +348,18 @@ func TestMigrateStableIDs(t *testing.T) {
 			t.Errorf("删掉用户以后 %s：%d %v，期望 %d", q, got, err, want)
 		}
 	}
-	if id := insert(t, db, "users"); id != 8 {
-		t.Errorf("新用户的编号是 %d，应该接着 7 号往后", id)
+	if id := insert(t, db, "users"); id != 7+idGap+1 {
+		t.Errorf("新用户的编号是 %d，应该接着 7 号，再空出 %d 个", id, idGap)
 	}
 }
 
-// 升级之前就删掉了的：只要别处还记着它的编号，就不再发给新的。
+// 升级之前就删掉了的：接着别处还记着的最大编号往后发；没留下痕迹的不知道是几号，所以再空出 idGap 个。
 func TestMigrateSkipsUsedIDs(t *testing.T) {
 	const event = `INSERT INTO events(at, user_id, via, action, target) VALUES `
 	const swept = `INSERT INTO trash(storage_id, path, loc_id, token, name, user_id, deleted_at) VALUES `
 	cases := []struct {
 		table string
-		next  int64
+		next  int64  // 不算空出来的那一段
 		left  string // 别处留下的那一行
 	}{
 		{"users", 2, ``},
@@ -424,8 +428,8 @@ func TestMigrateSkipsUsedIDs(t *testing.T) {
 		}
 		db.Close()
 		db = mustOpen(t, p)
-		if id := insert(t, db, c.table); id != c.next {
-			t.Errorf("%s 的下一个编号是 %d，应该是 %d：%s", c.table, id, c.next, c.left)
+		if id := insert(t, db, c.table); id != c.next+idGap {
+			t.Errorf("%s 的下一个编号是 %d，应该是 %d：%s", c.table, id, c.next+idGap, c.left)
 		}
 		db.Close()
 	}
@@ -456,14 +460,12 @@ func TestSkipUsedIDs(t *testing.T) {
 
 	restored := mustOpen(t, at("a.db"))
 	defer restored.Close()
-	for range 2 { // 重启一次再来一遍也一样
-		if err := SkipUsedIDs(restored, at("now.db")); err != nil {
-			t.Fatal(err)
-		}
+	if err := SkipUsedIDs(restored, at("now.db")); err != nil {
+		t.Fatal(err)
 	}
 	for table, id := range last {
-		if got := insert(t, restored, table); got != id+1 {
-			t.Errorf("还原之后 %s 的下一个编号是 %d，应该接着 %d", table, got, id)
+		if last[table] = insert(t, restored, table); last[table] != id+idGap+1 {
+			t.Errorf("还原之后 %s 的下一个编号是 %d，应该接着 %d，再空出 %d 个", table, last[table], id, idGap)
 		}
 	}
 
@@ -471,8 +473,8 @@ func TestSkipUsedIDs(t *testing.T) {
 	if err := SkipUsedIDs(restored, at("b.db")); err != nil {
 		t.Fatal(err)
 	}
-	if got := insert(t, restored, "users"); got != last["users"]+2 {
-		t.Errorf("编号退回去了：%d", got)
+	if got := insert(t, restored, "users"); got <= last["users"] {
+		t.Errorf("编号退回去了：%d，用到过 %d", got, last["users"])
 	}
 
 	// 换下来的库还没升级过，没记着用到了几号：按现有的最大编号算。
@@ -482,11 +484,11 @@ func TestSkipUsedIDs(t *testing.T) {
 	if err := SkipUsedIDs(fresh, at("old.db")); err != nil {
 		t.Fatal(err)
 	}
-	if got := insert(t, fresh, "users"); got != 71 {
-		t.Errorf("下一个编号是 %d，应该是 71", got)
+	if got := insert(t, fresh, "users"); got != 70+idGap+1 {
+		t.Errorf("下一个编号是 %d，应该接着 70，再空出 %d 个", got, idGap)
 	}
 
-	// 新机器上没有换下来的库；坏了的说得出来，还原的库照样能用。
+	// 新机器上没有换下来的库，坏了的说得出来：都不知道用到过几号，照样空出一段。
 	if err := SkipUsedIDs(fresh, at("没有.db")); err != nil {
 		t.Error(err)
 	}
@@ -497,7 +499,7 @@ func TestSkipUsedIDs(t *testing.T) {
 	if err := SkipUsedIDs(fresh, at("bad.db")); err == nil {
 		t.Error("读不出来应该报错")
 	}
-	if got := insert(t, fresh, "users"); got != 72 {
-		t.Errorf("下一个编号是 %d，应该是 72", got)
+	if got := insert(t, fresh, "users"); got != 71+3*idGap+1 {
+		t.Errorf("下一个编号是 %d，应该又空出两段", got)
 	}
 }

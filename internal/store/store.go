@@ -507,13 +507,17 @@ var migrations = []string{
 	//
 	// 从现有的（升级后还没新建过就先删掉了，也要记得）和别处还记着的（升级之前就删掉了）最大编号往后发。
 	// 记着的编号有的是接口原样存下的（规则的主体、单点登录的默认组），大得离谱的不算。
+	// 升级之前删掉、别处又没留下痕迹的（组、规则、存储多半如此），升级时还开着的旧窗口记得它：
+	// 不知道用到过几号，所以再空出一千个（和 idGap 一样）。全新的库里还没有用户，从 1 开始。
 	`PRAGMA writable_schema = ON;
 	UPDATE sqlite_schema SET sql = replace(sql, 'INTEGER PRIMARY KEY,', 'INTEGER PRIMARY KEY AUTOINCREMENT,')
 		WHERE type = 'table' AND name IN ('users', 'groups', 'rules', 'storages', 'tasks', 'favorites', 'versions');
 	PRAGMA writable_schema = RESET;
 	CREATE TABLE used_ids (name TEXT, id INTEGER);
 	INSERT INTO used_ids(name, id)
-		SELECT 'users', id FROM users
+		SELECT column1, 0 FROM (VALUES ('users'), ('groups'), ('rules'), ('storages'), ('tasks'), ('favorites'), ('versions'))
+			WHERE EXISTS (SELECT 1 FROM users)
+		UNION SELECT 'users', id FROM users
 		UNION SELECT 'users', user_id FROM sessions
 		UNION SELECT 'users', user_id FROM user_groups
 		UNION SELECT 'users', user_id FROM user_avatars
@@ -556,7 +560,7 @@ var migrations = []string{
 		UNION SELECT 'tasks', last_task FROM schedules
 		UNION SELECT 'tasks', CAST(substr(target, 2) AS INTEGER) FROM events WHERE action GLOB 'task.*' AND target GLOB '#*';
 	INSERT INTO sqlite_sequence(name, seq)
-		SELECT name, MAX(id) FROM used_ids WHERE id BETWEEN 1 AND 1000000000 GROUP BY name;
+		SELECT name, MAX(id) + 1000 FROM used_ids WHERE id BETWEEN 0 AND 1000000000 GROUP BY name;
 	DROP TABLE used_ids;`,
 }
 

@@ -227,8 +227,9 @@ func TestRestoreSkipsUsedIDs(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	last := add(data, "bob") // 备份以后才建的
-	for range 2 {            // 还原两次：第二次接着第一次的往后
+	bob := add(data, "bob") // 备份以后才建的
+	last := bob
+	for range 2 { // 还原两次：第二次接着第一次的往后
 		stage(data)
 		id := add(data, "eve")
 		if id <= last {
@@ -236,9 +237,9 @@ func TestRestoreSkipsUsedIDs(t *testing.T) {
 		}
 		last = id
 	}
-	other := filepath.Join(dir, "other") // 换了一台机器，没有原来的库：照样能还原
+	other := filepath.Join(dir, "other") // 换了一台机器，没有原来的库：不知道用到过几号，也不能和备份以后建的重了
 	stage(other)
-	if id := add(other, "eve"); id != 2 {
-		t.Errorf("新机器上还原之后，新用户的编号是 %d，应该接着备份里的 1", id)
+	if id := add(other, "eve"); id <= bob {
+		t.Errorf("新机器上还原之后，新用户的编号是 %d，原来的机器上已经用到了 %d", id, bob)
 	}
 }

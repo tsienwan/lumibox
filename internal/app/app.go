@@ -103,7 +103,7 @@ func openRestored(dataDir string, log *slog.Logger) (*sql.DB, []byte, error) {
 	}
 	if restored != nil {
 		if err := store.SkipUsedIDs(db, dbPath(dataDir)+".before-restore"); err != nil { // 原来的库可能本来就坏了，不挡着启动
-			log.Warn("读不出原来的数据库里编号用到了几号，之后新建的用户、存储可能和备份以后建过的编号相同", "err", err)
+			log.Warn("读不出原来的数据库里编号用到了几号，只好从备份里记着的往后多空出一段", "err", err)
 		}
 	}
 	return db, restored, nil
