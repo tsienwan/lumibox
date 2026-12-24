@@ -95,6 +95,8 @@ func TestPrepareRefusesVolatile(t *testing.T) {
 		{"容器层，上一级也不在", line("/", "overlay"), true, filepath.Join(dir, "没挂"), "容器自己的文件系统"},
 		{"容器里挂进来的目录", line("/", "overlay") + line(vol, "ext4"), true, vol, ""},
 		{"名字开头一样的不是同一个目录", line("/", "overlay") + line(dir[:len(dir)-1], "ext4"), true, dir, "容器自己的文件系统"},
+		{"容器的根不是 overlay", line("/", "btrfs"), true, dir, "容器自己的文件系统"},
+		{"在容器里，但查不到挂载表", "", true, dir, "容器自己的文件系统"},
 		{"内存盘", line("/", "ext4") + line(dir, "tmpfs"), false, dir, "内存"},
 		{"同一处后挂的算数", line("/", "ext4") + line(dir, "tmpfs") + line(dir, "ext4"), false, dir, ""},
 		{"直接装在机器上", line("/", "ext4"), false, dir, ""},
@@ -114,6 +116,33 @@ func TestPrepareRefusesVolatile(t *testing.T) {
 			}
 		}
 		os.Remove(p)
+	}
+}
+
+// 上一级是链接时，按链接指到的地方算；失效的链接不问要不要建，直接说清。
+func TestPrepareFollowsLinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 上建链接要另外的权限")
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	vol, layer := filepath.Join(dir, "vol"), filepath.Join(dir, "layer")
+	os.Mkdir(vol, 0o755)
+	os.Mkdir(layer, 0o755)
+	os.Symlink(layer, filepath.Join(vol, "出去"))
+	os.Symlink(filepath.Join(dir, "没有"), filepath.Join(vol, "断了"))
+	fakeMounts(t, "1 0 0:1 / / rw - overlay none rw\n2 1 0:2 / "+vol+" rw - ext4 none rw\n", true)
+	for _, create := range []bool{false, true} {
+		err := (&Local{}).Prepare(map[string]any{"root": filepath.Join(vol, "出去", "新的")}, nil, create)
+		if err == nil || !strings.Contains(err.Error(), "容器自己的文件系统") || isDir(filepath.Join(layer, "新的")) {
+			t.Fatalf("上一级是指到容器层的链接，不能建过去：create=%v：%v", create, err)
+		}
+		err = (&Local{}).Prepare(map[string]any{"root": filepath.Join(vol, "断了")}, nil, create)
+		if err == nil || !strings.Contains(err.Error(), "失效的链接") || isDir(filepath.Join(dir, "没有")) {
+			t.Fatalf("失效的链接应该直接说清：create=%v：%v", create, err)
+		}
 	}
 }
 

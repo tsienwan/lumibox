@@ -37,6 +37,9 @@ func (l *Local) Prepare(config map[string]any, used []map[string]any, create boo
 			return nil // 由 Init 报目录不存在
 		}
 	}
+	if _, err := os.Lstat(root); err == nil {
+		return errDangling(root)
+	}
 	parent := filepath.Dir(root)
 	at := parent // 最近的一级存在的目录
 	for !exists(at) && at != filepath.Dir(at) {
@@ -45,7 +48,7 @@ func (l *Local) Prepare(config map[string]any, used []map[string]any, create boo
 	switch point, fstype := mountOf(at); {
 	case fstype == "tmpfs" || fstype == "ramfs":
 		return fmt.Errorf("这里是内存，重启后数据会丢：%s。请换成硬盘上的目录", root)
-	case point == "/" && (fstype == "overlay" || containerized()):
+	case point == "/" && fstype == "overlay", (point == "/" || point == "") && containerized(): // 查不到挂载表时按最坏的算
 		return fmt.Errorf("这里是容器自己的文件系统，重建后数据会丢：%s。先把服务器上的目录挂进容器，再填容器里的路径", root)
 	}
 	if at != parent {
@@ -59,13 +62,17 @@ func (l *Local) Prepare(config map[string]any, used []map[string]any, create boo
 	case err == nil || exists(root):
 		return nil
 	case errors.Is(err, fs.ErrExist):
-		return fmt.Errorf("这里有一个失效的链接，它指向的地方不存在：%s", root)
+		return errDangling(root)
 	case errors.Is(err, fs.ErrPermission):
 		return fmt.Errorf("没有权限新建目录：%s。让%s能写它的上一级", root, runner())
 	case errors.Is(err, syscall.EROFS):
 		return fmt.Errorf("上一级是只读的，建不了目录：%s。改成可写的再试", root)
 	}
 	return fmt.Errorf("建不了目录：%w", err)
+}
+
+func errDangling(p string) error {
+	return fmt.Errorf("这里有一个失效的链接，它指向的地方不存在：%s", p)
 }
 
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
