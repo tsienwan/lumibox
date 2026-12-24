@@ -470,6 +470,9 @@ func TestSkipUsedIDs(t *testing.T) {
 	}
 
 	// 换下来的库用到的编号反而更小（来自另一台机器的备份）：不能往回退。
+	if _, err := restored.Exec(`DELETE FROM users WHERE id = ?`, last["users"]); err != nil {
+		t.Fatal(err)
+	}
 	if err := SkipUsedIDs(restored, at("b.db")); err != nil {
 		t.Fatal(err)
 	}

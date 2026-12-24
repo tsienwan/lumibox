@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"testing"
@@ -268,7 +269,13 @@ func TestRestoreSkipsUsedIDs(t *testing.T) {
 	if _, err := backup.ApplyDB(data); err != nil {
 		t.Fatal(err)
 	}
+	mark := filepath.Join(data, "snapshots", "pending.json") // 断之前已经升级过结构：记号要留到启动成功，不然退回旧版本时换不回快照
+	os.MkdirAll(filepath.Dir(mark), 0o700)
+	os.WriteFile(mark, []byte("{}"), 0o600)
 	id := add(data, "eve")
+	if _, err := os.Stat(mark); err != nil {
+		t.Errorf("接着还原时没有换库，不该清掉升级的记号：%v", err)
+	}
 	if id <= last {
 		t.Errorf("接着还原之后，新用户的编号是 %d，之前已经用到了 %d", id, last)
 	}
