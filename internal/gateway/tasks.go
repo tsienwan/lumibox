@@ -2,6 +2,8 @@ package gateway
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -118,16 +120,35 @@ func (s *Server) handleTask(w http.ResponseWriter, r *http.Request, u *auth.User
 	return writeJSON(w, taskView(t))
 }
 
+// leftover 把“任务没了，但下载工具里的没删掉”和真的出错分开：前一种已经做完了，只是要告诉用户。
+func leftover(err error) (warning string, _ error) {
+	var l *task.Leftover
+	if errors.As(err, &l) {
+		return fmt.Sprintf("下载工具里还有 %d 个没删掉，要自己去那里删，不然会一直占着地方：%v", l.N, l.Err), nil
+	}
+	return "", err
+}
+
+// doneBut 是做完了的回答，有要提醒的就带上。
+func doneBut(warning string) map[string]any {
+	out := map[string]any{"ok": true}
+	if warning != "" {
+		out["warning"] = warning
+	}
+	return out
+}
+
 func (s *Server) handleTaskCancel(w http.ResponseWriter, r *http.Request, u *auth.User) error {
 	t, err := s.ownTask(u, r)
 	if err != nil {
 		return err
 	}
-	if err := s.Tasks.Cancel(t.ID); err != nil {
+	warn, err := leftover(s.Tasks.Cancel(t.ID))
+	if err != nil {
 		return badRequest(err.Error())
 	}
 	noteTask(r, t)
-	return writeJSON(w, map[string]bool{"ok": true})
+	return writeJSON(w, doneBut(warn))
 }
 
 func (s *Server) handleTaskRetry(w http.ResponseWriter, r *http.Request, u *auth.User) error {
@@ -147,10 +168,11 @@ func (s *Server) handleTaskDelete(w http.ResponseWriter, r *http.Request, u *aut
 	if err != nil {
 		return err
 	}
-	if err := s.Tasks.Delete(t.ID); err != nil {
+	warn, err := leftover(s.Tasks.Delete(t.ID))
+	if err != nil {
 		return badRequest(err.Error())
 	}
-	return writeJSON(w, map[string]bool{"ok": true})
+	return writeJSON(w, doneBut(warn))
 }
 
 func (s *Server) handleTaskClear(w http.ResponseWriter, r *http.Request, u *auth.User) error {
@@ -159,20 +181,23 @@ func (s *Server) handleTaskClear(w http.ResponseWriter, r *http.Request, u *auth
 		creator = 0
 	}
 	if u.Allows(u.Root) {
-		if err := s.Tasks.ClearFinished(creator); err != nil {
+		warn, err := leftover(s.Tasks.ClearFinished(creator))
+		if err != nil {
 			return err
 		}
-		return writeJSON(w, map[string]bool{"ok": true})
+		return writeJSON(w, doneBut(warn))
 	}
 	// 令牌限定了目录：只清掉它看得到的那些。
 	list, err := s.Tasks.List(creator)
 	if err != nil {
 		return err
 	}
+	var ids []int64
 	for _, t := range list {
 		if ended := t.State != task.Waiting && t.State != task.Running; ended && taskAllowed(u, t) {
-			s.Tasks.Delete(t.ID) // 这期间又被重试了的删不掉，留着就好
+			ids = append(ids, t.ID)
 		}
 	}
-	return writeJSON(w, map[string]bool{"ok": true})
+	warn, _ := leftover(s.Tasks.Delete(ids...)) // 这期间又被重试了的删不掉，留着就好
+	return writeJSON(w, doneBut(warn))
 }

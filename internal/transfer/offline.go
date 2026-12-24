@@ -48,16 +48,50 @@ type OfflineTools func(slug string, src offline.Source) (offline.Tool, string, s
 // RegisterOffline 注册离线下载任务。
 func (s *Service) RegisterOffline(m *task.Manager, workers int, tools OfflineTools) {
 	m.Register(KindOffline, workers, func(ctx context.Context, h *task.Handle) error { return s.runOffline(ctx, h, tools) })
-	m.OnDrop(KindOffline, dropKept)
+	m.OnDrop(KindOffline, func(ctx context.Context, d task.Dropped) error { return dropOffline(ctx, d, tools) })
 }
 
-// dropKept 清掉一个任务留着的、没存进网盘的文件：任务没了，就再没有别的办法用到它们，只会一直占着磁盘。
-// 只删计划里记的、确实是这个任务自己的目录，不按设置去推：留下以后临时目录可能换过地方。
-func dropKept(id int64, layout string) {
+// dropOffline 清掉一个任务留着的：下载工具里的那个，和本机上没存进网盘的文件。任务没了，就再没有别的办法用到它们，
+// 工具里的会一直下，文件会一直占着磁盘。工具里的没删掉时返回原因。
+// 本机上只删任务里记的、确实是它自己的目录，不按设置去推：留下以后临时目录可能换过地方。
+func dropOffline(ctx context.Context, d task.Dropped, tools OfflineTools) error {
+	var cp offlineCP
 	var lay offlineLayout
-	if json.Unmarshal([]byte(layout), &lay) == nil && filepath.IsAbs(lay.Dir) && filepath.Base(lay.Dir) == taskDir(id) {
-		os.RemoveAll(lay.Dir)
+	json.Unmarshal([]byte(d.Checkpoint), &cp)
+	json.Unmarshal([]byte(d.Layout), &lay)
+	if cp.Handle != "" {
+		cp.Stray = append(cp.Stray, toolTask{cp.Tool, cp.Handle})
 	}
+	var err error
+	for _, x := range cp.Stray {
+		err = cmp.Or(err, x.remove(ctx, tools))
+	}
+	for _, dir := range []string{lay.Dir, cp.Dir} {
+		if filepath.IsAbs(dir) && filepath.Base(dir) == taskDir(d.ID) {
+			os.RemoveAll(dir)
+		}
+	}
+	return err
+}
+
+// toolTask 是下载工具里的一个任务。
+type toolTask struct {
+	Tool   string `json:"tool"`
+	Handle string `json:"handle"`
+}
+
+// remove 让工具把它连同下的文件一起删掉；工具里本来就没有的算删掉了。
+func (x toolTask) remove(ctx context.Context, tools OfflineTools) error {
+	tool, _, _, err := tools(x.Tool, offline.Source{})
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := tool.Remove(ctx, x.Handle, true); !errors.Is(err, offline.ErrNotFound) {
+		return err
+	}
+	return nil
 }
 
 // toolPatience 是下载工具连不上时最多等多久：它可能在重启、更新，或者和 Lumibox 一起刚开机。
@@ -66,10 +100,13 @@ const toolPatience = 5 * time.Minute
 type offlineCP struct {
 	Tool   string `json:"tool"` // 交给了哪个工具：重启后回到它那里找，期间改了设置也不重新选
 	Handle string `json:"handle"`
+	Dir    string `json:"dir,omitempty"`   // 正在往本机的哪个目录下
 	Sent   int    `json:"sent"`            // 放置计划里已经处理过几个文件：重启后从下一个接着存
 	Left   []int  `json:"left,omitempty"`  // 处理过、没存进去的是第几个：点“重试”时只补这些
 	Again  []int  `json:"again,omitempty"` // 这次重试里还没轮到的
 	Keep   bool   `json:"keep,omitempty"`  // Left 里有下好了、只是没存进去的：下好的文件要留着
+
+	Stray []toolTask `json:"stray,omitempty"` // 不要了、当时没能从下载工具里删掉的：重新下载前、任务删掉时再删一次
 }
 
 // offlineLayout 是放置计划：下完以后、存第一个文件之前定下来，存在任务里。之后都照它做，不再依赖下载工具还记不记得这个任务。
@@ -214,19 +251,27 @@ func (r *offlineRun) forget(files bool) {
 	if r.cp.Handle == "" {
 		return
 	}
+	var err error
 	if r.tool == nil {
-		if _, _, err := r.pick(); err != nil && !files {
-			return
-		}
+		_, _, err = r.pick()
 	}
 	if r.tool != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		if err := r.tool.Remove(ctx, r.cp.Handle, files); err != nil && !files && !errors.Is(err, offline.ErrNotFound) {
+		err = r.tool.Remove(ctx, r.cp.Handle, files)
+	}
+	if err != nil && !errors.Is(err, offline.ErrNotFound) {
+		if !files {
 			return
 		}
+		r.cp.Stray = append(r.cp.Stray, toolTask{r.cp.Tool, r.cp.Handle})
 	}
-	r.cp.Tool, r.cp.Handle = "", ""
+	r.cp.Tool, r.cp.Handle, r.cp.Dir = "", "", ""
+}
+
+// sweep 再删一次上次没能从下载工具里删掉的。还在里面的话，同一个种子加不进去，它还会往同一个目录里写。
+func (r *offlineRun) sweep() {
+	r.cp.Stray = slices.DeleteFunc(r.cp.Stray, func(x toolTask) bool { return x.remove(context.Background(), r.tools) == nil })
 }
 
 // drop 删掉工具里的任务和下好的文件，以后点“重试”要重新下载。已经存进网盘的哪些、还差哪些仍然记着，重新下完只补差的。
@@ -235,7 +280,7 @@ func (r *offlineRun) drop(dir string) error {
 	os.RemoveAll(dir)
 	r.lay.Dir = ""
 	if len(r.lay.Files) == 0 {
-		r.cp = offlineCP{}
+		r.cp = offlineCP{Stray: r.cp.Stray}
 	}
 	return r.saveLayout()
 }
@@ -269,6 +314,7 @@ func (r *offlineRun) download(ctx context.Context) error {
 	dir.Close() // 下载要很久，不一直占着；存的时候重新打开、重新核对
 	if r.cp.Handle == "" {
 		h.Restart()
+		r.sweep()
 		src := r.source()
 		ctx := flow.At(ctx, r.FS.Bottom(path.Join(r.p.Dst, "*")))
 		src.Wrap = func(rd io.Reader) io.Reader { return r.FS.Flow.FromRemote(ctx, rd) }
@@ -281,7 +327,7 @@ func (r *offlineRun) download(ctx context.Context) error {
 			os.RemoveAll(localDir)
 			return err
 		}
-		r.cp.Tool, r.cp.Handle = r.tool.Slug(), hd
+		r.cp.Tool, r.cp.Handle, r.cp.Dir = r.tool.Slug(), hd, localDir
 		r.save()
 	}
 	// 重启以后也从这里开始：工具可能刚启动、还在检查文件，等它说下完了才有文件列表。

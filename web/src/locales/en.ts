@@ -2260,6 +2260,7 @@ export default {
   "有 {n} 个文件没存进去。下好的还留着，点“重试”接着存，不用重新下载": "{n} files couldn't be saved. The downloaded files are kept, so Retry picks up from here without downloading again",
   "看不了目标目录里有什么，先没有存：{err}。下好的还留着，点“重试”接着存，不用重新下载": "Nothing was saved because the destination folder couldn't be read: {err}. The downloaded files are kept, so Retry picks up from here without downloading again",
   "目标所在的存储停用了，或者已经删掉": "the destination storage is disabled or was removed",
+  "下载工具里还有 {n} 个没删掉，要自己去那里删，不然会一直占着地方：{err}": "{n} couldn't be removed from the download tool. Remove them there yourself, or they'll keep taking up space: {err}",
   "带命名规则（place）时一次只能加一个链接": "Only one link at a time can be added with a naming rule (place)",
   "命名规则（place）的格式不对": "Invalid naming rule (place) format",
   "place.kind 只能是 movie、series、comic、novel 或 item": "place.kind must be movie, series, comic, novel or item",

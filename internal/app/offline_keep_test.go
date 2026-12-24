@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -302,4 +303,103 @@ func TestOfflineDeleteDropsKept(t *testing.T) {
 	left(false, true, false, true, true)
 	noErr(t, e.tasks.ClearFinished(e.admin.ID))
 	left(false, true, false, true, false)
+}
+
+// 还没下完就失败的（工具不让登录了），任务从列表里删掉时，工具里的那个和下了一半的文件跟着删。工具里早就没有的不算没删掉。
+func TestOfflineDeleteClearsTool(t *testing.T) {
+	g := newGW(t)
+	tool := &keepTool{files: []string{"一.txt"}, states: []offline.State{offline.Downloading}}
+	tmp, tools := offlineDir(t, g.env, tool)
+	defer g.reboot(nil, tools)()
+	g.srv.Tasks = g.tasks
+	admin := g.login("admin")
+	half := func() (int64, string) { // 下到一半失败，返回任务和它的目录
+		tool.mu.Lock()
+		tool.fail = offline.ErrAuth
+		tool.mu.Unlock()
+		id := g.offline(transfer.OfflineParams{})
+		dir := filepath.Join(tmp, "task-"+strconv.FormatInt(id, 10))
+		if tk := g.wait(id); tk.State != task.Failed || gone(dir) {
+			t.Fatalf("应该下到一半失败：%s %q", tk.State, tk.Error)
+		}
+		return id, dir
+	}
+	del := func(id int64) any {
+		t.Helper()
+		code, out := admin.do("DELETE", "/api/v1/tasks/"+strconv.FormatInt(id, 10), nil)
+		if _, err := g.tasks.Get(id); code != 200 || err == nil {
+			t.Fatalf("任务应该删掉：%d %v", code, out)
+		}
+		return out["warning"]
+	}
+
+	id, dir := half()
+	if w := del(id); w != nil || tool.wiped != 1 || !gone(dir) {
+		t.Fatalf("工具里的应该连文件一起删：%v，删了 %d 次", w, tool.wiped)
+	}
+	id, dir = half()
+	tool.stuck = offline.ErrNotFound
+	if w := del(id); w != nil || !gone(dir) {
+		t.Fatalf("工具里已经没有的不用提醒：%v", w)
+	}
+	// 工具连不上：任务照样删，如实说。
+	tool.stuck = errors.New("连不上 qBittorrent")
+	id, dir = half()
+	if w, _ := del(id).(string); !strings.Contains(w, "还有 1 个没删掉") || !strings.Contains(w, "连不上 qBittorrent") || !gone(dir) {
+		t.Fatalf("没删掉要说清楚：%q", w)
+	}
+	half()
+	half()
+	if code, out := admin.do("POST", "/api/v1/tasks/clear", nil); code != 200 || !strings.Contains(out["warning"].(string), "还有 2 个没删掉") {
+		t.Fatalf("清空时也要说：%d %v", code, out)
+	}
+	if left, _ := g.tasks.List(0); len(left) != 0 {
+		t.Fatalf("都应该清掉：%d 个", len(left))
+	}
+}
+
+// 取消的时候工具正好连不上：记着还欠一个，重新下载之前、或者任务删掉时再删。
+func TestOfflineStrayRemovedLater(t *testing.T) {
+	e := newEnv(t)
+	tool := &keepTool{files: []string{"一.txt"}, states: []offline.State{offline.Downloading}}
+	_, tools := offlineDir(t, e, tool)
+	defer e.reboot(nil, tools)()
+	set := func(stuck error, st offline.State) {
+		tool.mu.Lock()
+		tool.stuck, tool.states = stuck, []offline.State{st}
+		tool.mu.Unlock()
+	}
+	canceled := func(id int64) {
+		t.Helper()
+		_, _, before := tool.counts()
+		eventually(t, "开始下载", func() bool { _, _, asked := tool.counts(); return asked > before })
+		noErr(t, e.tasks.Cancel(id))
+		if tk := e.wait(id); tk.State != task.Canceled {
+			t.Fatalf("应该取消：%s %q", tk.State, tk.Error)
+		}
+	}
+	down := errors.New("连不上")
+	set(down, offline.Downloading)
+	id := e.offline(transfer.OfflineParams{})
+	canceled(id)
+	set(nil, offline.Done)
+	noErr(t, e.tasks.Retry(id))
+	if tk := e.wait(id); tk.State != task.Succeeded || tool.wiped != 2 { // 上次欠的一个，这次存好以后的一个
+		t.Fatalf("重试时应该先删掉上次欠的：%s %q，删了 %d 次", tk.State, tk.Error, tool.wiped)
+	}
+
+	set(down, offline.Downloading)
+	id = e.offline(transfer.OfflineParams{})
+	canceled(id)
+	var left *task.Leftover
+	if err := e.tasks.Delete(id); !errors.As(err, &left) || left.N != 1 {
+		t.Fatalf("还是没删掉，要说：%v", err)
+	}
+	id = e.offline(transfer.OfflineParams{})
+	canceled(id)
+	set(nil, offline.Downloading)
+	noErr(t, e.tasks.Delete(id))
+	if tool.wiped != 3 {
+		t.Fatalf("删任务时应该把欠的删掉：%d 次", tool.wiped)
+	}
 }

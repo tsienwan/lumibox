@@ -1,9 +1,9 @@
 // 任务：复制、移动、批量重命名、解压、离线下载、建索引。每 2 秒刷新一次，页面不可见时停止。
 import { useCallback, useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleSlash, Clock, ListChecks, LoaderCircle, RotateCw, Trash2, X } from "lucide-react";
-import { api, type Task } from "../api";
+import { api, type Task, type TaskDone } from "../api";
 import { useT } from "../i18n";
-import { Confirm, Empty, PageHead, Pills, fmtSize, fmtSpeed, fmtUnix, toastErr, useVisibleInterval } from "../components/ui";
+import { Confirm, Empty, PageHead, Pills, fmtSize, fmtSpeed, fmtUnix, toast, toastErr, useVisibleInterval } from "../components/ui";
 
 /** 任务种类的名字。 */
 export const taskKinds = (t: (s: string) => string): Record<string, string> => ({
@@ -29,6 +29,9 @@ export function Tasks({ admin }: { admin: boolean }) {
   const running = (list ?? []).filter((x) => active(x.state));
   const finished = (list ?? []).filter((x) => !active(x.state));
   const act = async (f: () => Promise<unknown>) => { try { await f(); reload(); } catch (e) { toastErr(e); } };
+  const warn = (r: TaskDone) => { if (r.warning) toast(t(r.warning), "err"); };
+  const cancel = (x: Task) => act(() => api.cancelTask(x.id).then(warn));
+  const drop = (x: Task) => act(() => api.deleteTask(x.id).then(warn));
 
   return (
     <>
@@ -42,14 +45,14 @@ export function Tasks({ admin }: { admin: boolean }) {
           {list === null ? <section className="glass"><Empty /></section> : list.length === 0 ? (
             <section className="glass"><Empty icon={<ListChecks />} title={t("没有任务")}>{t("在文件页复制、移动、解压或离线下载时，这里会出现进度。")}</Empty></section>
           ) : <>
-            <TaskGroup title={t("进行中")} tasks={running} act={act} showCreator={all} />
-            <TaskGroup title={t("已结束")} tasks={finished} act={act} showCreator={all} />
+            <TaskGroup title={t("进行中")} tasks={running} {...{ act, cancel, drop }} showCreator={all} />
+            <TaskGroup title={t("已结束")} tasks={finished} {...{ act, cancel, drop }} showCreator={all} />
           </>}
         </div>
       </div>
       {clearing && (
         <Confirm title={t("清空已结束的任务")} action={t("清空")} danger onClose={() => setClearing(false)}
-          onConfirm={async () => { await api.clearTasks(admin && all); reload(); }}>
+          onConfirm={async () => { await api.clearTasks(admin && all).then(warn); reload(); }}>
           <p>{admin && all ? t("会删除所有人已经结束的任务记录。") : t("会删除你已经结束的任务记录。")}{t("进行中的任务不受影响。")}</p>
         </Confirm>
       )}
@@ -57,21 +60,23 @@ export function Tasks({ admin }: { admin: boolean }) {
   );
 }
 
-function TaskGroup({ title, tasks, act, showCreator }: { title: string; tasks: Task[]; act: (f: () => Promise<unknown>) => void; showCreator: boolean }) {
+interface Acts { act: (f: () => Promise<unknown>) => void; cancel: (x: Task) => void; drop: (x: Task) => void; showCreator: boolean }
+
+function TaskGroup({ title, tasks, ...acts }: Acts & { title: string; tasks: Task[] }) {
   const t = useT();
   if (!tasks.length) return null;
   return (
     <section className="glass" aria-label={title}>
       <div className="card-head"><h2>{title}</h2><span className="badge plain">{tasks.length}</span></div>
       <ul className="task-list" role="list">
-        {tasks.map((x) => <TaskRow key={x.id} task={x} act={act} showCreator={showCreator} />)}
+        {tasks.map((x) => <TaskRow key={x.id} task={x} {...acts} />)}
       </ul>
       <span className="sr-only">{t("每 2 秒自动刷新")}</span>
     </section>
   );
 }
 
-function TaskRow({ task, act, showCreator }: { task: Task; act: (f: () => Promise<unknown>) => void; showCreator: boolean }) {
+function TaskRow({ task, act, cancel, drop, showCreator }: Acts & { task: Task }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<Task | null>(null);
@@ -119,9 +124,9 @@ function TaskRow({ task, act, showCreator }: { task: Task; act: (f: () => Promis
         </div>
         <div className="row" style={{ gap: 4 }}>
           {hasFailures && <button className="icon-btn sm bare" onClick={expand} aria-expanded={open} aria-label={t("失败的条目")} title={t("失败的条目")}>{open ? <ChevronDown /> : <ChevronRight />}</button>}
-          {active(task.state) && <button className="icon-btn sm" onClick={() => act(() => api.cancelTask(task.id))} aria-label={t("取消")} title={t("取消")}><X /></button>}
+          {active(task.state) && <button className="icon-btn sm" onClick={() => cancel(task)} aria-label={t("取消")} title={t("取消")}><X /></button>}
           {(task.state === "failed" || task.state === "canceled") && <button className="icon-btn sm" onClick={() => act(() => api.retryTask(task.id))} aria-label={t("重试")} title={t("重试")}><RotateCw /></button>}
-          {!active(task.state) && <button className="icon-btn sm" onClick={() => act(() => api.deleteTask(task.id))} aria-label={t("删除")} title={t("删除")}><Trash2 /></button>}
+          {!active(task.state) && <button className="icon-btn sm" onClick={() => drop(task)} aria-label={t("删除")} title={t("删除")}><Trash2 /></button>}
         </div>
       </div>
       {open && (

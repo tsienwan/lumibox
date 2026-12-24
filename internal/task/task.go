@@ -215,8 +215,10 @@ type Manager struct {
 	limit   map[string]int
 	running map[int64]*running
 	wake    map[string]chan struct{}
-	drops   map[string]func(id int64, layout string)
+	drops   map[string]func(context.Context, Dropped) error
 	ctx     context.Context
+
+	dropping sync.Mutex // 排队的任务取消了、正在清它留在别处的东西：这时不能重试，不然会清掉刚开始的那一次
 
 	// OnDone 在运行过的任务结束后调用（在任务自己的协程里）。注册任务之前设置。
 	OnDone func(Done)
@@ -246,46 +248,91 @@ func (m *Manager) Register(kind string, workers int, r Runner) {
 	m.poke(kind)
 }
 
-// OnDrop 设定某类任务留着的东西怎么清掉：任务被删掉、还在排队就被取消时调用，layout 是它的放置计划（见 Handle.SaveLayout），没有计划的不调用。
-func (m *Manager) OnDrop(kind string, f func(id int64, layout string)) {
+// Dropped 是一个被删掉、或者还在排队就被取消的任务。
+type Dropped struct {
+	ID                 int64
+	Kind               string
+	Params             json.RawMessage
+	Checkpoint, Layout string
+}
+
+// Leftover 表示任务本身已经删掉（取消）了，但有 N 个留在别处的东西没清掉。
+type Leftover struct {
+	N   int
+	Err error // 第一个的原因
+}
+
+func (l *Leftover) Error() string { return l.Err.Error() }
+func (l *Leftover) Unwrap() error { return l.Err }
+
+// OnDrop 设定某类任务留在别处的东西怎么清掉：任务被删掉、还在排队就被取消时调用。没清掉时返回原因。
+// 可能同时调用几个；ctx 到时间了就要返回，请求还在等着。
+func (m *Manager) OnDrop(kind string, f func(context.Context, Dropped) error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.drops == nil {
-		m.drops = map[string]func(int64, string){}
+		m.drops = map[string]func(context.Context, Dropped) error{}
 	}
 	m.drops[kind] = f
 }
 
-// drop 执行一条带 RETURNING id, kind, layout 的语句，清掉这些任务留着的东西。返回动到了几个任务。
+// dropTime 是删一次任务最多花多久去清它们留在别处的东西。
+const dropTime = 15 * time.Second
+
+// drop 执行一条改动或删除任务的语句，清掉这些任务留在别处的东西。返回动到了几个任务；有没清掉的，错误是 *Leftover。
 func (m *Manager) drop(q string, args ...any) (int, error) {
-	type row struct {
-		id           int64
-		kind, layout string
-	}
-	rs, err := m.db.Query(q+` RETURNING id, kind, layout`, args...)
+	rs, err := m.db.Query(q+` RETURNING id, kind, params, checkpoint, layout`, args...)
 	if err != nil {
 		return 0, err
 	}
 	defer rs.Close()
-	var list []row
+	var list []Dropped
 	for rs.Next() {
-		var x row
-		if err := rs.Scan(&x.id, &x.kind, &x.layout); err != nil {
+		var d Dropped
+		var params string
+		if err := rs.Scan(&d.ID, &d.Kind, &params, &d.Checkpoint, &d.Layout); err != nil {
 			return 0, err
 		}
-		list = append(list, x)
+		d.Params = json.RawMessage(params)
+		list = append(list, d)
 	}
 	if err := rs.Err(); err != nil {
 		return 0, err
 	}
 	rs.Close()
-	for _, x := range list {
+
+	ctx, cancel := context.WithTimeout(context.Background(), dropTime) // 不跟着请求取消：任务已经没了，这是最后一次机会
+	defer cancel()
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 8)
+	errs := make([]error, len(list))
+	for i, d := range list {
 		m.mu.Lock()
-		f := m.drops[x.kind]
+		f := m.drops[d.Kind]
 		m.mu.Unlock()
-		if f != nil && x.layout != "" {
-			f(x.id, x.layout)
+		if f == nil || d.Checkpoint == "" && d.Layout == "" {
+			continue
 		}
+		slots <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			errs[i] = f(ctx, d)
+		})
+	}
+	wg.Wait()
+	var left *Leftover
+	for i, err := range errs {
+		if err == nil {
+			continue
+		}
+		m.log.Warn("任务没了，它留在别处的东西没清掉", "task", list[i].ID, "err", err)
+		if left == nil {
+			left = &Leftover{Err: err}
+		}
+		left.N++
+	}
+	if left != nil {
+		return len(list), left
 	}
 	return len(list), nil
 }
@@ -444,7 +491,7 @@ func (m *Manager) Submit(kind string, creator int64, title string, params any) (
 // ErrNotFound 表示任务不存在。
 var ErrNotFound = errors.New("任务不存在")
 
-// Cancel 取消任务（等待中的直接取消，运行中的发出取消信号）。
+// Cancel 取消任务（等待中的直接取消，运行中的发出取消信号）。取消了、但留在别处的东西没清掉时，错误是 *Leftover。
 func (m *Manager) Cancel(id int64) error {
 	m.mu.Lock()
 	r := m.running[id]
@@ -453,6 +500,8 @@ func (m *Manager) Cancel(id int64) error {
 		r.cancel()
 		return nil
 	}
+	m.dropping.Lock()
+	defer m.dropping.Unlock()
 	n, err := m.drop(`UPDATE tasks SET state = ?, finished_at = ? WHERE id = ? AND state = ?`, Canceled, time.Now().Unix(), id, Waiting)
 	if err != nil {
 		return err
@@ -465,6 +514,8 @@ func (m *Manager) Cancel(id int64) error {
 
 // Retry 重试失败或取消的任务：清掉失败记录，从检查点继续。
 func (m *Manager) Retry(id int64) error {
+	m.dropping.Lock()
+	defer m.dropping.Unlock()
 	var kind string
 	if m.db.QueryRow(`SELECT kind FROM tasks WHERE id = ?`, id).Scan(&kind) != nil {
 		return ErrNotFound
@@ -481,9 +532,10 @@ func (m *Manager) Retry(id int64) error {
 	return nil
 }
 
-// Delete 删除已结束的任务。
-func (m *Manager) Delete(id int64) error {
-	n, err := m.drop(`DELETE FROM tasks WHERE id = ? AND state NOT IN (?, ?)`, id, Waiting, Running)
+// Delete 删除已结束的任务。删掉了、但留在别处的东西没清掉时，错误是 *Leftover。
+func (m *Manager) Delete(ids ...int64) error {
+	list, _ := json.Marshal(ids)
+	n, err := m.drop(`DELETE FROM tasks WHERE id IN (SELECT value FROM json_each(?)) AND state NOT IN (?, ?)`, string(list), Waiting, Running)
 	if err != nil {
 		return err
 	}
@@ -493,7 +545,7 @@ func (m *Manager) Delete(id int64) error {
 	return nil
 }
 
-// ClearFinished 清掉已结束的任务；creator 为 0 表示全部。
+// ClearFinished 清掉已结束的任务；creator 为 0 表示全部。错误是 *Leftover 时同上。
 func (m *Manager) ClearFinished(creator int64) error {
 	q := `DELETE FROM tasks WHERE state IN (?, ?, ?)`
 	args := []any{Succeeded, Failed, Canceled}

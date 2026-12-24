@@ -841,7 +841,12 @@ var mcpTools = map[string]mcpTool{
 				return nil, err
 			}
 			noteTask(r, t)
-			return map[string]any{"canceled": a.ID}, s.Tasks.Cancel(a.ID)
+			out := map[string]any{"canceled": a.ID}
+			warn, err := leftover(s.Tasks.Cancel(a.ID))
+			if warn != "" {
+				out["warning"] = warn
+			}
+			return out, err
 		}},
 	"get_settings": {title: "读取设置", desc: "读取一个设置分区：site（站点名、欢迎语、自定义样式）、guest（访客）、links（签名链接有效期）、tasks（任务并发）、index（搜索索引）。", kind: mcpSettings,
 		schema: obj(map[string]any{"section": map[string]any{"type": "string", "enum": []string{"site", "guest", "links", "tasks", "index"}}}, "section"),

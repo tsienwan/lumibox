@@ -26,6 +26,7 @@ type keepTool struct {
 	have    bool            // 工具里有这个任务
 	fail    error           // 下一次问时给的错误，给一次就没了
 	refuse  error           // 添加时给的错误
+	stuck   error           // 移除时给的错误，一直给
 	hold    chan struct{}   // 添加时收下任务以后，等它关上才回话
 	added   int
 	removed int
@@ -90,6 +91,9 @@ func (k *keepTool) Status(context.Context, string) (offline.Status, error) {
 func (k *keepTool) Remove(_ context.Context, _ string, files bool) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if k.stuck != nil {
+		return k.stuck
+	}
 	if files {
 		k.wiped++
 	}

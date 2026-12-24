@@ -145,6 +145,9 @@ export interface Task {
   creator?: string;
 }
 
+/** 取消、删除任务的结果：warning 是任务没了、但下载工具里的没删掉时要提醒的话。 */
+export interface TaskDone { ok: boolean; warning?: string }
+
 /** 一个分享的访问记录：items 新的在前，days 只有有人来过的日子；keep 是保留天数，0 表示不清理。 */
 export interface ShareVisits {
   items: { at: number; ip: string; from: "self" | "lan" | "wan"; action: "open" | "view" | "download"; path?: string }[];
@@ -505,10 +508,10 @@ export const api = {
   hash: (path: string) => call<FileHashes>("POST", V + "/fs/hash", { path }),
   links: (paths: string[]) => call<FileLinks>("POST", V + "/fs/links", { paths }),
   task: (id: number) => call<Task>("GET", V + "/tasks/" + id),
-  cancelTask: (id: number) => call<unknown>("POST", V + "/tasks/" + id + "/cancel"),
+  cancelTask: (id: number) => call<TaskDone>("POST", V + "/tasks/" + id + "/cancel"),
   retryTask: (id: number) => call<unknown>("POST", V + "/tasks/" + id + "/retry"),
-  deleteTask: (id: number) => call<unknown>("DELETE", V + "/tasks/" + id),
-  clearTasks: (all = false) => call<unknown>("POST", V + "/tasks/clear" + (all ? "?all=1" : "")),
+  deleteTask: (id: number) => call<TaskDone>("DELETE", V + "/tasks/" + id),
+  clearTasks: (all = false) => call<TaskDone>("POST", V + "/tasks/clear" + (all ? "?all=1" : "")),
 
   // ---- 分享 ----
   shares: (all = false) => call<Share[] | null>("GET", V + "/shares" + (all ? "?all=1" : "")),
