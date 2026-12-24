@@ -29,6 +29,7 @@ type keepTool struct {
 	hold    chan struct{}   // 添加时收下任务以后，等它关上才回话
 	added   int
 	removed int
+	wiped   int // 移除时要求连文件一起删的次数
 	asked   int
 }
 
@@ -57,7 +58,8 @@ func (k *keepTool) Add(ctx context.Context, _ offline.Source, dir string) (strin
 		if f == k.miss {
 			continue
 		}
-		if err := os.WriteFile(filepath.Join(dir, f), []byte("内容："+f), 0o644); err != nil {
+		p := filepath.Join(dir, f)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.WriteFile(p, []byte("内容："+f), 0o644)); err != nil {
 			return "", err
 		}
 	}
@@ -85,9 +87,12 @@ func (k *keepTool) Status(context.Context, string) (offline.Status, error) {
 	}
 	return st, nil
 }
-func (k *keepTool) Remove(context.Context, string, bool) error {
+func (k *keepTool) Remove(_ context.Context, _ string, files bool) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if files {
+		k.wiped++
+	}
 	k.have = false
 	k.removed++
 	return nil
@@ -291,14 +296,17 @@ func TestOfflineCancelAndRetry(t *testing.T) {
 	if tk := e.wait(id); tk.State != task.Failed || tk.DoneItems != 1 || len(tk.Failures) != 1 {
 		t.Fatalf("失败以后重试，应该从头再下，这次少一个文件：%s %q %+v", tk.State, tk.Error, tk)
 	}
-	noErr(t, os.Remove(filepath.Join(e.dir, "a", "字幕.srt")))
+	// 少的那个没下到，留着别的也没用：清掉临时文件，再重试就重新下，已经存好的字幕不再存一份。
+	if _, err := os.Stat(filepath.Join(tmp, "task-1")); err == nil {
+		t.Fatal("没有值得留的，临时文件应该清掉")
+	}
 	tool.miss = ""
 	noErr(t, e.tasks.Retry(id))
 	tk := e.wait(id)
 	got := saved(t, e)
 	slices.Sort(got)
 	if tk.State != task.Succeeded || tk.DoneItems != 2 || tk.TotalItems != 2 || !slices.Equal(got, []string{"字幕.srt", "影片.mkv"}) {
-		t.Fatalf("少了文件以后重试，应该从头再下、进度也从头算：%s %q %d/%d，存下来的是 %v", tk.State, tk.Error, tk.DoneItems, tk.TotalItems, got)
+		t.Fatalf("少了文件以后重试，应该重新下、只补少的那个：%s %q %d/%d，存下来的是 %v", tk.State, tk.Error, tk.DoneItems, tk.TotalItems, got)
 	}
 }
 

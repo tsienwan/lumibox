@@ -2237,6 +2237,7 @@ export default {
   "新增 {a} 个，更新 {b} 个，删除 {c} 项": "{a} added, {b} updated, {c} deleted",
   "新增 {a} 个，更新 {b} 个": "{a} added, {b} updated",
   "没有变化": "no changes",
+  "有 {n} 个文件没存进去。下好的还留着，点“重试”接着存，不用重新下载": "{n} files couldn't be saved. The downloaded files are kept, so Retry picks up from here without downloading again",
   "{n} 项失败；{path}：{err}": "{n} failed; {path}: {err}",
   "有内容没有同步成功，这次没有删目标里多出来的": "Some items didn't sync, so nothing extra in the destination was deleted this time",
   "源目录是空的，这次没有删目标里多出来的": "The source folder is empty, so nothing extra in the destination was deleted this time",

@@ -250,6 +250,9 @@ func same(t *testing.T, what string, got, want map[string]string) {
 
 // 第 24 条迁移：每张表一行不差，定义只多了 AUTOINCREMENT，约束、索引、外键照旧；没启动成功退回旧版本时换回原样，再升级一次也行。
 func TestMigrateStableIDs(t *testing.T) {
+	all := migrations
+	defer func() { migrations = all }()
+	migrations = all[:24] // 只看这一条，后面加的不算
 	p := filepath.Join(t.TempDir(), "lumibox.db")
 	oldDB(t, p, 23, v23...)
 	rows, schema := dump(t, p)
@@ -318,14 +321,12 @@ func TestMigrateStableIDs(t *testing.T) {
 	db.Close()
 
 	// 旧版本的程序：没启动成功过，自动换回升级前的快照。
-	all := migrations
-	defer func() { migrations = all }()
 	migrations = all[:23]
 	mustOpen(t, p).Close()
 	r, s := dump(t, p)
 	same(t, "退回后的数据", r, rows)
 	same(t, "退回后的定义", s, schema)
-	migrations = all
+	migrations = all[:24]
 	db = upgraded()
 	defer db.Close()
 

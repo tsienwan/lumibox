@@ -562,6 +562,9 @@ var migrations = []string{
 	INSERT INTO sqlite_sequence(name, seq)
 		SELECT name, MAX(id) + 1000 FROM used_ids WHERE id BETWEEN 0 AND 1000000000 GROUP BY name;
 	DROP TABLE used_ids;`,
+
+	// 25：离线下载存进网盘之前定好的放置计划（哪个文件存成什么）。有文件没存进去时，照它只补没存成的，不用重新下载。
+	`ALTER TABLE tasks ADD COLUMN layout TEXT NOT NULL DEFAULT '';`,
 }
 
 // Open 打开（必要时创建）数据库并执行未执行过的迁移；要改结构时先留一份快照（见 snapshot.go）。

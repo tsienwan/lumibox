@@ -62,6 +62,7 @@ type Handle struct {
 	CreatorID  int64
 	params     json.RawMessage
 	checkpoint string
+	layout     string
 
 	mu        sync.Mutex
 	doneItems int64
@@ -110,6 +111,20 @@ func (h *Handle) SaveCheckpoint(cp string) {
 	h.checkpoint = cp
 	h.mu.Unlock()
 	h.flush(true)
+}
+
+// Layout 返回上次保存的放置计划（没有时为空）。它比检查点大得多，只在变了的时候存。
+func (h *Handle) Layout() string { return h.layout }
+
+// SaveLayout 同时保存放置计划和检查点：两样要对得上，所以一次写进去。没写进去时返回错误，这时不能接着往下做。
+func (h *Handle) SaveLayout(layout, cp string) error {
+	if _, err := h.m.db.Exec(`UPDATE tasks SET layout = ?, checkpoint = ? WHERE id = ?`, layout, cp, h.ID); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	h.layout, h.checkpoint = layout, cp
+	h.mu.Unlock()
+	return nil
 }
 
 // Restart 把进度清零：重试时不从检查点继续、要从头再做的任务用。
@@ -279,9 +294,9 @@ func (m *Manager) schedule(kind string) {
 			return
 		}
 		var id, creator int64
-		var params, cp string
-		err := m.db.QueryRow(`SELECT id, creator_id, params, checkpoint FROM tasks WHERE kind = ? AND state = ? ORDER BY id LIMIT 1`, kind, Waiting).
-			Scan(&id, &creator, &params, &cp)
+		var params, cp, layout string
+		err := m.db.QueryRow(`SELECT id, creator_id, params, checkpoint, layout FROM tasks WHERE kind = ? AND state = ? ORDER BY id LIMIT 1`, kind, Waiting).
+			Scan(&id, &creator, &params, &cp, &layout)
 		if err != nil {
 			return
 		}
@@ -292,13 +307,13 @@ func (m *Manager) schedule(kind string) {
 		if c, _ := res.RowsAffected(); c == 0 {
 			continue
 		}
-		m.start(kind, id, creator, json.RawMessage(params), cp)
+		m.start(kind, id, creator, json.RawMessage(params), cp, layout)
 	}
 }
 
-func (m *Manager) start(kind string, id, creator int64, params json.RawMessage, cp string) {
+func (m *Manager) start(kind string, id, creator int64, params json.RawMessage, cp, layout string) {
 	ctx, cancel := context.WithCancel(flow.With(m.ctx, flow.Tag{User: creator, Source: flow.Task}))
-	h := &Handle{m: m, ID: id, CreatorID: creator, params: params, checkpoint: cp}
+	h := &Handle{m: m, ID: id, CreatorID: creator, params: params, checkpoint: cp, layout: layout}
 	m.db.QueryRow(`SELECT done_items, total_items, done_bytes, total_bytes FROM tasks WHERE id = ?`, id).Scan(&h.doneItems, &h.total, &h.doneBytes, &h.totBytes)
 	m.db.QueryRow(`SELECT COUNT(*) FROM task_failures WHERE task_id = ?`, id).Scan(&h.failures)
 	m.mu.Lock()
@@ -331,7 +346,9 @@ func (m *Manager) start(kind string, id, creator int64, params json.RawMessage, 
 		case h.Failures() > 0:
 			state, msg = Failed, fmt.Sprintf("%d 项失败", h.Failures())
 		}
-		m.db.Exec(`UPDATE tasks SET state = ?, error = ?, finished_at = ? WHERE id = ?`, state, msg, time.Now().Unix(), id)
+		// 做成了就用不着放置计划了。和状态一起改：先清掉它再断电，下次启动会以为还没做过。
+		m.db.Exec(`UPDATE tasks SET state = ?1, error = ?2, finished_at = ?3, layout = CASE WHEN ?1 = ?4 THEN '' ELSE layout END WHERE id = ?5`,
+			state, msg, time.Now().Unix(), Succeeded, id)
 		m.mu.Lock()
 		delete(m.running, id)
 		m.mu.Unlock()
