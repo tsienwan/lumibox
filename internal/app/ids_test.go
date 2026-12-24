@@ -223,6 +223,7 @@ func TestRestoreSkipsUsedIDs(t *testing.T) {
 	}
 	add(data, "ann")
 	start(data, func(db *sql.DB, sec *secrets.Store, _ *auth.Service) {
+		sec.Put("k", []byte("备份时的"))
 		if err := backup.Write(&buf, db, sec, pass, "test", dir); err != nil {
 			t.Fatal(err)
 		}
@@ -237,6 +238,25 @@ func TestRestoreSkipsUsedIDs(t *testing.T) {
 		}
 		last = id
 	}
+	// 库换好了，凭据还没写回去就断了（磁盘满、断电）：下次启动接着做完，不然签名密钥、动态码、网盘的密码全都没了。
+	start(data, func(_ *sql.DB, sec *secrets.Store, _ *auth.Service) { sec.Put("k", []byte("备份以后改过")) })
+	stage(data)
+	if _, err := backup.ApplyDB(data); err != nil {
+		t.Fatal(err)
+	}
+	id := add(data, "eve")
+	if id <= last {
+		t.Errorf("接着还原之后，新用户的编号是 %d，之前已经用到了 %d", id, last)
+	}
+	start(data, func(_ *sql.DB, sec *secrets.Store, _ *auth.Service) {
+		if v, err := sec.Get("k"); string(v) != "备份时的" {
+			t.Errorf("凭据没有接着还原：%q %v", v, err)
+		}
+	})
+	if id2 := add(data, "fay"); id2 != id+1 {
+		t.Errorf("做完以后又还原了一遍：编号从 %d 到了 %d", id, id2)
+	}
+
 	other := filepath.Join(dir, "other") // 换了一台机器，没有原来的库：不知道用到过几号，也不能和备份以后建的重了
 	stage(other)
 	if id := add(other, "eve"); id <= bob {

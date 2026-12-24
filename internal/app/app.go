@@ -90,11 +90,12 @@ func OpenDB(dataDir string) (*sql.DB, error) {
 
 // openRestored 打开数据库。有暂存的还原时，打开之前先替换掉，并返回还要写回凭据库的凭据。
 func openRestored(dataDir string, log *slog.Logger) (*sql.DB, []byte, error) {
+	swap := backup.Pending(dataDir) // 不是接着上一次没做完的
 	restored, err := backup.ApplyDB(dataDir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("应用还原失败：%w", err)
 	}
-	if restored != nil {
+	if swap {
 		store.ClearPending(dbPath(dataDir)) // 库已经换成还原的那份，之前没启动成功的升级和它无关
 	}
 	db, err := OpenDB(dataDir)

@@ -236,14 +236,23 @@ func Pending(dataDir string) bool {
 }
 
 // ApplyDB 在打开数据库之前调用：用暂存的快照替换数据库（原库改名留作 lumibox.db.before-restore）。
-// 返回暂存的凭据，等凭据库就绪后用 ApplySecrets 写入。
+// 返回暂存的凭据，等凭据库就绪后用 ApplySecrets 写入。上一次换好了库、凭据还没写回去就断了的，不再换库，只返回凭据接着做完。
 func ApplyDB(dataDir string) ([]byte, error) {
 	dir := filepath.Join(dataDir, "restore")
 	staged := filepath.Join(dir, "lumibox.db")
+	going := filepath.Join(dir, "applying.json")
 	if _, err := os.Stat(staged); err != nil {
-		return nil, nil
+		secrets, err := os.ReadFile(going)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return secrets, err
 	}
-	secrets, err := os.ReadFile(filepath.Join(dir, "secrets.json"))
+	// 换库之前先给凭据改名：之后只剩它时，就知道库已经换过了，还差它没写回去。
+	if err := os.Rename(filepath.Join(dir, "secrets.json"), going); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	secrets, err := os.ReadFile(going)
 	if err != nil {
 		return nil, err
 	}
