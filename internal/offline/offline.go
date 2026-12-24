@@ -74,6 +74,7 @@ type Info struct {
 	Name   string // 显示名（中文原文，界面显示时翻译）
 	Web    bool   // 下得了普通网址
 	BT     bool   // 下得了种子和磁力链
+	Local  bool   // 就在本程序里下载：看到的就是本机的目录，不用“工具看到的目录”
 	Config any
 	// New 用配置（结构体值或指针）建立客户端。client 用来连外部工具，传 nil 时用默认客户端；
 	// 内置 http 工具不用它，而是自己建一个带 SSRF 防护的客户端。
@@ -83,7 +84,7 @@ type Info struct {
 // Registry 返回全部工具，顺序固定。
 func Registry() []Info {
 	return []Info{
-		{Slug: "http", Name: "内置下载", Web: true, Config: HTTPConfig{}, New: func(cfg any, _ *http.Client) (Tool, error) {
+		{Slug: "http", Name: "内置下载", Web: true, Local: true, Config: HTTPConfig{}, New: func(cfg any, _ *http.Client) (Tool, error) {
 			c, err := configAs[HTTPConfig](cfg)
 			if err != nil {
 				return nil, err

@@ -188,6 +188,27 @@ func TestOfflinePicksTool(t *testing.T) {
 	}
 }
 
+// “工具看到的目录”是给外部工具用的：内置下载就在 Lumibox 里，照这个路径去写，存进网盘时就找不到文件。
+func TestOfflineToolTempDirNotForBuiltin(t *testing.T) {
+	g := newGW(t)
+	g.xfer.RegisterOffline(g.tasks, 1, g.srv.OfflineTool)
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "网页") }))
+	defer web.Close()
+	admin := g.login("admin")
+	code, out := admin.do("PUT", "/api/v1/admin/offline", map[string]any{"default": "http", "tool_temp_dir": filepath.ToSlash(filepath.Join(g.dir, "容器里的路径")),
+		"tools": []map[string]any{{"slug": "http", "enabled": true, "config": map[string]any{"allow_private": true}}}})
+	if code != 200 {
+		t.Fatalf("保存设置失败：%v", out)
+	}
+	code, out = admin.do("POST", "/api/v1/fs/offline", map[string]any{"urls": []string{web.URL + "/a.bin"}, "dst": "/甲"})
+	if code != 200 {
+		t.Fatalf("提交失败：%v", out)
+	}
+	if tk := g.wait(int64(out["tasks"].([]any)[0].(float64))); tk.State != task.Succeeded || g.read("/甲/a.bin") != "网页" {
+		t.Fatalf("内置下载应该照常：%s %v", tk.Error, tk.Failures)
+	}
+}
+
 // 交给某个工具以后，程序重启、设置改过，也要回到那个工具里去找，不能重新选一个。
 func TestOfflineResumesSameTool(t *testing.T) {
 	e := newEnv(t)

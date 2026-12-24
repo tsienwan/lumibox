@@ -578,7 +578,11 @@ func (s *Server) OfflineTool(slug string, src offline.Source) (offline.Tool, str
 	if tmp == "" {
 		tmp = offline.DefaultDir(s.cfg.DataDir)
 	}
-	return tool, tmp, st.ToolTempDir, nil
+	seen := st.ToolTempDir
+	if info.Local {
+		seen = ""
+	}
+	return tool, tmp, seen, nil
 }
 
 // canOffline 在提交之前看有没有工具能下载 src：没有的话马上说清要启用什么，不用等任务失败了才知道。
