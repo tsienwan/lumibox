@@ -88,6 +88,27 @@ func OpenDB(dataDir string) (*sql.DB, error) {
 	return store.Open(dbPath(dataDir))
 }
 
+// openRestored 打开数据库。有暂存的还原时，打开之前先替换掉，并返回还要写回凭据库的凭据。
+func openRestored(dataDir string, log *slog.Logger) (*sql.DB, []byte, error) {
+	restored, err := backup.ApplyDB(dataDir)
+	if err != nil {
+		return nil, nil, fmt.Errorf("应用还原失败：%w", err)
+	}
+	if restored != nil {
+		store.ClearPending(dbPath(dataDir)) // 库已经换成还原的那份，之前没启动成功的升级和它无关
+	}
+	db, err := OpenDB(dataDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	if restored != nil {
+		if err := store.SkipUsedIDs(db, dbPath(dataDir)+".before-restore"); err != nil { // 原来的库可能本来就坏了，不挡着启动
+			log.Warn("读不出原来的数据库里编号用到了几号，之后新建的用户、存储可能和备份以后建过的编号相同", "err", err)
+		}
+	}
+	return db, restored, nil
+}
+
 // Run 启动服务，直到收到退出信号。
 func Run(cfg Config, static fs.FS) error {
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -113,15 +134,7 @@ func Run(cfg Config, static fs.FS) error {
 	if err := os.MkdirAll(offline.DefaultDir(cfg.DataDir), 0o755); err != nil {
 		log.Warn("建不了离线下载目录，离线下载暂时用不了", "err", err)
 	}
-	// 有暂存的还原时，先在打开数据库之前替换掉。
-	restored, err := backup.ApplyDB(cfg.DataDir)
-	if err != nil {
-		return fmt.Errorf("应用还原失败：%w", err)
-	}
-	if restored != nil {
-		store.ClearPending(dbPath(cfg.DataDir)) // 库已经换成还原的那份，之前没启动成功的升级和它无关
-	}
-	db, err := OpenDB(cfg.DataDir)
+	db, restored, err := openRestored(cfg.DataDir, log)
 	if err != nil {
 		return err
 	}

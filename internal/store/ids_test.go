@@ -430,3 +430,74 @@ func TestMigrateSkipsUsedIDs(t *testing.T) {
 		db.Close()
 	}
 }
+
+// 还原旧备份之后，备份以后才发出去的编号也不能再发一遍。
+func TestSkipUsedIDs(t *testing.T) {
+	dir := t.TempDir()
+	at := func(n string) string { return filepath.Join(dir, n) }
+	now := mustOpen(t, at("now.db"))
+	insert(t, now, "users")
+	backup := func(n string) {
+		if _, err := now.Exec(`VACUUM INTO ?`, at(n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	backup("a.db")
+	backup("b.db")
+	backup("c.db")
+	last := map[string]int64{}
+	for table := range newRow {
+		for range 3 {
+			last[table] = insert(t, now, table)
+		}
+		now.Exec(`DELETE FROM `+table+` WHERE id = ?`, last[table])
+	}
+	now.Close()
+
+	restored := mustOpen(t, at("a.db"))
+	defer restored.Close()
+	for range 2 { // 重启一次再来一遍也一样
+		if err := SkipUsedIDs(restored, at("now.db")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for table, id := range last {
+		if got := insert(t, restored, table); got != id+1 {
+			t.Errorf("还原之后 %s 的下一个编号是 %d，应该接着 %d", table, got, id)
+		}
+	}
+
+	// 换下来的库用到的编号反而更小（来自另一台机器的备份）：不能往回退。
+	if err := SkipUsedIDs(restored, at("b.db")); err != nil {
+		t.Fatal(err)
+	}
+	if got := insert(t, restored, "users"); got != last["users"]+2 {
+		t.Errorf("编号退回去了：%d", got)
+	}
+
+	// 换下来的库还没升级过，没记着用到了几号：按现有的最大编号算。
+	oldDB(t, at("old.db"), 5, `INSERT INTO users(id, name, pwd_hash, role, created_at, updated_at) VALUES (70, 'a', 'x', 'admin', 0, 0)`)
+	fresh := mustOpen(t, at("c.db"))
+	defer fresh.Close()
+	if err := SkipUsedIDs(fresh, at("old.db")); err != nil {
+		t.Fatal(err)
+	}
+	if got := insert(t, fresh, "users"); got != 71 {
+		t.Errorf("下一个编号是 %d，应该是 71", got)
+	}
+
+	// 新机器上没有换下来的库；坏了的说得出来，还原的库照样能用。
+	if err := SkipUsedIDs(fresh, at("没有.db")); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Stat(at("没有.db")); err == nil {
+		t.Error("不该凭空建一个库")
+	}
+	os.WriteFile(at("bad.db"), []byte(strings.Repeat("不是数据库", 500)), 0o600)
+	if err := SkipUsedIDs(fresh, at("bad.db")); err == nil {
+		t.Error("读不出来应该报错")
+	}
+	if got := insert(t, fresh, "users"); got != 72 {
+		t.Errorf("下一个编号是 %d，应该是 72", got)
+	}
+}
