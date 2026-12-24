@@ -63,7 +63,9 @@ let templates: { re: RegExp; names: string[]; out: string }[] | null = null;
 function translateTemplate(text: string): string | undefined {
   if (!templates) {
     templates = [];
-    for (const [src, out] of Object.entries(dict)) {
+    // 写死的字多的先试：“{action}：{name}”这样宽的要是先试，带冒号的错误信息都会被它配走，冒号前面那句就翻译不出来。
+    const fixed = (src: string) => src.replace(/\{\w+\}/g, "").length;
+    for (const [src, out] of Object.entries(dict).sort(([x], [y]) => fixed(y) - fixed(x))) {
       if (!src.includes("{")) continue;
       const names: string[] = [];
       const pattern = src.replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\{(\w+)\}/g, (_, n) => { names.push(n); return "(.+?)"; });
