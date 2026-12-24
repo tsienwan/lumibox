@@ -372,6 +372,7 @@ export default {
   "尝试次数太多，请稍后再试": "Too many attempts. Try again later.",
   "服务器正忙，请稍后再试": "The server is busy. Try again later.",
   "已保存": "Saved",
+  "已保存“{name}”": "Saved “{name}”",
   "已保存（加密存储，不再显示）": "Saved (stored encrypted and never shown again)",
   "已保存，但存储没有加载成功：{err}": "Saved, but the storage failed to load: {err}",
   "已保存，留空表示不修改": "Saved — leave empty to keep it",

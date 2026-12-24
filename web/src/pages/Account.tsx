@@ -328,23 +328,31 @@ function useFreshEdit<T extends { id: number }>(load: () => Promise<T[]>, gone: 
   const [editing, setEditing] = useState<T | null>(null);
   const [waiting, setWaiting] = useState(0);
   const reading = useRef(false);
+  const open = useRef<T | null>(null); // 现在开着的是哪一个：保存完要看的是这时候的，不是点“保存”那时候的
+  const show = (item: T | null) => { open.current = item; setEditing(item); };
+  // item 存好了，只关它自己的窗口。存得慢时，人可能早关掉它、去改另一个了：那个还没存，不能跟着关，提示里也要写明存好的是谁。
+  const saved = (item: T, name: string) => {
+    const mine = open.current === item;
+    if (mine) show(null);
+    toast(mine ? t("已保存") : t("已保存“{name}”", { name }));
+  };
   const edit = async (id: number) => {
     if (reading.current) return;
     reading.current = true;
     const slow = window.setTimeout(() => setWaiting(id), 250);
     try {
       const item = (await load()).find((x) => x.id === id);
-      if (item) setEditing(item); else toast(gone, "err"); // 别处吊销了；列表已经换成刚读到的
+      if (item) show(item); else toast(gone, "err"); // 别处吊销了；列表已经换成刚读到的
     } catch (e) { toastErr(e); } finally { reading.current = false; window.clearTimeout(slow); setWaiting(0); }
   };
-  return { editing, waiting, edit, close: () => setEditing(null) };
+  return { editing, waiting, edit, saved, close: () => show(null) };
 }
 
 function AppPasswordCard({ me, reload, load }: { me: Me; reload: () => void; load: () => Promise<AppPassword[]> }) {
   const t = useT();
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<{ password: string; item: AppPassword } | null>(null);
-  const { editing, waiting, edit, close } = useFreshEdit(load, t("应用密码不存在"));
+  const { editing, waiting, edit, saved, close } = useFreshEdit(load, t("应用密码不存在"));
   const [deleting, setDeleting] = useState<AppPassword | null>(null);
   const list = me.app_passwords ?? [];
   const dav = location.origin + "/dav/";
@@ -369,7 +377,7 @@ function AppPasswordCard({ me, reload, load }: { me: Me; reload: () => void; loa
         )}
       </div>
       {creating && <AppPasswordDialog onClose={() => setCreating(false)} onCreated={(r) => { setCreating(false); setCreated(r); reload(); }} />}
-      {editing && <AppPasswordDialog item={editing} onClose={close} onSaved={() => { close(); toast(t("已保存")); reload(); }} />}
+      {editing && <AppPasswordDialog item={editing} onClose={close} onSaved={(name) => { saved(editing, name); reload(); }} />}
       {created && (
         <Modal title={t("应用密码已创建")} onClose={() => setCreated(null)} foot={<button className="btn primary" onClick={() => setCreated(null)}>{t("我已保存")}</button>}>
           <div className="note warn"><CircleAlert /><span>{t("密码只显示这一次，关掉后不能再查看。")}</span></div>
@@ -422,7 +430,7 @@ function AccessScope({ id, value, onChange }: { id: string; value: ScopeState; o
 const scopeOf = (item?: { paths: string[] }): ScopeState => (!item ? allScopes : item.paths?.length ? scopeState(item.paths) : { all: false, list: [] });
 
 /** 新建、修改应用密码：给了 item 就是修改它。 */
-function AppPasswordDialog({ item, onClose, onCreated, onSaved }: { item?: AppPassword; onClose: () => void; onCreated?: (r: { password: string; item: AppPassword }) => void; onSaved?: () => void }) {
+function AppPasswordDialog({ item, onClose, onCreated, onSaved }: { item?: AppPassword; onClose: () => void; onCreated?: (r: { password: string; item: AppPassword }) => void; onSaved?: (name: string) => void }) {
   const t = useT();
   const [name, setName] = useState(item?.name ?? "");
   const [scope, setScope] = useState(() => scopeOf(item));
@@ -433,7 +441,7 @@ function AppPasswordDialog({ item, onClose, onCreated, onSaved }: { item?: AppPa
     if (!paths) return;
     setBusy(true);
     try {
-      if (item) { await api.updateAppPassword(item.id, name.trim(), paths, ro); onSaved?.(); }
+      if (item) onSaved?.((await api.updateAppPassword(item.id, name.trim(), paths, ro)).item.name);
       else onCreated?.(await api.createAppPassword(name.trim(), paths, ro));
     } catch (e) { toastErr(e); } finally { setBusy(false); }
   };
@@ -456,7 +464,7 @@ function McpCard({ admin, list, reload, load }: { admin: boolean; list: MCPToken
   const t = useT();
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<{ token: string; item: MCPToken; endpoint: string } | null>(null);
-  const { editing, waiting, edit, close } = useFreshEdit(load, t("API 令牌不存在"));
+  const { editing, waiting, edit, saved, close } = useFreshEdit(load, t("API 令牌不存在"));
   const [deleting, setDeleting] = useState<MCPToken | null>(null);
   const endpoint = location.origin + "/mcp";
   const apiBase = location.origin + "/api/v1";
@@ -491,7 +499,7 @@ function McpCard({ admin, list, reload, load }: { admin: boolean; list: MCPToken
         )}
       </div>
       {creating && <McpTokenDialog admin={admin} onClose={() => setCreating(false)} onCreated={(r) => { setCreating(false); setCreated(r); reload(); }} />}
-      {editing && <McpTokenDialog admin={admin} item={editing} onClose={close} onSaved={() => { close(); toast(t("已保存")); reload(); }} />}
+      {editing && <McpTokenDialog admin={admin} item={editing} onClose={close} onSaved={(name) => { saved(editing, name); reload(); }} />}
       {created && (
         <Modal wide title={t("API 令牌已创建")} onClose={() => setCreated(null)} foot={<button className="btn primary" onClick={() => setCreated(null)}>{t("我已保存")}</button>}>
           <div className="note warn"><CircleAlert /><span>{t("令牌只显示这一次，关掉后不能再查看。")}</span></div>
@@ -522,7 +530,7 @@ function McpCard({ admin, list, reload, load }: { admin: boolean; list: MCPToken
 }
 
 /** 新建、修改 API 令牌：给了 item 就是修改它。 */
-function McpTokenDialog({ admin, item, onClose, onCreated, onSaved }: { admin: boolean; item?: MCPToken; onClose: () => void; onCreated?: (r: { token: string; item: MCPToken; endpoint: string }) => void; onSaved?: () => void }) {
+function McpTokenDialog({ admin, item, onClose, onCreated, onSaved }: { admin: boolean; item?: MCPToken; onClose: () => void; onCreated?: (r: { token: string; item: MCPToken; endpoint: string }) => void; onSaved?: (name: string) => void }) {
   const t = useT();
   const [name, setName] = useState(item?.name ?? "");
   const [scope, setScope] = useState(() => scopeOf(item));
@@ -538,7 +546,7 @@ function McpTokenDialog({ admin, item, onClose, onCreated, onSaved }: { admin: b
     const expires_at = d > 0 ? Math.floor(Date.now() / 1000) + d * 86400 : 0;
     const b = { name: name.trim(), paths, read_only: ro, allow_settings: admin && settings && !ro };
     try {
-      if (item) { await api.updateMCPToken(item.id, days === "keep" ? b : { ...b, expires_at }); onSaved?.(); }
+      if (item) onSaved?.((await api.updateMCPToken(item.id, days === "keep" ? b : { ...b, expires_at })).item.name);
       else onCreated?.(await api.createMCPToken({ ...b, expires_at }));
     } catch (e) { toastErr(e); } finally { setBusy(false); }
   };
