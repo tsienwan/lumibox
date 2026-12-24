@@ -54,6 +54,22 @@ type offlineCP struct {
 	Sent   int    `json:"sent"` // 下完以后已经处理过几个文件：重启后从下一个接着存
 }
 
+// askTool 问下载工具任务怎么样了。它说找不到时隔几秒再问，连着三次都没有才算：工具刚启动时可能还没读完自己的任务列表，
+// 而一旦认定没有了，就要清掉下好的文件。
+func askTool(ctx context.Context, tool offline.Tool, handle string) (offline.Status, error) {
+	for i := 0; ; i++ {
+		st, err := tool.Status(ctx, handle)
+		if !errors.Is(err, offline.ErrNotFound) || i == 2 {
+			return st, err
+		}
+		select {
+		case <-ctx.Done():
+			return st, ctx.Err()
+		case <-time.After(3 * time.Second):
+		}
+	}
+}
+
 func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineTools) error {
 	var p OfflineParams
 	if err := h.Params(&p); err != nil {
@@ -100,7 +116,7 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 	}
 	// 重启以后工具里已经没有它了（内置下载的任务只在内存里）：清掉下了一半的，从头再下。
 	if cp.Handle != "" {
-		if _, err := tool.Status(ctx, cp.Handle); errors.Is(err, offline.ErrNotFound) {
+		if _, err := askTool(ctx, tool, cp.Handle); errors.Is(err, offline.ErrNotFound) {
 			cleanup()
 		}
 	}
@@ -131,7 +147,7 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 	var st offline.Status
 	answered := time.Now()
 	for {
-		st, err = tool.Status(ctx, cp.Handle)
+		st, err = askTool(ctx, tool, cp.Handle)
 		if ctx.Err() != nil {
 			return stopped()
 		}

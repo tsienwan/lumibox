@@ -159,12 +159,12 @@ func TestOfflineSurvivesRestart(t *testing.T) {
 }
 
 // 下载工具重启、更新，或者和 Lumibox 一起刚开机时会有一会儿连不上：过一会儿再问，不能马上算失败。
-// 密码不对等也没用，马上说。
+// 刚启动时也可能还没读完自己的任务列表，说一次“找不到”不能就当成任务没了、把下好的文件清掉。密码不对等也没用，马上说。
 func TestOfflineToolAway(t *testing.T) {
 	for _, c := range []struct {
 		err   error
 		state string
-	}{{errors.New("connection refused"), task.Succeeded}, {offline.ErrAuth, task.Failed}} {
+	}{{errors.New("connection refused"), task.Succeeded}, {offline.ErrNotFound, task.Succeeded}, {offline.ErrAuth, task.Failed}} {
 		e := newEnv(t)
 		tool := &keepTool{files: []string{"影片.mkv"}, states: []offline.State{offline.Done}, fail: c.err}
 		_, tools := offlineDir(t, e, tool)
@@ -173,6 +173,9 @@ func TestOfflineToolAway(t *testing.T) {
 		noErr(t, err)
 		if tk := e.wait(id); tk.State != c.state {
 			t.Fatalf("工具报“%v”以后应该是 %s：%s %s", c.err, c.state, tk.State, tk.Error)
+		}
+		if added, _, _ := tool.counts(); added != 1 {
+			t.Fatalf("工具报“%v”以后不该重新下：加了 %d 次", c.err, added)
 		}
 	}
 }
@@ -217,6 +220,22 @@ func TestOfflineRestartsLost(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(tmp, "task-1")); err == nil {
 		t.Fatal("临时文件没清掉")
+	}
+}
+
+// 重启以后第一次问，工具说找不到、再问又有了：接着用下好的，不能清掉从头再下。
+func TestOfflineResumeNotFoundOnce(t *testing.T) {
+	e := newEnv(t)
+	tool := &keepTool{files: []string{"影片.mkv"}, states: []offline.State{offline.Done}, have: true, fail: offline.ErrNotFound}
+	tmp, tools := offlineDir(t, e, tool)
+	res, err := e.db.Exec(`INSERT INTO tasks(kind, state, creator_id, title, params, checkpoint, created_at) VALUES (?, ?, ?, '', '{"v":1,"url":"https://example.com/x","dst":"/甲"}', '{"tool":"qbittorrent","handle":"1"}', 1)`,
+		transfer.KindOffline, task.Waiting, e.admin.ID)
+	noErr(t, err, os.Mkdir(filepath.Join(tmp, "task-1"), 0o755), os.WriteFile(filepath.Join(tmp, "task-1", "影片.mkv"), []byte("下好的"), 0o644))
+	id, _ := res.LastInsertId()
+	e.xfer.RegisterOffline(e.tasks, 1, tools)
+	tk := e.wait(id)
+	if added, _, _ := tool.counts(); tk.State != task.Succeeded || added != 0 || !slices.Equal(saved(t, e), []string{"影片.mkv"}) {
+		t.Fatalf("应该接着用下好的：%s %s，重新加了 %d 次，存下来的是 %v", tk.State, tk.Error, added, saved(t, e))
 	}
 }
 
