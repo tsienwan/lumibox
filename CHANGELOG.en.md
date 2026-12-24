@@ -4,6 +4,16 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.4.4
+
+### Improved
+
+- Pages no longer draw one thing and then change it once the data arrives. Your favorites are in the sidebar and above the file list from the start instead of pushing everything down a second later; the toolbar keeps its buttons in place when you open another folder; storages, users, permissions, usage and settings appear complete.
+
+### Fixed
+
+- Resetting a password from the command line while someone was renaming or moving a folder in the browser could make either of them fail with "database is locked". They now wait for each other.
+
 ## v0.4.3
 
 ### Security
