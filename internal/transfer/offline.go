@@ -48,6 +48,16 @@ type OfflineTools func(slug string, src offline.Source) (offline.Tool, string, s
 // RegisterOffline 注册离线下载任务。
 func (s *Service) RegisterOffline(m *task.Manager, workers int, tools OfflineTools) {
 	m.Register(KindOffline, workers, func(ctx context.Context, h *task.Handle) error { return s.runOffline(ctx, h, tools) })
+	m.OnDrop(KindOffline, dropKept)
+}
+
+// dropKept 清掉一个任务留着的、没存进网盘的文件：任务没了，就再没有别的办法用到它们，只会一直占着磁盘。
+// 只删计划里记的、确实是这个任务自己的目录，不按设置去推：留下以后临时目录可能换过地方。
+func dropKept(id int64, layout string) {
+	var lay offlineLayout
+	if json.Unmarshal([]byte(layout), &lay) == nil && filepath.IsAbs(lay.Dir) && filepath.Base(lay.Dir) == taskDir(id) {
+		os.RemoveAll(lay.Dir)
+	}
 }
 
 // toolPatience 是下载工具连不上时最多等多久：它可能在重启、更新，或者和 Lumibox 一起刚开机。
@@ -316,7 +326,8 @@ func (r *offlineRun) downloaded(localDir string, files []offline.File) error {
 	for i, f := range files {
 		// 只信任本机的任务目录：工具报告的路径只取相对部分，在任务目录里打开。
 		if rel := path.Clean("/" + strings.ReplaceAll(f.Path, `\`, "/")); rel != "/" {
-			list[i] = placedFile{From: rel[1:], To: rel[1:]}
+			// 建目录时名字首尾的空格会去掉，这里也去掉，不然建的和存的对不上。
+			list[i] = placedFile{From: rel[1:], To: cleanRel(rel)}
 		} else {
 			list[i] = placedFile{From: f.Path}
 		}

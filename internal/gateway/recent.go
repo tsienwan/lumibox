@@ -35,11 +35,15 @@ func (s *Server) added(uid int64, p string, isDir bool) {
 
 // offlineAdded 在离线下载完成后，把下载到的文件（或装着它们的目录）记进提交的人的“最近新增”。
 func (s *Server) offlineAdded(d task.Done) {
-	if d.State != task.Succeeded || d.Kind != transfer.KindOffline || d.Result == "" {
+	if d.State != task.Succeeded || d.Kind != transfer.KindOffline {
 		return
 	}
 	var p transfer.OfflineParams
 	json.Unmarshal(d.Params, &p)
+	if d.Result == "" && p.Place == nil {
+		return
+	}
+	// 按规则放好的电影、剧集没有 Result：记它们自己的文件夹，也就是 Dst。
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if g := path.Join(p.Dst, d.Result); s.Personal.RecentOn(d.CreatorID) {

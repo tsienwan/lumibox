@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -236,4 +237,69 @@ func TestOfflineCancelDropsLayout(t *testing.T) {
 	if tk := e.wait(id); tk.State != task.Succeeded || tk.DoneItems != 2 || !slices.Equal(tree(t, e), want) {
 		t.Fatalf("取消以后重试应该从头来：%s %q %d，存下来的是 %v", tk.State, tk.Error, tk.DoneItems, tree(t, e))
 	}
+}
+
+// 种子里的文件夹名字首尾有空格：建出来的文件夹没有空格，里面的照样存得进去。
+func TestOfflineSpacesInFolder(t *testing.T) {
+	e := newEnv(t)
+	tool := &keepTool{files: []string{" 全集 /第一季 /一.txt", " 全集 /二.txt"}, states: []offline.State{offline.Done}}
+	_, tools := offlineDir(t, e, tool)
+	defer e.reboot(nil, tools)()
+	tk := e.wait(e.offline(transfer.OfflineParams{}))
+	want := []string{"全集/第一季/一.txt", "全集/二.txt"}
+	slices.Sort(want)
+	if tk.State != task.Succeeded || !slices.Equal(tree(t, e), want) {
+		t.Fatalf("%s %q %v，存下来的是 %v", tk.State, tk.Error, tk.Failures, tree(t, e))
+	}
+}
+
+// 没存进去、留着的文件：任务删掉以后没有别的办法再用到，跟着清掉。别的任务的、旁边的不能动。
+func TestOfflineDeleteDropsKept(t *testing.T) {
+	e := newEnv(t)
+	tool := &keepTool{files: []string{"集/一.txt"}, states: []offline.State{offline.Done}}
+	tmp, tools := offlineDir(t, e, tool)
+	quit := e.reboot(nil, tools)
+	noErr(t, os.WriteFile(filepath.Join(e.dir, "a", "集"), nil, 0o644))
+	kept := func(id int64) string { return filepath.Join(tmp, "task-"+strconv.FormatInt(id, 10)) }
+	var ids []int64
+	for range 5 {
+		id := e.offline(transfer.OfflineParams{})
+		if tk := e.wait(id); tk.State != task.Failed || gone(kept(id)) {
+			t.Fatalf("应该留着没存进去的：%s %q", tk.State, tk.Error)
+		}
+		ids = append(ids, id)
+	}
+	other := filepath.Join(tmp, "别人的")
+	noErr(t, os.Mkdir(other, 0o755))
+	left := func(want ...bool) {
+		t.Helper()
+		for i, w := range want {
+			if gone(kept(ids[i])) == w {
+				t.Errorf("第 %d 个任务留着的文件：还在 %v，应该是 %v", i+1, !w, w)
+			}
+		}
+		if gone(other) {
+			t.Error("不是任务的目录不能动")
+		}
+	}
+	noErr(t, e.tasks.Delete(ids[0]))
+	left(false, true, true, true, true)
+
+	// 数据库里记的目录不是这个任务自己的：不动。
+	_, err := e.db.Exec(`UPDATE tasks SET layout = json_set(layout, '$.dir', ?) WHERE id = ?`, other, ids[1])
+	noErr(t, err, e.tasks.Delete(ids[1]))
+	left(false, true, true, true, true)
+
+	quit() // 下面的任务排着队就行，不让它们真的开始
+	// 还在排队就取消。
+	_, err = e.db.Exec(`UPDATE tasks SET state = ? WHERE id = ?`, task.Waiting, ids[2])
+	noErr(t, err, e.tasks.Cancel(ids[2]))
+	left(false, true, false, true, true)
+
+	// 正在排队的不清，别人的不清，清掉的一起清。
+	_, err = e.db.Exec(`UPDATE tasks SET state = ? WHERE id = ?`, task.Waiting, ids[3])
+	noErr(t, err, e.tasks.ClearFinished(e.admin.ID+1))
+	left(false, true, false, true, true)
+	noErr(t, e.tasks.ClearFinished(e.admin.ID))
+	left(false, true, false, true, false)
 }

@@ -319,6 +319,8 @@ func TestOfflinePlaceAPI(t *testing.T) {
 	if want := []string{"影视/群星渡口 (2023)/Season 01/群星渡口 S01E01.mkv", "影视/群星渡口 (2023)/Season 02/群星渡口 S02E03-E04.mkv"}; !slices.Equal(tree(t, g.env), want) {
 		t.Fatalf("存下来的是 %v", tree(t, g.env))
 	}
+	// 电影、剧集记的是它们自己的文件夹，不是“Season 01”，也不会一个都没记。
+	g.wantRecent(admin, " |  | /甲/影视 1 群星渡口 (2023)")
 	// null 和不写一样。
 	if code, out = post("null", magnet); code != 200 {
 		t.Fatalf("place 为 null 时应该照常：%v", out)

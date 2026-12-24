@@ -215,6 +215,7 @@ type Manager struct {
 	limit   map[string]int
 	running map[int64]*running
 	wake    map[string]chan struct{}
+	drops   map[string]func(id int64, layout string)
 	ctx     context.Context
 
 	// OnDone 在运行过的任务结束后调用（在任务自己的协程里）。注册任务之前设置。
@@ -243,6 +244,50 @@ func (m *Manager) Register(kind string, workers int, r Runner) {
 	m.mu.Unlock()
 	go m.loop(kind, ch)
 	m.poke(kind)
+}
+
+// OnDrop 设定某类任务留着的东西怎么清掉：任务被删掉、还在排队就被取消时调用，layout 是它的放置计划（见 Handle.SaveLayout），没有计划的不调用。
+func (m *Manager) OnDrop(kind string, f func(id int64, layout string)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.drops == nil {
+		m.drops = map[string]func(int64, string){}
+	}
+	m.drops[kind] = f
+}
+
+// drop 执行一条带 RETURNING id, kind, layout 的语句，清掉这些任务留着的东西。返回动到了几个任务。
+func (m *Manager) drop(q string, args ...any) (int, error) {
+	type row struct {
+		id           int64
+		kind, layout string
+	}
+	rs, err := m.db.Query(q+` RETURNING id, kind, layout`, args...)
+	if err != nil {
+		return 0, err
+	}
+	defer rs.Close()
+	var list []row
+	for rs.Next() {
+		var x row
+		if err := rs.Scan(&x.id, &x.kind, &x.layout); err != nil {
+			return 0, err
+		}
+		list = append(list, x)
+	}
+	if err := rs.Err(); err != nil {
+		return 0, err
+	}
+	rs.Close()
+	for _, x := range list {
+		m.mu.Lock()
+		f := m.drops[x.kind]
+		m.mu.Unlock()
+		if f != nil && x.layout != "" {
+			f(x.id, x.layout)
+		}
+	}
+	return len(list), nil
 }
 
 // SetWorkers 调整某类任务的并发数，立即生效。
@@ -408,11 +453,11 @@ func (m *Manager) Cancel(id int64) error {
 		r.cancel()
 		return nil
 	}
-	res, err := m.db.Exec(`UPDATE tasks SET state = ?, finished_at = ? WHERE id = ? AND state = ?`, Canceled, time.Now().Unix(), id, Waiting)
+	n, err := m.drop(`UPDATE tasks SET state = ?, finished_at = ? WHERE id = ? AND state = ?`, Canceled, time.Now().Unix(), id, Waiting)
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	if n == 0 {
 		return errors.New("任务已经结束")
 	}
 	return nil
@@ -438,11 +483,11 @@ func (m *Manager) Retry(id int64) error {
 
 // Delete 删除已结束的任务。
 func (m *Manager) Delete(id int64) error {
-	res, err := m.db.Exec(`DELETE FROM tasks WHERE id = ? AND state NOT IN (?, ?)`, id, Waiting, Running)
+	n, err := m.drop(`DELETE FROM tasks WHERE id = ? AND state NOT IN (?, ?)`, id, Waiting, Running)
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	if n == 0 {
 		return errors.New("只能删除已经结束的任务")
 	}
 	return nil
@@ -456,7 +501,7 @@ func (m *Manager) ClearFinished(creator int64) error {
 		q += ` AND creator_id = ?`
 		args = append(args, creator)
 	}
-	_, err := m.db.Exec(q, args...)
+	_, err := m.drop(q, args...)
 	return err
 }
 
