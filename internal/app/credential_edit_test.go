@@ -408,6 +408,41 @@ func credPaths(c *client, kind string) []string {
 	return l[0].Paths
 }
 
+// 目录太长、太多的回 400，不管新建还是修改：存着的不变，操作记录里也不多一条，不然反复改就能把数据库撑大。
+func TestCredentialPathLimits(t *testing.T) {
+	g := newGW(t)
+	g.user("bob", "/甲")
+	bob := g.login("bob")
+	long := strings.Repeat("a", 4096-len("/甲/"))
+	many := make([]string, 21)
+	for i := range many {
+		many[i] = fmt.Sprintf("/目录 %d", i)
+	}
+	for _, kind := range []string{"mcp-tokens", "app-passwords"} {
+		item, _ := must(bob, "POST", "/api/v1/me/"+kind, map[string]any{"name": "一", "paths": []string{"/照片"}})
+		at := credURL(kind, item)
+		var before int
+		g.db.QueryRow(`SELECT COUNT(*) FROM events`).Scan(&before)
+		for what, paths := range map[string][]string{"太长": {"/" + long + "a"}, "太多": many} {
+			body := map[string]any{"name": "二", "paths": paths, "read_only": false}
+			if code, out := bob.do("POST", "/api/v1/me/"+kind, body); code != 400 {
+				t.Errorf("%s 新建时目录%s：%d %v", kind, what, code, out)
+			}
+			if code, out := bob.do("PUT", at, body); code != 400 {
+				t.Errorf("%s 修改时目录%s：%d %v", kind, what, code, out)
+			}
+		}
+		if got := credPaths(bob, kind); fmt.Sprint(got) != "[/照片]" {
+			t.Errorf("%s 没改成时存着的不该变：%v", kind, got)
+		}
+		var after int
+		if g.db.QueryRow(`SELECT COUNT(*) FROM events`).Scan(&after); after != before {
+			t.Errorf("%s 没改成的不该记：%d → %d", kind, before, after)
+		}
+		must(bob, "PUT", at, map[string]any{"name": "一", "paths": []string{"/" + long}, "read_only": false}) // 正好到上限
+	}
+}
+
 // 操作记录里看得出改了什么，没有改动的不记，令牌和密码不出现。
 func TestEditCredentialIsLogged(t *testing.T) {
 	g := newGW(t)

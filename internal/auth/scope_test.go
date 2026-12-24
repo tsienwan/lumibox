@@ -49,6 +49,17 @@ func TestNormalizeScopes(t *testing.T) {
 	if _, err := NormalizeScopes(append(many, "/再多一个")); err == nil {
 		t.Fatal("超过上限应该报错")
 	}
+
+	// 每个目录的长度按字节算，正好到上限的可以；多余的斜杠不占。
+	long := "/" + strings.Repeat("照", (maxScopeLen-1)/3)
+	if got, err := NormalizeScopes([]string{"//" + long + "//"}); err != nil || len(got[0]) != maxScopeLen {
+		t.Fatalf("正好 %d 字节应该可以：%v", maxScopeLen, err)
+	}
+	for _, in := range [][]string{{long + "a"}, {"/a", long + "a"}, {"/", long + "a"}} {
+		if _, err := NormalizeScopes(in); err == nil {
+			t.Fatal("太长的目录应该报错")
+		}
+	}
 }
 
 func TestScopeMatch(t *testing.T) {

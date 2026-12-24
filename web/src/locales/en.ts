@@ -494,6 +494,7 @@ export default {
   "已添加{path}，它包含的{sub}合并进来了。": "Added {path}. {sub}, which is inside it, was merged into it.",
   "最多只能选 {n} 个目录。": "You can choose at most {n} folders.",
   "最多只能限定 20 个目录": "At most 20 folders can be chosen",
+  "目录的路径太长，最长 4096 字节": "The folder path is too long: at most 4096 bytes",
   "移除 {path}": "Remove {path}",
   "能访问你自己能访问的全部目录。": "Can access every folder you can access.",
   "至少要选一个目录": "Choose at least one folder",

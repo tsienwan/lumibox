@@ -13,8 +13,12 @@ import (
 // 去掉重复的、去掉被别的目录包含的（选了 /a 就不必再列 /a/b），再按字典序排好。
 // 包含关系按路径段判断：/photos 不包含 /photos2。根目录包含一切，选了它就只剩它自己。
 
-// MaxScopes 是一个应用密码或 API 令牌最多能限定的目录数。
-const MaxScopes = 20
+// 一个应用密码或 API 令牌最多能限定的目录数（按整理之后算），和每个目录最长多少字节（按全局路径算）。
+// 每次修改都把改之前和改之后的目录写进操作记录，不限制的话，普通用户反复改自己的令牌就能把数据库撑大。
+const (
+	MaxScopes   = 20
+	maxScopeLen = 4096
+)
 
 // ErrNoScope 表示一个目录都没选。
 var ErrNoScope = errors.New("至少要选一个目录")
@@ -24,13 +28,16 @@ func covers(dir, p string) bool {
 	return dir == "/" || p == dir || strings.HasPrefix(p, dir+"/")
 }
 
-// NormalizeScopes 把目录列表整理成规范形式；有不合法的路径、一个都没有或超过 MaxScopes 个时报错。
+// NormalizeScopes 把目录列表整理成规范形式；有不合法或太长的路径、一个都没有或超过 MaxScopes 个时报错。
 func NormalizeScopes(in []string) ([]string, error) {
 	var all []string
 	for _, p := range in {
 		c, err := cleanRoot(p)
 		if err != nil {
 			return nil, err
+		}
+		if len(c) > maxScopeLen {
+			return nil, errors.New("目录的路径太长，最长 4096 字节")
 		}
 		all = append(all, c)
 	}
@@ -53,12 +60,13 @@ func NormalizeScopes(in []string) ([]string, error) {
 				break
 			}
 		}
-		if !dup {
-			out = append(out, p)
+		if dup {
+			continue
 		}
-	}
-	if len(out) > MaxScopes {
-		return nil, errors.New("最多只能限定 20 个目录")
+		if len(out) == MaxScopes { // 放进来的不会再被后面的盖掉，不用接着比
+			return nil, errors.New("最多只能限定 20 个目录")
+		}
+		out = append(out, p)
 	}
 	sort.Strings(out)
 	return out, nil
