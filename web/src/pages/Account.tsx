@@ -545,8 +545,8 @@ function McpTokenDialog({ admin, item, onClose, onCreated, onSaved }: { admin: b
       </div>
       <SwitchRow checked={ro} onChange={setRo} label={t("只读")} hint={t("只能浏览、搜索、读取和下载，不能上传、修改和删除")} />
       {admin && (
-        // 打开“只读”时这一行留在原处、关着不能点：抽走它，窗口里的东西会跟着挪位置
-        <SwitchRow checked={settings && !ro} disabled={ro} onChange={setSettings} label={t("允许修改设置")}
+        // 打开“只读”时这一行留在原处、关着不能点，说明换成原因：抽走它，窗口里的东西会跟着挪位置
+        <SwitchRow checked={settings && !ro} disabled={ro} why={t("只读的令牌不能修改设置，先关掉“只读”。")} onChange={setSettings} label={t("允许修改设置")}
           hint={t("可以读写站点、访客、链接、任务和搜索相关的设置，启用或停用存储，重建索引。不会接触任何凭据。")} />
       )}
     </Modal>

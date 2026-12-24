@@ -639,7 +639,12 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline
 
 /* 开关行、胶囊选择、复制框 */
 .switch-row { display: flex; align-items: center; gap: 12px; cursor: pointer; }
+.switch-row:has(input:disabled) { cursor: not-allowed; }
 .switch-row .switch-label { font-weight: 560; }
+.switch-row.off .switch-label { color: var(--text-3); }
+.switch-hint { display: grid; font-size: 12.5px; }
+.switch-hint > * { grid-area: 1 / 1; }
+.switch-row:not(.off) .why, .switch-row.off .switch-hint > :not(.why) { visibility: hidden; }
 .switch:disabled { opacity: 0.5; cursor: not-allowed; }
 /* 圆角是一行高度的一半：一行时是胶囊，放不下折成两行时是圆角框，不会变成歪的大胶囊 */
 .pills { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 3px; border-radius: 21px; background: var(--btn-glass); box-shadow: var(--rim); align-self: flex-start; }

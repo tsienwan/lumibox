@@ -1540,6 +1540,7 @@ export default {
   "令牌只显示这一次，关掉后不能再查看。": "The token is shown only once. You can't view it again after closing this.",
   "允许修改设置": "Allow changing settings",
   "可以读写站点、访客、链接、任务和搜索相关的设置，启用或停用存储，重建索引。不会接触任何凭据。": "Can read and change site, guest, link, task and search settings, enable or disable storages and rebuild the index. Never touches any credentials.",
+  "只读的令牌不能修改设置，先关掉“只读”。": "A read-only token can't change settings. Turn off Read-only first.",
   "已允许修改设置": "Allowed to change settings",
   "修改应用密码": "Edit app password",
   "修改 API 令牌": "Edit API token",

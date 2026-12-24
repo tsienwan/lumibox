@@ -291,12 +291,19 @@ export function Confirm({ title, children, action, danger, onClose, onConfirm }:
   );
 }
 
-/** 开关行：开关加标题和说明。 */
-export function SwitchRow({ checked, onChange, label, hint, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: ReactNode; hint?: ReactNode; disabled?: boolean }) {
+/**
+ * 开关行：开关加标题和说明。
+ * why 是不能点的原因：disabled 时标题变淡、说明换成它。两句叠在同一格里，占的高度始终是长的那句，换的时候下面的东西不挪位置。
+ * 只是保存时锁一下的不用给 why，免得文字跟着闪。
+ */
+export function SwitchRow({ checked, onChange, label, hint, disabled, why }: { checked: boolean; onChange: (v: boolean) => void; label: ReactNode; hint?: ReactNode; disabled?: boolean; why?: ReactNode }) {
   return (
-    <label className="switch-row">
+    <label className={"switch-row" + (disabled && why ? " off" : "")}>
       <input type="checkbox" className="switch" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
-      <span className="col" style={{ gap: 0 }}><span className="switch-label">{label}</span>{hint && <span className="muted" style={{ fontSize: 12.5 }}>{hint}</span>}</span>
+      <span className="col" style={{ gap: 0 }}>
+        <span className="switch-label">{label}</span>
+        {(hint || why) && <span className="switch-hint muted"><span>{hint}</span>{why && <span className="why">{why}</span>}</span>}
+      </span>
     </label>
   );
 }
