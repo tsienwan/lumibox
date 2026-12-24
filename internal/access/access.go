@@ -457,15 +457,14 @@ func Join(u *auth.User, userPath string) (string, error) {
 	return path.Join(root, path.Clean("/"+raw)), nil
 }
 
-// Strip 把全局路径换回用户看到的路径。
+// Strip 把全局路径换回用户看到的路径。不在用户根目录里的原样返回：根目录是 /甲 时，/甲乙 不是里面的“乙”。
 func Strip(u *auth.User, global string) string {
 	root := path.Clean("/" + u.Root)
-	if root == "/" {
+	switch {
+	case root == "/" || !covers(root, global):
 		return global
-	}
-	rel := strings.TrimPrefix(global, root)
-	if rel == "" {
+	case global == root:
 		return "/"
 	}
-	return rel
+	return global[len(root):]
 }

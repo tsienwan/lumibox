@@ -39,6 +39,15 @@ func TestJoinStrip(t *testing.T) {
 	if Strip(jailed, g) != "/docs/a.txt" || Strip(jailed, "/home/alice") != "/" {
 		t.Fatal("去掉根目录不对")
 	}
+	// 名字开头一样的兄弟目录不在根目录里，不能切成半个名字；根目录的上级也一样，都原样返回。
+	for _, p := range []string{"/home/alice2", "/home/alice2/a.txt", "/home", "/"} {
+		if got := Strip(jailed, p); got != p {
+			t.Errorf("根目录外面的 %s 应该原样返回，得到 %q", p, got)
+		}
+	}
+	if got := Strip(&auth.User{Root: "/"}, "/a/b"); got != "/a/b" {
+		t.Errorf("没有限定根目录时原样返回，得到 %q", got)
+	}
 }
 
 func TestDecide(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -85,6 +86,33 @@ func LeadsTo(scopes []string, p string) []string {
 		}
 	}
 	return out
+}
+
+// ScopesIn 返回限定的目录里真正进得去的部分，也就是用户根目录和限定目录的交集：限定的目录盖住根目录时是整个根目录，
+// 在根目录外面的去掉。根目录由管理员改，凭据里存的目录不跟着变，所以两边对不上是常有的事。
+// 按规范形式给，结果也是规范形式；一个都进不去时返回空列表。
+func ScopesIn(root string, scopes []string) []string {
+	root = path.Clean("/" + root)
+	out := []string{}
+	for _, s := range scopes {
+		s = path.Clean("/" + s)
+		if covers(s, root) {
+			return []string{root}
+		}
+		if covers(root, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// keepScopes 决定修改凭据之后存哪些目录（两边都是规范形式）。交回来的 now 和 old 里进得去的部分一样，就是没有动目录，
+// 原样留着 old：换成 now 的话，根目录改过以后只改个名字，存着的目录也会跟着被改掉。
+func keepScopes(u *User, old, now []string) []string {
+	if slices.Equal(now, ScopesIn(u.Root, old)) {
+		return old
+	}
+	return now
 }
 
 // EncodeScopes 把目录列表写成一行文字：存进数据库、写进签名链接都用它。

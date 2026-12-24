@@ -373,13 +373,12 @@ func scopeOf(u *auth.User, g string) string {
 	if u.Limit == nil {
 		return ""
 	}
-	root := vfs.Clean(u.Root)
-	if auth.InScopes(u.Limit.Paths, root) {
+	if auth.InScopes(u.Limit.Paths, vfs.Clean(u.Root)) {
 		return "" // 限定的目录包住了整个根目录，等于没有限定
 	}
 	in := []string{}
-	for _, p := range u.Limit.Paths {
-		if auth.InScopes([]string{root}, p) && (isPlaylist(g) || auth.InScopes([]string{p}, g)) {
+	for _, p := range auth.ScopesIn(u.Root, u.Limit.Paths) {
+		if isPlaylist(g) || auth.InScopes([]string{p}, g) {
 			in = append(in, access.Strip(u, p))
 		}
 	}

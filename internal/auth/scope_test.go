@@ -75,6 +75,32 @@ func TestScopeMatch(t *testing.T) {
 	}
 }
 
+// 真正进得去的是根目录和限定目录的交集。
+func TestScopesIn(t *testing.T) {
+	for _, c := range []struct {
+		root, scopes, want string // 逗号连接
+	}{
+		{"/", "/", "/"},
+		{"/", "/a,/b/c", "/a,/b/c"},
+		{"/a", "/", "/a"},                    // 限定的目录在根目录上面：整个根目录
+		{"/a/b", "/a,/c", "/a/b"},            //
+		{"/a/b", "/a/b", "/a/b"},             // 正好是根目录
+		{"/a", "/a/b,/a/c/d", "/a/b,/a/c/d"}, // 在根目录里面
+		{"/a", "/a/b,/c", "/a/b"},            // 根目录外面的去掉
+		{"/a", "/ab", ""},                    // 名字开头一样的兄弟目录互不包含，两个方向都是
+		{"/ab", "/a", ""},
+		{"a/", "/a/b", "/a/b"}, // 根目录写法不规范
+	} {
+		got := ScopesIn(c.root, strings.Split(c.scopes, ","))
+		if strings.Join(got, ",") != c.want {
+			t.Errorf("根目录 %s、限定 %s → %q，期望 %q", c.root, c.scopes, got, c.want)
+		}
+	}
+	if got := ScopesIn("/", nil); got == nil || len(got) != 0 {
+		t.Errorf("一个目录都没有时进不去任何地方：%#v", got)
+	}
+}
+
 // 存进数据库的目录列表读出来坏了时，这个凭据直接失效，不会放宽成全部目录。
 func TestScopeCorruptDenies(t *testing.T) {
 	db, _ := store.Open(filepath.Join(t.TempDir(), "t.db"))

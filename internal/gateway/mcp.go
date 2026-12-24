@@ -289,7 +289,11 @@ func (s *Server) mcpPath(c *auth.MCPCredential, p string, act access.Action) (st
 		if act == access.List && len(auth.LeadsTo(c.Paths, g)) > 0 {
 			return g, nil
 		}
-		return "", errors.New("这个 API 令牌只能访问 " + strings.Join(stripAll(c.User, c.Paths), "、"))
+		in := shownScopes(c.User, c.Paths)
+		if len(in) == 0 {
+			return "", errors.New("这个 API 令牌限定的目录都不在你的根目录里，请在网页上修改这个令牌")
+		}
+		return "", errors.New("这个 API 令牌只能访问 " + strings.Join(in, "、"))
 	}
 	if c.ReadOnly && act != access.List && act != access.Read {
 		return "", errors.New("这个 API 令牌是只读的")
@@ -1117,7 +1121,7 @@ func (s *Server) handleMCPTokens(w http.ResponseWriter, _ *http.Request, u *auth
 		return err
 	}
 	for i := range list {
-		list[i].Paths = stripAll(u, list[i].Paths)
+		list[i].Paths = shownScopes(u, list[i].Paths)
 	}
 	return writeJSON(w, list)
 }
@@ -1140,7 +1144,7 @@ func (s *Server) handleMCPTokenCreate(w http.ResponseWriter, r *http.Request, u 
 		return badRequest(err.Error())
 	}
 	note(r).Targets = []string{item.Name}
-	item.Paths = stripAll(u, item.Paths)
+	item.Paths = shownScopes(u, item.Paths)
 	return writeJSON(w, map[string]any{"token": plain, "item": item, "endpoint": s.mcpBase(r) + "/mcp"})
 }
 
@@ -1157,7 +1161,7 @@ func (s *Server) handleMCPTokenUpdate(w http.ResponseWriter, r *http.Request, u 
 		return err
 	}
 	in.AllowSettings = in.AllowSettings && u.IsAdmin() // 和新建一样，设置类工具只对管理员有意义
-	old, now, err := s.Auth.UpdateMCPToken(u.ID, id, in)
+	old, now, err := s.Auth.UpdateMCPToken(u, id, in)
 	if errors.Is(err, auth.ErrNoMCPToken) {
 		return err
 	}
@@ -1166,7 +1170,7 @@ func (s *Server) handleMCPTokenUpdate(w http.ResponseWriter, r *http.Request, u 
 	}
 	noteCredential(r, credential{old.Name, old.Paths, old.ReadOnly, old.AllowSettings, old.ExpiresAt},
 		credential{now.Name, now.Paths, now.ReadOnly, now.AllowSettings, now.ExpiresAt})
-	now.Paths = stripAll(u, now.Paths)
+	now.Paths = shownScopes(u, now.Paths)
 	return writeJSON(w, map[string]any{"item": now})
 }
 

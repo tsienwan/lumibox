@@ -162,7 +162,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, u *auth.User) 
 	pks, _ := s.Auth.ListPasskeys(u.ID)
 	apps, _ := s.Auth.ListAppPasswords(u.ID)
 	for i := range apps {
-		apps[i].Paths = stripAll(u, apps[i].Paths)
+		apps[i].Paths = shownScopes(u, apps[i].Paths)
 	}
 	providers := []map[string]string{}
 	for _, p := range s.Settings.OIDC().Providers {
@@ -339,7 +339,7 @@ func (s *Server) handleAppPasswordCreate(w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		return badRequest(err.Error())
 	}
-	item.Paths = stripAll(u, item.Paths)
+	item.Paths = shownScopes(u, item.Paths)
 	note(r).Targets = []string{item.Name}
 	return writeJSON(w, map[string]any{"password": plain, "item": item})
 }
@@ -361,7 +361,7 @@ func (s *Server) handleAppPasswordUpdate(w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		return err
 	}
-	old, now, err := s.Auth.UpdateAppPassword(u.ID, id, in.Name, g, in.ReadOnly)
+	old, now, err := s.Auth.UpdateAppPassword(u, id, in.Name, g, in.ReadOnly)
 	if errors.Is(err, auth.ErrNoAppPassword) {
 		return err
 	}
@@ -369,7 +369,7 @@ func (s *Server) handleAppPasswordUpdate(w http.ResponseWriter, r *http.Request,
 		return badRequest(err.Error())
 	}
 	noteCredential(r, credential{name: old.Name, paths: old.Paths, readOnly: old.ReadOnly}, credential{name: now.Name, paths: now.Paths, readOnly: now.ReadOnly})
-	now.Paths = stripAll(u, now.Paths)
+	now.Paths = shownScopes(u, now.Paths)
 	return writeJSON(w, map[string]any{"item": now})
 }
 

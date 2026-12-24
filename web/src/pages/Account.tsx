@@ -383,9 +383,9 @@ function CredentialRow({ name, tags, meta, onEdit, onRevoke }: { name: string; t
   );
 }
 
-/** 列表里显示限定的目录：多了只列前两个，剩下的报个数。 */
+/** 列表里显示限定的目录：多了只列前两个，剩下的报个数。一个都没有是管理员改过根目录，原来限定的都不在里面了。 */
 function fmtScopes(paths: string[] | null | undefined): string {
-  if (!paths?.length) return "—";
+  if (!paths?.length) return t("没有能访问的目录");
   return paths.length <= 2 ? paths.join(", ") : t("{a} 等 {n} 个目录", { a: paths.slice(0, 2).join(", "), n: paths.length });
 }
 
@@ -396,7 +396,7 @@ function AccessScope({ id, value, onChange }: { id: string; value: ScopeState; o
     allHint={t("能访问你自己能访问的全部目录。")} someHint={t("还没有选目录，至少选一个。")} rootWhy={t("要能访问全部目录，请选上面的“全部目录”。")} />;
 }
 
-/** 修改时一开始选着的目录。一个都没有是存的内容坏了（这个凭据已经用不了），要重新选，不能当成全部目录。 */
+/** 修改时一开始选着的目录。一个都没有时（原来限定的都不在现在的根目录里，或者存的内容坏了）这个凭据已经用不了，要重新选，不能当成全部目录。 */
 const scopeOf = (item?: { paths: string[] }): ScopeState => (!item ? allScopes : item.paths?.length ? scopeState(item.paths) : { all: false, list: [] });
 
 /** 新建、修改应用密码：给了 item 就是修改它。 */

@@ -17,7 +17,7 @@ func (s *Server) handleTokenInfo(w http.ResponseWriter, _ *http.Request, u *auth
 	}
 	return writeJSON(w, map[string]any{
 		"user":      map[string]any{"id": u.ID, "name": u.Name, "role": u.Role},
-		"paths":     stripAll(u, u.Limit.Paths),
+		"paths":     shownScopes(u, u.Limit.Paths),
 		"read_only": u.Limit.ReadOnly,
 	})
 }
@@ -94,11 +94,12 @@ func noteCredential(r *http.Request, old, now credential) {
 	e.Targets, e.Detail, e.Skip = []string{old.name}, string(b), c == credentialChange{}
 }
 
-// stripAll 把一组全局路径换回用户看到的路径。
-func stripAll(u *auth.User, gs []string) []string {
-	out := make([]string, 0, len(gs))
-	for _, g := range gs {
-		out = append(out, access.Strip(u, g))
+// shownScopes 把应用密码、API 令牌限定的目录换成用户看到的路径，只有他进得去的部分（见 auth.ScopesIn）：
+// 盖住整个根目录的显示成 /，在根目录外面的不列。修改时原样交回来，存着的目录就不变。
+func shownScopes(u *auth.User, scopes []string) []string {
+	out := auth.ScopesIn(u.Root, scopes)
+	for i, g := range out {
+		out[i] = access.Strip(u, g)
 	}
 	return out
 }

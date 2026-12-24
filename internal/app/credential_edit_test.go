@@ -10,6 +10,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tsienwan/lumibox/internal/access"
+	"github.com/tsienwan/lumibox/internal/auth"
 )
 
 // bearer 用一个 API 令牌发请求，返回状态码和内容。
@@ -241,6 +244,128 @@ func TestEditAppPassword(t *testing.T) {
 	if dav("PROPFIND", "/乙")/100 != 4 {
 		t.Fatal("没验证身份时不能放宽")
 	}
+}
+
+// 管理员改过用户的根目录以后，凭据里存的目录和根目录对不上了：显示的是真正进得去的部分，
+// 照着显示的交回来、只改名字，存着的目录和能打开的地方都不变。应用密码和 API 令牌一样。
+func TestEditCredentialAfterRootChange(t *testing.T) {
+	g := newGW(t)
+	g.rule("/甲", "allow", access.List, access.Read, access.Write, access.WebDAV)
+	for _, d := range [][2]string{{"/甲", "小王"}, {"/甲", "小王二"}, {"/甲/小王", "照片"}, {"/甲/小王", "文档"}, {"/甲/小王二", "照片"}} {
+		g.fs.Mkdir(g.ctx, d[0], d[1])
+	}
+	for n, c := range []struct {
+		name       string
+		root       string // 建凭据时的根目录
+		paths      []string
+		now        string // 之后改成的根目录
+		stored     string // 存着的（全局路径），只改名字时不变
+		shown      string // 改过根目录以后列表和窗口里显示的
+		open, shut []string
+	}{
+		{"根目录改小，原来是全部目录", "/甲", []string{"/"}, "/甲/小王", "[/甲]", "[/]", []string{"/", "/照片", "/文档"}, nil},
+		{"根目录改小，还在里面", "/甲", []string{"/小王/照片"}, "/甲/小王", "[/甲/小王/照片]", "[/照片]", []string{"/照片"}, []string{"/文档"}},
+		{"根目录改小，一部分在外面", "/甲", []string{"/小王/照片", "/小王二"}, "/甲/小王", "[/甲/小王/照片 /甲/小王二]", "[/照片]", []string{"/照片"}, []string{"/文档"}},
+		{"根目录改大", "/甲/小王", []string{"/"}, "/甲", "[/甲/小王]", "[/小王]", []string{"/小王", "/小王/照片"}, []string{"/小王二", "/小王二/照片"}},
+		{"换成名字更短的兄弟目录", "/甲/小王二", []string{"/", "/照片"}, "/甲/小王", "[/甲/小王二]", "[]", nil, []string{"/", "/照片", "/文档"}},
+	} {
+		for _, kind := range []string{"mcp-tokens", "app-passwords"} {
+			t.Run(c.name+"/"+kind, func(t *testing.T) {
+				who := fmt.Sprint("u", n, kind[:3])
+				u := g.user(who, c.root)
+				item, out := must(g.login(who), "POST", "/api/v1/me/"+kind, map[string]any{"name": "旧名字", "paths": c.paths})
+				u, err := g.auth.SaveUser(g.admin, u.ID, auth.UserInput{Name: who, Role: auth.RoleUser, Root: c.now})
+				if err != nil {
+					t.Fatal(err)
+				}
+				bob, at := g.login(who), credURL(kind, item)
+				opens := func(p string) bool {
+					t.Helper()
+					if tok, ok := out["token"].(string); ok {
+						code, _ := g.bearer(tok, "GET", "/api/v1/fs/list?path="+url.QueryEscape(p), "")
+						return code == 200
+					}
+					req, _ := http.NewRequest("PROPFIND", g.ts.URL+"/dav"+escaped(p), nil)
+					req.SetBasicAuth(who, out["password"].(string))
+					req.Header.Set("Depth", "1")
+					resp, err := http.DefaultClient.Do(req)
+					if err != nil {
+						t.Fatal(err)
+					}
+					resp.Body.Close()
+					return resp.StatusCode == 207
+				}
+				check := func(when, name, stored, shown string, open, shut []string) {
+					t.Helper()
+					gotName, got := "", []string{}
+					if kind == "mcp-tokens" {
+						l, _ := g.auth.ListMCPTokens(u.ID)
+						gotName, got = l[0].Name, l[0].Paths
+					} else {
+						l, _ := g.auth.ListAppPasswords(u.ID)
+						gotName, got = l[0].Name, l[0].Paths
+					}
+					if gotName != name || fmt.Sprint(got) != stored {
+						t.Errorf("%s：存着的是 %s %v，应为 %s %s", when, gotName, got, name, stored)
+					}
+					if p := fmt.Sprint(credPaths(bob, kind)); p != shown {
+						t.Errorf("%s：显示的是 %s，应为 %s", when, p, shown)
+					}
+					for _, p := range open {
+						if !opens(p) {
+							t.Errorf("%s：应该能打开 %s", when, p)
+						}
+					}
+					for _, p := range shut {
+						if opens(p) {
+							t.Errorf("%s：不该能打开 %s", when, p)
+						}
+					}
+				}
+				check("改了根目录", "旧名字", c.stored, c.shown, c.open, c.shut)
+				rename := map[string]any{"name": "新名字", "paths": credPaths(bob, kind), "read_only": false}
+				if c.shown == "[]" { // 一个都进不去：要重新选目录，不能当成全部目录
+					if code, out := bob.do("PUT", at, rename); code != 400 {
+						t.Fatalf("没有目录应该被拒绝：%d %v", code, out)
+					}
+					check("没改成", "旧名字", c.stored, c.shown, c.open, c.shut)
+				} else {
+					now, _ := must(bob, "PUT", at, rename)
+					if fmt.Sprint(now["paths"]) != c.shown {
+						t.Errorf("改完返回的是 %v，应为 %s", now["paths"], c.shown)
+					}
+					check("只改了名字", "新名字", c.stored, c.shown, c.open, c.shut)
+				}
+				// 真的换了目录：只按新选的存，原来进不去的不留着。
+				pick := "/文档"
+				if c.now == "/甲" {
+					pick = "/小王二"
+				}
+				must(bob, "PUT", at, map[string]any{"name": "换目录", "paths": []string{pick}, "read_only": false})
+				check("换了目录", "换目录", "["+c.now+pick+"]", "["+pick+"]", []string{pick}, []string{"/照片", "/小王/照片"})
+			})
+		}
+	}
+}
+
+// credPaths 是列表里第一个应用密码、API 令牌显示的目录。
+func credPaths(c *client, kind string) []string {
+	c.t.Helper()
+	p := "/api/v1/me"
+	if kind == "mcp-tokens" {
+		p += "/mcp-tokens"
+	}
+	_, out := c.do("GET", p, nil)
+	var l []struct{ Paths []string }
+	raw, _ := out["_raw"].(string)
+	if kind != "mcp-tokens" {
+		b, _ := json.Marshal(out["app_passwords"])
+		raw = string(b)
+	}
+	if err := json.Unmarshal([]byte(raw), &l); err != nil || len(l) == 0 || l[0].Paths == nil {
+		c.t.Fatalf("列不出来：%v %s", err, raw)
+	}
+	return l[0].Paths
 }
 
 // 操作记录里看得出改了什么，没有改动的不记，令牌和密码不出现。

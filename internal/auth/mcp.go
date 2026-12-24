@@ -113,9 +113,10 @@ func (s *Service) ListMCPTokens(uid int64) ([]MCPToken, error) {
 	return out, nil
 }
 
-// UpdateMCPToken 改 uid 自己的一个 MCP 令牌，返回改之前和改之后的样子。令牌本身不变；每个请求都重新查库，所以马上生效。
-func (s *Service) UpdateMCPToken(uid, id int64, in MCPTokenUpdate) (old, now MCPToken, err error) {
-	list, err := s.ListMCPTokens(uid)
+// UpdateMCPToken 改 u 自己的一个 MCP 令牌，返回改之前和改之后的样子。令牌本身不变；每个请求都重新查库，所以马上生效。
+// 没有动目录时，存着的目录原样留着（见 keepScopes）。
+func (s *Service) UpdateMCPToken(u *User, id int64, in MCPTokenUpdate) (old, now MCPToken, err error) {
+	list, err := s.ListMCPTokens(u.ID)
 	if err != nil {
 		return old, now, err
 	}
@@ -131,9 +132,10 @@ func (s *Service) UpdateMCPToken(uid, id int64, in MCPTokenUpdate) (old, now MCP
 	if now.Name, now.Paths, err = checkMCPToken(in.Name, in.Paths, exp); err != nil {
 		return old, now, err
 	}
+	now.Paths = keepScopes(u, old.Paths, now.Paths)
 	now.ReadOnly, now.AllowSettings = in.ReadOnly, in.AllowSettings && !in.ReadOnly
 	res, err := s.db.Exec(`UPDATE mcp_tokens SET name = ?, read_only = ?, paths = ?, allow_settings = ?, expires_at = ? WHERE id = ? AND user_id = ?`,
-		now.Name, b2i(now.ReadOnly), EncodeScopes(now.Paths), b2i(now.AllowSettings), now.ExpiresAt, id, uid)
+		now.Name, b2i(now.ReadOnly), EncodeScopes(now.Paths), b2i(now.AllowSettings), now.ExpiresAt, id, u.ID)
 	if err != nil {
 		return old, now, err
 	}

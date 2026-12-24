@@ -350,9 +350,10 @@ func (s *Service) ListAppPasswords(uid int64) ([]AppPassword, error) {
 	return out, nil
 }
 
-// UpdateAppPassword 改 uid 自己的一个应用密码，返回改之前和改之后的样子。密码本身不变；每个请求都重新查库，所以马上生效。
-func (s *Service) UpdateAppPassword(uid, id int64, name string, paths []string, readOnly bool) (old, now AppPassword, err error) {
-	list, err := s.ListAppPasswords(uid)
+// UpdateAppPassword 改 u 自己的一个应用密码，返回改之前和改之后的样子。密码本身不变；每个请求都重新查库，所以马上生效。
+// 没有动目录时，存着的目录原样留着（见 keepScopes）。
+func (s *Service) UpdateAppPassword(u *User, id int64, name string, paths []string, readOnly bool) (old, now AppPassword, err error) {
+	list, err := s.ListAppPasswords(u.ID)
 	if err != nil {
 		return old, now, err
 	}
@@ -364,9 +365,9 @@ func (s *Service) UpdateAppPassword(uid, id int64, name string, paths []string, 
 	if now.Name, now.Paths, err = checkCredential(name, paths); err != nil {
 		return old, now, err
 	}
-	now.ReadOnly = readOnly
+	now.Paths, now.ReadOnly = keepScopes(u, old.Paths, now.Paths), readOnly
 	res, err := s.db.Exec(`UPDATE app_passwords SET name = ?, read_only = ?, paths = ? WHERE id = ? AND user_id = ?`,
-		now.Name, b2i(readOnly), EncodeScopes(now.Paths), id, uid)
+		now.Name, b2i(readOnly), EncodeScopes(now.Paths), id, u.ID)
 	if err != nil {
 		return old, now, err
 	}
