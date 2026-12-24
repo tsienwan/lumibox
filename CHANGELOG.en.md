@@ -4,6 +4,19 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.4.5
+
+### Fixed
+
+- When an upload that replaces a file is interrupted or canceled halfway, the original file is no longer lost or cut short. If the connection dropped during a WebDAV upload, the half that had arrived could be taken for the whole file and replace the original. Copying a file over WebDAV no longer leaves an incomplete copy either if reading the source stops halfway.
+- Canceling at the last moment while replacing a file on FTP, SMB or WebDAV storage no longer loses both the old and the new copy. If an FTP server (or some SFTP servers) deletes the old file but then refuses to rename the new one, the new content stays in the same folder and the error tells you its name.
+- When you replace a file on Quark Drive and the service doesn't confirm whether the old file was deleted, the newly uploaded copy is now kept. Before, both copies could be lost.
+- Replacing a file on SMB now happens in one step instead of deleting the old file first. If it can't be replaced, the old file is still there.
+- Canceling a write to WebDAV, FTP or SMB storage no longer leaves a temporary file in the folder.
+- If a file has already been replaced when you cancel, this is no longer reported as a failure.
+- An FTP server that disconnects during sign-in can no longer make Lumibox quit.
+- Error messages that contain a colon no longer show Chinese text in the English interface.
+
 ## v0.4.4
 
 ### Improved
