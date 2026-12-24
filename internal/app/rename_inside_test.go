@@ -351,3 +351,46 @@ func TestHalfDoneRenameStaysLocked(t *testing.T) {
 	g.wantLocked("bob", "/桶/新", "opensesame")
 	g.wantLocked("bob", "/桶/旧", "opensesame")
 }
+
+// 漫画：作品的文件夹、里面一话一个的图片文件夹、分卷的文件一起改名，图片和封面都不动。名字里有点的文件夹不当成有扩展名。
+// 对象存储上每个文件仍然只复制一次。只改里面的文件夹、作品的文件夹不变，也行。
+func TestRenameComicFolder(t *testing.T) {
+	g := newGW(t)
+	srv := bucket(g.env)
+	admin := g.login("admin")
+	for _, root := range []string{"/甲", "/桶"} {
+		g.dirs(root+"/漫游", root+"/漫游/漫游 Ch.001", root+"/漫游/漫游 Ch.007.5", root+"/漫游/番外")
+		for _, p := range []string{"漫游 Ch.001/001.jpg", "漫游 Ch.001/002.jpg", "漫游 Ch.007.5/001.jpg", "番外/001.jpg", "漫游 Vol.01.cbz", "poster.jpg"} {
+			g.put(root+"/漫游/"+strings.TrimSuffix(path.Dir(p), "."), path.Base(p), p)
+		}
+		before := srv.Calls("CopyObject")
+		tk := g.batch(admin, root, m{"from": "漫游", "to": "星港漫游 (林某)", "inside": []m{
+			inner("漫游 Ch.001", "星港漫游 Ch.001"), inner("漫游 Ch.007.5", "星港漫游 Ch.007.5"), inner("漫游 Vol.01.cbz", "星港漫游 Vol.01.cbz"),
+		}})
+		if tk.State != task.Succeeded {
+			t.Fatalf("%s：没改成：%+v", root, tk)
+		}
+		dir := root + "/星港漫游 (林某)"
+		for now, was := range map[string]string{"星港漫游 Ch.001/001.jpg": "漫游 Ch.001/001.jpg", "星港漫游 Ch.001/002.jpg": "漫游 Ch.001/002.jpg", "星港漫游 Ch.007.5/001.jpg": "漫游 Ch.007.5/001.jpg",
+			"番外/001.jpg": "番外/001.jpg", "星港漫游 Vol.01.cbz": "漫游 Vol.01.cbz", "poster.jpg": "poster.jpg"} {
+			if got := g.read(dir + "/" + now); got != was {
+				t.Errorf("%s：%s 的内容是 %q", root, now, got)
+			}
+		}
+		if n := strings.Count(g.tree(dir), "|") + 1; n != 9 || g.exists(root+"/漫游") {
+			t.Fatalf("%s：应该是 6 个文件、3 个文件夹，旧的不在了：%s", root, g.tree(root))
+		}
+		if n := srv.Calls("CopyObject") - before; root == "/桶" && n != 6 {
+			t.Fatalf("6 个文件应该只复制 6 次，实际 %d 次", n)
+		}
+
+		before = srv.Calls("CopyObject")
+		tk = g.batch(admin, root, m{"from": "星港漫游 (林某)", "to": "星港漫游 (林某)", "inside": []m{inner("番外", "星港漫游 Ch.008")}})
+		if tk.State != task.Succeeded || g.read(dir+"/星港漫游 Ch.008/001.jpg") != "番外/001.jpg" || g.exists(dir+"/番外") || !g.exists(dir+"/poster.jpg") {
+			t.Fatalf("%s：只改里面的一个文件夹没改成：%+v %s", root, tk, g.tree(dir))
+		}
+		if n := srv.Calls("CopyObject") - before; root == "/桶" && n != 1 {
+			t.Fatalf("只改一个文件夹，别的不该复制：复制了 %d 次", n)
+		}
+	}
+}
