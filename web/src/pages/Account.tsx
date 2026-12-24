@@ -1,7 +1,7 @@
 // 设置页的个人分区：头像、密码、两步验证、Passkey、登录设备、应用密码（WebDAV）、API 令牌（MCP 和 HTTP 接口）、单点登录绑定、语言和主题。
 import { Select } from "../components/Select";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Camera, CircleAlert, Download, ExternalLink, Fingerprint, History, ImageUp, KeyRound, Laptop, Link2, LogOut, Plus, ShieldCheck, ShieldOff, Smartphone, Trash2, Unlink, UserRound } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Bot, Camera, CircleAlert, Download, ExternalLink, Fingerprint, History, ImageUp, KeyRound, Laptop, Link2, LogOut, Pencil, Plus, ShieldCheck, ShieldOff, Smartphone, Trash2, Unlink, UserRound } from "lucide-react";
 import { api, saveBlob, type AppPassword, type MCPToken, type Me, type SessionItem, type User } from "../api";
 import { QR } from "../components/QR";
 import { languages, langMode, setLang, t, useT, type LangMode } from "../i18n";
@@ -9,7 +9,7 @@ import { setTheme, useTheme, type ThemeMode } from "../theme";
 import { createCredential, passkeySupported } from "../webauthn";
 import { Avatar, Confirm, CopyField, Empty, Modal, SwitchRow, copyText, fmtUnix, toast, toastErr } from "../components/ui";
 import { ScopeField } from "../components/ScopeField";
-import { allScopes, maxScopes, scopePaths, type ScopeState } from "../scopes";
+import { allScopes, maxScopes, scopePaths, scopeState, type ScopeState } from "../scopes";
 import { loginErrorText } from "./Login";
 
 /** 设置页里属于个人的分区。 */
@@ -322,6 +322,7 @@ function AppPasswordCard({ me, reload }: { me: Me; reload: () => void }) {
   const t = useT();
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<{ password: string; item: AppPassword } | null>(null);
+  const [editing, setEditing] = useState<AppPassword | null>(null);
   const [deleting, setDeleting] = useState<AppPassword | null>(null);
   const list = me.app_passwords ?? [];
   const dav = location.origin + "/dav/";
@@ -332,26 +333,21 @@ function AppPasswordCard({ me, reload }: { me: Me; reload: () => void }) {
         <button className="btn sm" onClick={() => setCreating(true)}><Plus />{t("新建")}</button>
       </div>
       <div className="card-body col" style={{ gap: 12 }}>
-        <p className="dim">{t("WebDAV 客户端、挂载工具用应用密码登录，用户名是你的登录名。每个应用单独一个，可以限定目录和只读，随时吊销。登录密码不能用于 WebDAV。")}</p>
+        <p className="dim">{t("WebDAV 客户端、挂载工具用应用密码登录，用户名是你的登录名。每个应用单独一个，可以限定目录和只读，随时修改或吊销。登录密码不能用于 WebDAV。")}</p>
         {plainConn() && <div className="note warn"><CircleAlert /><span>{t("现在是明文 HTTP 连接。为了不让应用密码和文件内容在路上被人截获或篡改，WebDAV 只能通过 HTTPS 使用（本机直连除外），明文连接上的请求会被拒绝。请先给 Lumibox 配好 HTTPS，再用 https 地址。")}</span></div>}
         <div className="field"><span className="label">{t("WebDAV 地址")}</span><CopyField value={dav} label={t("WebDAV 地址")} /></div>
         {list.length > 0 && (
           <ul className="kv-list" role="list">
             {list.map((p) => (
-              <li key={p.id}>
-                <div className="col grow" style={{ gap: 0, minWidth: 0 }}>
-                  <span className="row" style={{ gap: 8 }}><b className="ellipsis">{p.name}</b>{p.read_only && <span className="badge plain">{t("只读")}</span>}</span>
-                  <span className="muted" style={{ fontSize: 12.5 }}>
-                    <span className="mono">{p.prefix}…</span> · {fmtScopes(p.paths)} · {t("最近使用 {b}", { b: fmtUnix(p.last_used) })}
-                  </span>
-                </div>
-                <button className="icon-btn sm" onClick={() => setDeleting(p)} aria-label={t("吊销 {name}", { name: p.name })} title={t("吊销")}><Trash2 /></button>
-              </li>
+              <CredentialRow key={p.id} name={p.name} onEdit={() => setEditing(p)} onRevoke={() => setDeleting(p)}
+                tags={p.read_only && <span className="badge plain">{t("只读")}</span>}
+                meta={[<span className="mono">{p.prefix}…</span>, fmtScopes(p.paths), t("最近使用 {b}", { b: fmtUnix(p.last_used) })]} />
             ))}
           </ul>
         )}
       </div>
-      {creating && <NewAppPassword onClose={() => setCreating(false)} onCreated={(r) => { setCreating(false); setCreated(r); reload(); }} />}
+      {creating && <AppPasswordDialog onClose={() => setCreating(false)} onCreated={(r) => { setCreating(false); setCreated(r); reload(); }} />}
+      {editing && <AppPasswordDialog item={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); toast(t("已保存")); reload(); }} />}
       {created && (
         <Modal title={t("应用密码已创建")} onClose={() => setCreated(null)} foot={<button className="btn primary" onClick={() => setCreated(null)}>{t("我已保存")}</button>}>
           <div className="note warn"><CircleAlert /><span>{t("密码只显示这一次，关掉后不能再查看。")}</span></div>
@@ -370,6 +366,23 @@ function AppPasswordCard({ me, reload }: { me: Me; reload: () => void }) {
   );
 }
 
+/** 应用密码、API 令牌列表里的一行。名字长、标签多时往下换行，不截断；meta 里的每一段整段换行，日期不从中间断开。 */
+function CredentialRow({ name, tags, meta, onEdit, onRevoke }: { name: string; tags: ReactNode; meta: ReactNode[]; onEdit: () => void; onRevoke: () => void }) {
+  const t = useT();
+  return (
+    <li>
+      <div className="cred grow">
+        <span className="cred-name"><b>{name}</b>{tags}</span>
+        <span className="cred-meta muted">{meta.map((m, i) => <span key={i}>{m}</span>)}</span>
+      </div>
+      <span className="rows-acts">
+        <button className="icon-btn sm" onClick={onEdit} aria-label={t("修改 {name}", { name })} title={t("修改")}><Pencil /></button>
+        <button className="icon-btn sm" onClick={onRevoke} aria-label={t("吊销 {name}", { name })} title={t("吊销")}><Trash2 /></button>
+      </span>
+    </li>
+  );
+}
+
 /** 列表里显示限定的目录：多了只列前两个，剩下的报个数。 */
 function fmtScopes(paths: string[] | null | undefined): string {
   if (!paths?.length) return "—";
@@ -383,25 +396,33 @@ function AccessScope({ id, value, onChange }: { id: string; value: ScopeState; o
     allHint={t("能访问你自己能访问的全部目录。")} someHint={t("还没有选目录，至少选一个。")} rootWhy={t("要能访问全部目录，请选上面的“全部目录”。")} />;
 }
 
-function NewAppPassword({ onClose, onCreated }: { onClose: () => void; onCreated: (r: { password: string; item: AppPassword }) => void }) {
+/** 修改时一开始选着的目录。一个都没有是存的内容坏了（这个凭据已经用不了），要重新选，不能当成全部目录。 */
+const scopeOf = (item?: { paths: string[] }): ScopeState => (!item ? allScopes : item.paths?.length ? scopeState(item.paths) : { all: false, list: [] });
+
+/** 新建、修改应用密码：给了 item 就是修改它。 */
+function AppPasswordDialog({ item, onClose, onCreated, onSaved }: { item?: AppPassword; onClose: () => void; onCreated?: (r: { password: string; item: AppPassword }) => void; onSaved?: () => void }) {
   const t = useT();
-  const [name, setName] = useState("");
-  const [scope, setScope] = useState(allScopes);
-  const [ro, setRo] = useState(false);
+  const [name, setName] = useState(item?.name ?? "");
+  const [scope, setScope] = useState(() => scopeOf(item));
+  const [ro, setRo] = useState(item?.read_only ?? false);
   const [busy, setBusy] = useState(false);
   const paths = scopePaths(scope);
   const submit = async () => {
     if (!paths) return;
     setBusy(true);
-    try { onCreated(await api.createAppPassword(name.trim(), paths, ro)); } catch (e) { toastErr(e); } finally { setBusy(false); }
+    try {
+      if (item) { await api.updateAppPassword(item.id, name.trim(), paths, ro); onSaved?.(); }
+      else onCreated?.(await api.createAppPassword(name.trim(), paths, ro));
+    } catch (e) { toastErr(e); } finally { setBusy(false); }
   };
   return (
-    <Modal title={t("新建应用密码")} onClose={onClose} foot={<>
-      <button className="btn primary" disabled={busy || !name.trim() || !paths} onClick={submit}>{t("创建")}</button>
+    <Modal title={item ? t("修改应用密码") : t("新建应用密码")} onClose={onClose} foot={<>
+      <button className="btn primary" disabled={busy || !name.trim() || !paths} onClick={submit}>{item ? t("保存") : t("创建")}</button>
     </>}>
+      {item && <p className="dim">{t("保存后马上生效。密码本身不变，用着它的应用不用重新填。")}</p>}
       <div className="field">
         <label htmlFor="ap-n">{t("名称")}</label>
-        <input id="ap-n" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={t("例如：手机上的文件管理器")} maxLength={60} autoFocus />
+        <input id="ap-n" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={t("例如：手机上的文件管理器")} maxLength={40} autoFocus />
       </div>
       <AccessScope id="ap-p" value={scope} onChange={setScope} />
       <SwitchRow checked={ro} onChange={setRo} label={t("只读")} hint={t("只能浏览和下载，不能上传、修改和删除")} />
@@ -413,6 +434,7 @@ function McpCard({ admin, list, reload }: { admin: boolean; list: MCPToken[]; re
   const t = useT();
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<{ token: string; item: MCPToken; endpoint: string } | null>(null);
+  const [editing, setEditing] = useState<MCPToken | null>(null);
   const [deleting, setDeleting] = useState<MCPToken | null>(null);
   const endpoint = location.origin + "/mcp";
   const apiBase = location.origin + "/api/v1";
@@ -429,32 +451,25 @@ function McpCard({ admin, list, reload }: { admin: boolean; list: MCPToken[]; re
         <button className="btn sm" onClick={() => setCreating(true)}><Plus />{t("新建")}</button>
       </div>
       <div className="card-body col" style={{ gap: 12 }}>
-        <p className="dim">{t("让 AI 客户端（MCP）、脚本和其他应用浏览、搜索、上传下载和整理你的文件。每个应用单独一个令牌，可以限定目录、只读和有效期，随时吊销；权限不会超过你自己的。账号、密码和安全设置只能在网页上改，令牌改不了。")}</p>
+        <p className="dim">{t("让 AI 客户端（MCP）、脚本和其他应用浏览、搜索、上传下载和整理你的文件。每个应用单独一个令牌，可以限定目录、只读和有效期，随时修改或吊销；权限不会超过你自己的。账号、密码和安全设置只能在网页上改。")}</p>
         {plainConn() && <div className="note warn"><CircleAlert /><span>{t("现在是明文 HTTP 连接。为了不让令牌和文件内容在路上被人截获或篡改，API 令牌只能通过 HTTPS 使用（本机直连除外），明文连接上的请求会被拒绝。请先给 Lumibox 配好 HTTPS，再用 https 地址。")}</span></div>}
         <div className="field"><span className="label">{t("MCP 地址")}</span><CopyField value={endpoint} label={t("MCP 地址")} /></div>
         <div className="field"><span className="label">{t("HTTP 接口地址")}</span><CopyField value={apiBase} label={t("HTTP 接口地址")} /></div>
         {list.length > 0 && (
           <ul className="kv-list" role="list">
             {list.map((p) => (
-              <li key={p.id}>
-                <div className="col grow" style={{ gap: 0, minWidth: 0 }}>
-                  <span className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-                    <b className="ellipsis">{p.name}</b>
-                    {p.read_only && <span className="badge plain">{t("只读")}</span>}
-                    {p.allow_settings && <span className="badge plain">{t("可改设置")}</span>}
-                    {p.expires_at > 0 && p.expires_at < now && <span className="badge crit">{t("已过期")}</span>}
-                  </span>
-                  <span className="muted" style={{ fontSize: 12.5 }}>
-                    <span className="mono">lbx_{p.prefix}…</span> · {fmtScopes(p.paths)} · {p.expires_at > 0 ? t("{time} 到期", { time: fmtUnix(p.expires_at) }) : t("不过期")} · {t("最近使用 {b}", { b: fmtUnix(p.last_used) })}
-                  </span>
-                </div>
-                <button className="icon-btn sm" onClick={() => setDeleting(p)} aria-label={t("吊销 {name}", { name: p.name })} title={t("吊销")}><Trash2 /></button>
-              </li>
+              <CredentialRow key={p.id} name={p.name} onEdit={() => setEditing(p)} onRevoke={() => setDeleting(p)} tags={<>
+                {p.read_only && <span className="badge plain">{t("只读")}</span>}
+                {p.allow_settings && <span className="badge plain">{t("已允许修改设置")}</span>}
+                {p.expires_at > 0 && p.expires_at < now && <span className="badge crit">{t("已过期")}</span>}
+              </>} meta={[<span className="mono">lbx_{p.prefix}…</span>, fmtScopes(p.paths),
+                p.expires_at > 0 ? t("{time} 到期", { time: fmtUnix(p.expires_at) }) : t("不过期"), t("最近使用 {b}", { b: fmtUnix(p.last_used) })]} />
             ))}
           </ul>
         )}
       </div>
-      {creating && <NewMcpToken admin={admin} onClose={() => setCreating(false)} onCreated={(r) => { setCreating(false); setCreated(r); reload(); }} />}
+      {creating && <McpTokenDialog admin={admin} onClose={() => setCreating(false)} onCreated={(r) => { setCreating(false); setCreated(r); reload(); }} />}
+      {editing && <McpTokenDialog admin={admin} item={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); toast(t("已保存")); reload(); }} />}
       {created && (
         <Modal wide title={t("API 令牌已创建")} onClose={() => setCreated(null)} foot={<button className="btn primary" onClick={() => setCreated(null)}>{t("我已保存")}</button>}>
           <div className="note warn"><CircleAlert /><span>{t("令牌只显示这一次，关掉后不能再查看。")}</span></div>
@@ -484,13 +499,14 @@ function McpCard({ admin, list, reload }: { admin: boolean; list: MCPToken[]; re
   );
 }
 
-function NewMcpToken({ admin, onClose, onCreated }: { admin: boolean; onClose: () => void; onCreated: (r: { token: string; item: MCPToken; endpoint: string }) => void }) {
+/** 新建、修改 API 令牌：给了 item 就是修改它。 */
+function McpTokenDialog({ admin, item, onClose, onCreated, onSaved }: { admin: boolean; item?: MCPToken; onClose: () => void; onCreated?: (r: { token: string; item: MCPToken; endpoint: string }) => void; onSaved?: () => void }) {
   const t = useT();
-  const [name, setName] = useState("");
-  const [scope, setScope] = useState(allScopes);
-  const [ro, setRo] = useState(false);
-  const [settings, setSettings] = useState(false);
-  const [days, setDays] = useState("90");
+  const [name, setName] = useState(item?.name ?? "");
+  const [scope, setScope] = useState(() => scopeOf(item));
+  const [ro, setRo] = useState(item?.read_only ?? false);
+  const [settings, setSettings] = useState(item?.allow_settings ?? false);
+  const [days, setDays] = useState(item ? "keep" : "90");
   const [busy, setBusy] = useState(false);
   const paths = scopePaths(scope);
   const submit = async () => {
@@ -498,14 +514,18 @@ function NewMcpToken({ admin, onClose, onCreated }: { admin: boolean; onClose: (
     setBusy(true);
     const d = Number(days);
     const expires_at = d > 0 ? Math.floor(Date.now() / 1000) + d * 86400 : 0;
+    const b = { name: name.trim(), paths, read_only: ro, allow_settings: admin && settings && !ro };
     try {
-      onCreated(await api.createMCPToken({ name: name.trim(), paths, read_only: ro, allow_settings: admin && settings && !ro, expires_at }));
+      if (item) { await api.updateMCPToken(item.id, days === "keep" ? b : { ...b, expires_at }); onSaved?.(); }
+      else onCreated?.(await api.createMCPToken({ ...b, expires_at }));
     } catch (e) { toastErr(e); } finally { setBusy(false); }
   };
+  const until = item && { time: fmtUnix(item.expires_at) };
   return (
-    <Modal title={t("新建 API 令牌")} onClose={onClose} foot={<>
-      <button className="btn primary" disabled={busy || !name.trim() || !paths} onClick={submit}>{t("创建")}</button>
+    <Modal title={item ? t("修改 API 令牌") : t("新建 API 令牌")} onClose={onClose} foot={<>
+      <button className="btn primary" disabled={busy || !name.trim() || !paths} onClick={submit}>{item ? t("保存") : t("创建")}</button>
     </>}>
+      {item && <p className="dim">{t("保存后马上生效。令牌本身不变，用着它的应用不用重新填。")}</p>}
       <div className="field">
         <label htmlFor="mcp-n">{t("名称")}</label>
         <input id="mcp-n" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={t("例如：工作电脑上的 AI 助手、备份脚本")} maxLength={40} autoFocus />
@@ -514,16 +534,19 @@ function NewMcpToken({ admin, onClose, onCreated }: { admin: boolean; onClose: (
       <div className="field">
         <label htmlFor="mcp-d">{t("有效期")}</label>
         <Select id="mcp-d" className="select" value={days} onChange={(e) => setDays(e.target.value)}>
-          <option value="7">{t("7 天")}</option>
-          <option value="30">{t("30 天")}</option>
-          <option value="90">{t("90 天")}</option>
-          <option value="365">{t("1 年")}</option>
+          {item && <option value="keep">{t("保持不变")}</option>}
+          <option value="7">{item ? t("从现在起 7 天") : t("7 天")}</option>
+          <option value="30">{item ? t("从现在起 30 天") : t("30 天")}</option>
+          <option value="90">{item ? t("从现在起 90 天") : t("90 天")}</option>
+          <option value="365">{item ? t("从现在起 1 年") : t("1 年")}</option>
           <option value="0">{t("不过期")}</option>
         </Select>
+        {item && until && <span className="hint">{!item.expires_at ? t("现在是不过期。") : item.expires_at < Date.now() / 1000 ? t("已在 {time} 过期，选一段时间就能接着用。", until) : t("现在是 {time} 到期。", until)}</span>}
       </div>
       <SwitchRow checked={ro} onChange={setRo} label={t("只读")} hint={t("只能浏览、搜索、读取和下载，不能上传、修改和删除")} />
-      {admin && !ro && (
-        <SwitchRow checked={settings} onChange={setSettings} label={t("允许修改设置")}
+      {admin && (
+        // 打开“只读”时这一行留在原处、关着不能点：抽走它，窗口里的东西会跟着挪位置
+        <SwitchRow checked={settings && !ro} disabled={ro} onChange={setSettings} label={t("允许修改设置")}
           hint={t("可以读写站点、访客、链接、任务和搜索相关的设置，启用或停用存储，重建索引。不会接触任何凭据。")} />
       )}
     </Modal>

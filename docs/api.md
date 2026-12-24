@@ -12,7 +12,7 @@
 
 ## 用 API 令牌调用
 
-在网页的“设置 → API 令牌”里新建令牌（`lbx_` 开头，明文只显示一次）。同一个令牌既能用于 [MCP](#mcp)，也能调用下面标了 **令牌** 的接口：
+在网页的“设置 → 应用接入”里新建令牌（`lbx_` 开头，明文只显示一次）。同一个令牌既能用于 [MCP](#mcp)，也能调用下面标了 **令牌** 的接口：
 
 ```sh
 curl -H "Authorization: Bearer lbx_…" "https://files.example.com/api/v1/fs/list?path=/"
@@ -25,7 +25,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 - 带了 `Authorization: Bearer` 的请求只按令牌认证：不看 cookie，也不做来源校验。令牌无效、过期或已吊销时返回 401，认证失败太多次，或者服务器正忙时，会暂时返回 429（`rate_limited`），稍后再试。
 - 令牌的限制和用户自己的授权规则同时生效：只能访问令牌限定的目录（可以有多个；它们的上级目录只看得到通往它们的那几条路），只读令牌只能用 GET、HEAD、`POST /fs/unlock`、`POST /fs/zip` 和 `POST /fs/links`。管理员的令牌也受这些限制。有一个路径在范围外的分享和任务，令牌看不到、改不了也删不掉，HTTP 接口和 MCP 都一样；说不清涉及哪些目录的任务（清空回收站、备份、重建全部索引）也不给限定了目录的令牌看。
 - **令牌** 标记之外的接口（登录、个人设置、两步验证、Passkey、令牌和应用密码管理、用户和组、授权规则、存储、备份还原、升级等）一律返回 403，`code` 为 `token_not_allowed`，只能在网页上操作。
-- 标了 **设置令牌** 的接口只接受管理员在创建时勾了“允许修改设置”的令牌。
+- 标了 **设置令牌** 的接口只接受管理员勾了“允许修改设置”的令牌（新建和修改令牌时都能勾）。
 - 范围外的分享不会出现在列表里，也不能修改和删除。
 - 设了访问密码的目录照常要先 `POST /fs/unlock`，响应里的 cookie 要在之后的请求里带上。
 
@@ -65,12 +65,14 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | POST | `/me/passkeys/finish?ceremony=…&name=…` | 请求体是凭据 JSON |
 | DELETE | `/me/passkeys/{id}` | **再验证** |
 | POST | `/me/app-passwords` | **再验证**。`{name, paths, read_only}` → `{password, item}`（明文只返回这一次；WebDAV 用户名是登录名；`paths` 见下面的说明） |
+| PUT | `/me/app-passwords/{id}` | **再验证**。`{name, paths, read_only}` → `{item}`：整份替换，密码本身不变，下一个请求就按新的权限 |
 | DELETE | `/me/app-passwords/{id}` | |
 | GET | `/me/mcp-tokens` | API 令牌列表（接口沿用 MCP 的名字）→ `[{id,name,prefix,read_only,paths,allow_settings,expires_at,created_at,last_used}]` |
 | POST | `/me/mcp-tokens` | **再验证**。`{name, paths, read_only, allow_settings, expires_at}` → `{token, item, endpoint}`（明文只返回这一次；`paths` 见下面的说明；`allow_settings` 只对管理员有效；`expires_at` 为 0 表示不过期） |
+| PUT | `/me/mcp-tokens/{id}` | **再验证**。`{name, paths, read_only, allow_settings, expires_at?}` → `{item}`：整份替换，令牌本身不变，下一个请求（MCP 和 HTTP 接口）就按新的权限；`expires_at` 不传表示保持不变，过期的令牌重新给一个时间就能接着用。之前用它签出的下载地址仍然到期才失效 |
 | DELETE | `/me/mcp-tokens/{id}` | 吊销（立即失效，MCP 和 HTTP 接口都不能再用） |
 
-应用密码和 API 令牌的 `paths` 是能访问的目录（按用户看到的路径，以 `/` 开头），最多 20 个；不填表示用户能访问的全部目录。保存时去掉重复的和被别的目录包含的（填了 `/a` 就不必再填 `/a/b`，`/photos` 不包含 `/photos2`），按字典序排好后返回；包含 `/` 时只剩 `/`。
+应用密码和 API 令牌的 `paths` 是能访问的目录（按用户看到的路径，以 `/` 开头），最多 20 个；新建时不填表示用户能访问的全部目录，修改时必须填。只读的令牌不能同时允许修改设置，两个都传时按只读算。修改别人的或不存在的返回 404。保存时去掉重复的和被别的目录包含的（填了 `/a` 就不必再填 `/a/b`，`/photos` 不包含 `/photos2`），按字典序排好后返回；包含 `/` 时只剩 `/`。
 | GET | `/me/oidc/{id}/link` | 302 去绑定单点登录账号；最近没验证过身份时 302 回设置页。不是从回调所在的地址打开的绑不成，302 回设置页，原因代码是 `other_address`；反向代理改写了 `Host`、浏览器其实就在那个地址上时，带上 `?here=1`。回来时要在同一个浏览器里、仍然登录着这个账号；这个身份已经绑定了别的账号时不改，原因代码是 `taken` |
 | DELETE | `/me/oidc/{id}` | 解除绑定 |
 | GET | `/me/sessions` | 登录设备 → `[{id, created_at, seen_at, ip, ua, persistent, current}]`，最近用过的在前；`id` 是会话的固定编号（不是令牌） |
@@ -213,7 +215,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | POST | `/admin/notify/{channel}/test` | 用给出的配置（留空的凭据用已保存的）立即发一条测试通知，不保存。Webhook 收到的是 `{event, title, text, site, link, time}`，填了 `auth` 时放在 `Authorization` 请求头里；返回 2xx 算送到 |
 | GET | `/admin/traffic` | 经过服务器的流量：`{days:[{day,in,out}], month:{in,out}, by:{storages,users,sources}, zone}`。`days` 是近 30 天，`by` 是本月分开的合计 `{id,name,in,out}`，`name` 为空表示已经删掉（`id` 为 0 是访客）；`sources` 的 `name` 是 `web`、`api`、`webdav`、`share`、`task` |
 | GET | `/admin/versions` | 历史版本的设置和占用：`{count, days, storages:[{mount,count,bytes}]}` |
-| GET | `/admin/activity?q=&group=&user=&before=` | 操作记录，从新到旧每页 100 条：`{items:[{id,at,user_id,user,via,client,ip,action,targets,n,detail}], next, days}`。`group` 是类别（`auth`、`file`、`share`、`user`、`storage`、`setting`、`task`），也就是 `action` 点号前面的部分；`user` 是用户编号，0 表示没有账号的；`q` 在路径、名字、说明、用户名和 IP 里找。`via`：`web` / `token` / `mcp` / `webdav` / `share` / `system`；`targets` 最多 50 个，`n` 是实际的个数。`next` 不为 0 时传给 `before` 取下一页 |
+| GET | `/admin/activity?q=&group=&user=&before=` | 操作记录，从新到旧每页 100 条：`{items:[{id,at,user_id,user,via,client,ip,action,targets,n,detail}], next, days}`。`group` 是类别（`auth`、`file`、`share`、`user`、`storage`、`setting`、`task`），也就是 `action` 点号前面的部分；`user` 是用户编号，0 表示没有账号的；`q` 在路径、名字、说明、用户名和 IP 里找。`via`：`web` / `token` / `mcp` / `webdav` / `share` / `system`；`targets` 最多 50 个，`n` 是实际的个数。`auth.token_update`、`auth.app_update` 的 `detail` 是一段 JSON，只写改过的几项：`name` 是新名字，`paths`、`expires_at` 是 `[改之前, 改之后]`，`read_only`、`allow_settings` 是改之后的值。`next` 不为 0 时传给 `before` 取下一页 |
 | PUT | `/admin/site/logo` | 请求体是图片（PNG、JPEG、GIF，不超过 1 MiB）→ `{logo}`（更新时间）。服务器按比例缩放到 256×256 以内、居中放在透明底上，重新编码成 PNG |
 | DELETE | `/admin/site/logo` | 恢复默认标志 |
 | GET/PUT | `/admin/oidc` | `[{id,name,issuer,client_id,client_secret,auto_register,default_group}]`（`client_secret` 不回显，保存时为空表示不改） |

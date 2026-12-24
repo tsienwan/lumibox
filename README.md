@@ -123,7 +123,7 @@ Only official release builds update themselves (Linux and macOS). Self-built bin
 
 ## Connecting AI clients and other apps (MCP, HTTP API)
 
-Create one token per app under **Settings → API tokens**; it can be limited to one or more folders, made read-only, given an expiry and revoked at any time. A token never has more access than the user who created it, and it can't touch the account, password, two-step verification, users or storages: those can only be managed in the web interface. So that tokens and file contents can't be intercepted or tampered with on the way, tokens only work over HTTPS (see **Serve it over HTTPS** above) and requests over plain connections are rejected; the only exception is a program on the same machine connecting to Lumibox directly.
+Create one token per app under **Settings → App access**; it can be limited to one or more folders, made read-only and given an expiry. You can change any of that later (the token stays the same, so nothing needs to be set up again in the app) and revoke it at any time. A token never has more access than the user who created it, and it can't touch the account, password, two-step verification, users or storages: those can only be managed in the web interface. So that tokens and file contents can't be intercepted or tampered with on the way, tokens only work over HTTPS (see **Serve it over HTTPS** above) and requests over plain connections are rejected; the only exception is a program on the same machine connecting to Lumibox directly.
 
 The same token works in two ways:
 

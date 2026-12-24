@@ -7,13 +7,14 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
 
 // API 令牌（代码和数据库里沿用 MCP 令牌的名字）：给 AI 客户端（MCP）和其他应用（HTTP 接口）用的 Bearer 令牌，
 // 和 WebDAV 的应用密码分开管理。
-// 可以限定目录、只读、是否允许设置类操作、有效期；随时吊销。明文只在创建时返回一次。
+// 可以限定目录、只读、是否允许设置类操作、有效期，建好以后也能改，令牌本身不变；随时吊销。明文只在创建时返回一次。
 
 const mcpTokenPrefix = "lbx_"
 
@@ -46,24 +47,39 @@ type MCPTokenInput struct {
 	ExpiresAt     int64    `json:"expires_at"` // 0 表示不过期
 }
 
+// MCPTokenUpdate 是修改 MCP 令牌的参数：整份替换，只有 ExpiresAt 为空时保持原来的有效期。
+type MCPTokenUpdate struct {
+	Name          string   `json:"name"`
+	Paths         []string `json:"paths"`
+	ReadOnly      bool     `json:"read_only"`
+	AllowSettings bool     `json:"allow_settings"`
+	ExpiresAt     *int64   `json:"expires_at"` // 0 表示不过期
+}
+
+// ErrNoMCPToken 表示没有这个令牌，或者它是别人的。
+var ErrNoMCPToken = errors.New("API 令牌不存在")
+
 func mcpHash(plain string) string {
 	h := sha256.Sum256([]byte("lumibox-mcp:" + plain))
 	return hex.EncodeToString(h[:])
 }
 
+// checkMCPToken 核对新建、修改时填的内容，返回整理好的名字和目录。
+func checkMCPToken(name string, paths []string, expiresAt int64) (string, []string, error) {
+	name, scopes, err := checkCredential(name, paths)
+	if err == nil && expiresAt != 0 && expiresAt < time.Now().Unix() {
+		err = errors.New("有效期要晚于现在")
+	}
+	return name, scopes, err
+}
+
 // CreateMCPToken 生成 MCP 令牌，明文只返回这一次。Paths 是全局路径，存之前整理成规范形式。
 func (s *Service) CreateMCPToken(u *User, in MCPTokenInput) (string, MCPToken, error) {
-	name := strings.TrimSpace(in.Name)
-	if name == "" || len([]rune(name)) > 40 {
-		return "", MCPToken{}, errors.New("名字不能为空，最长 40 个字")
-	}
-	scopes, err := NormalizeScopes(in.Paths)
+	name, scopes, err := checkMCPToken(in.Name, in.Paths, in.ExpiresAt)
 	if err != nil {
 		return "", MCPToken{}, err
 	}
-	if in.ExpiresAt != 0 && in.ExpiresAt < time.Now().Unix() {
-		return "", MCPToken{}, errors.New("有效期要晚于现在")
-	}
+	in.AllowSettings = in.AllowSettings && !in.ReadOnly // 只读的什么都改不了，也就改不了设置
 	b := make([]byte, 20)
 	rand.Read(b)
 	body := strings.ToLower(appEnc.EncodeToString(b))
@@ -97,6 +113,36 @@ func (s *Service) ListMCPTokens(uid int64) ([]MCPToken, error) {
 	return out, nil
 }
 
+// UpdateMCPToken 改 uid 自己的一个 MCP 令牌，返回改之前和改之后的样子。令牌本身不变；每个请求都重新查库，所以马上生效。
+func (s *Service) UpdateMCPToken(uid, id int64, in MCPTokenUpdate) (old, now MCPToken, err error) {
+	list, err := s.ListMCPTokens(uid)
+	if err != nil {
+		return old, now, err
+	}
+	i := slices.IndexFunc(list, func(t MCPToken) bool { return t.ID == id })
+	if i < 0 {
+		return old, now, ErrNoMCPToken
+	}
+	old, now = list[i], list[i]
+	exp := int64(0) // 保持不变的不用核对：已经过期的也可以只改别的
+	if in.ExpiresAt != nil {
+		exp, now.ExpiresAt = *in.ExpiresAt, *in.ExpiresAt
+	}
+	if now.Name, now.Paths, err = checkMCPToken(in.Name, in.Paths, exp); err != nil {
+		return old, now, err
+	}
+	now.ReadOnly, now.AllowSettings = in.ReadOnly, in.AllowSettings && !in.ReadOnly
+	res, err := s.db.Exec(`UPDATE mcp_tokens SET name = ?, read_only = ?, paths = ?, allow_settings = ?, expires_at = ? WHERE id = ? AND user_id = ?`,
+		now.Name, b2i(now.ReadOnly), EncodeScopes(now.Paths), b2i(now.AllowSettings), now.ExpiresAt, id, uid)
+	if err != nil {
+		return old, now, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return old, now, ErrNoMCPToken // 刚刚被吊销
+	}
+	return old, now, nil
+}
+
 // DeleteMCPToken 吊销 MCP 令牌。
 func (s *Service) DeleteMCPToken(uid, id int64) error {
 	res, err := s.db.Exec(`DELETE FROM mcp_tokens WHERE id = ? AND user_id = ?`, id, uid)
@@ -104,7 +150,7 @@ func (s *Service) DeleteMCPToken(uid, id int64) error {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return errors.New("API 令牌不存在")
+		return ErrNoMCPToken
 	}
 	return nil
 }

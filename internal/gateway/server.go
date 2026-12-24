@@ -256,6 +256,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/me/passkeys/finish", s.api(s.logged("auth.passkey_add", s.handleMyPasskeyFinish), loggedIn))
 	m.HandleFunc("DELETE /api/v1/me/passkeys/{id}", s.api(s.sudo(s.logged("auth.passkey_remove", s.handleMyPasskeyDelete)), loggedIn))
 	m.HandleFunc("POST /api/v1/me/app-passwords", s.api(s.sudo(s.logged("auth.app_add", s.handleAppPasswordCreate)), loggedIn))
+	m.HandleFunc("PUT /api/v1/me/app-passwords/{id}", s.api(s.sudo(s.logged("auth.app_update", s.handleAppPasswordUpdate)), loggedIn))
 	m.HandleFunc("DELETE /api/v1/me/app-passwords/{id}", s.api(s.logged("auth.app_remove", s.handleAppPasswordDelete), loggedIn))
 	m.HandleFunc("GET /api/v1/me/oidc/{id}/link", s.api(s.handleOIDCLink, loggedIn))
 	m.HandleFunc("DELETE /api/v1/me/oidc/{id}", s.api(s.logged("auth.oidc_unlink", s.handleOIDCUnlink), loggedIn))
@@ -426,6 +427,7 @@ func (s *Server) routes() {
 
 	m.HandleFunc("GET /api/v1/me/mcp-tokens", s.api(s.handleMCPTokens, loggedIn))
 	m.HandleFunc("POST /api/v1/me/mcp-tokens", s.api(s.sudo(s.logged("auth.token_add", s.handleMCPTokenCreate)), loggedIn))
+	m.HandleFunc("PUT /api/v1/me/mcp-tokens/{id}", s.api(s.sudo(s.logged("auth.token_update", s.handleMCPTokenUpdate)), loggedIn))
 	m.HandleFunc("DELETE /api/v1/me/mcp-tokens/{id}", s.api(s.logged("auth.token_remove", s.handleMCPTokenDelete), loggedIn))
 	m.HandleFunc("GET /api/v1/token", s.apiT(s.handleTokenInfo, loggedIn, withToken))
 	m.HandleFunc("/mcp", s.handleMCP)
@@ -726,7 +728,8 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeErr(w, http.StatusForbidden, "forbidden", "没有权限")
 	case errors.Is(err, linksign.ErrBadSignature):
 		writeErr(w, http.StatusForbidden, "bad_signature", err.Error())
-	case errors.Is(err, driver.ErrNotFound), errors.Is(err, share.ErrNotFound), errors.Is(err, receive.ErrNotFound), errors.Is(err, task.ErrNotFound), errors.Is(err, versions.ErrNotFound):
+	case errors.Is(err, driver.ErrNotFound), errors.Is(err, share.ErrNotFound), errors.Is(err, receive.ErrNotFound), errors.Is(err, task.ErrNotFound), errors.Is(err, versions.ErrNotFound),
+		errors.Is(err, auth.ErrNoMCPToken), errors.Is(err, auth.ErrNoAppPassword):
 		writeErr(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, driver.ErrExists), errors.Is(err, share.ErrIDTaken):
 		writeErr(w, http.StatusConflict, "exists", err.Error())

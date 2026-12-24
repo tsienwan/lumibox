@@ -344,6 +344,35 @@ func (s *Server) handleAppPasswordCreate(w http.ResponseWriter, r *http.Request,
 	return writeJSON(w, map[string]any{"password": plain, "item": item})
 }
 
+func (s *Server) handleAppPasswordUpdate(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	var in struct {
+		Name     string   `json:"name"`
+		Paths    []string `json:"paths"`
+		ReadOnly bool     `json:"read_only"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	g, err := newScopes(u, in.Paths)
+	if err != nil {
+		return err
+	}
+	old, now, err := s.Auth.UpdateAppPassword(u.ID, id, in.Name, g, in.ReadOnly)
+	if errors.Is(err, auth.ErrNoAppPassword) {
+		return err
+	}
+	if err != nil {
+		return badRequest(err.Error())
+	}
+	noteCredential(r, credential{name: old.Name, paths: old.Paths, readOnly: old.ReadOnly}, credential{name: now.Name, paths: now.Paths, readOnly: now.ReadOnly})
+	now.Paths = stripAll(u, now.Paths)
+	return writeJSON(w, map[string]any{"item": now})
+}
+
 func (s *Server) handleAppPasswordDelete(w http.ResponseWriter, r *http.Request, u *auth.User) error {
 	id, err := pathID(r)
 	if err != nil {

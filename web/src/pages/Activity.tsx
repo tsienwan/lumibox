@@ -16,8 +16,8 @@ type T = (s: string, vars?: Record<string, string | number>) => string;
 const actions = (t: T): Record<string, string> => ({
   "auth.setup": t("创建管理员账号"), "auth.login": t("登录"), "auth.fail": t("验证没有通过"), "auth.logout": t("退出登录"),
   "auth.password": t("修改自己的密码"), "auth.totp_on": t("开启两步验证"), "auth.totp_off": t("关闭两步验证"), "auth.recovery": t("重新生成恢复码"),
-  "auth.passkey_add": t("添加 Passkey"), "auth.passkey_remove": t("删除 Passkey"), "auth.app_add": t("新建应用密码"), "auth.app_remove": t("吊销应用密码"),
-  "auth.token_add": t("新建 API 令牌"), "auth.token_remove": t("吊销 API 令牌"), "auth.oidc_link": t("绑定单点登录"), "auth.oidc_unlink": t("解绑单点登录"),
+  "auth.passkey_add": t("添加 Passkey"), "auth.passkey_remove": t("删除 Passkey"), "auth.app_add": t("新建应用密码"), "auth.app_update": t("修改应用密码"), "auth.app_remove": t("吊销应用密码"),
+  "auth.token_add": t("新建 API 令牌"), "auth.token_update": t("修改 API 令牌"), "auth.token_remove": t("吊销 API 令牌"), "auth.oidc_link": t("绑定单点登录"), "auth.oidc_unlink": t("解绑单点登录"),
   "auth.session_revoke": t("让设备退出登录"),
   "file.upload": t("上传"), "file.receive": t("用收文件链接上传"), "file.mkdir": t("新建文件夹"), "file.rename": t("重命名"), "file.copy": t("复制"), "file.move": t("移动"), "file.extract": t("解压"), "file.compress": t("压缩"),
   "file.offline": t("离线下载"), "file.trash": t("移到回收站"), "file.delete": t("删除"), "file.restore": t("从回收站恢复"), "file.purge": t("彻底删除"), "file.empty": t("清空回收站"),
@@ -73,9 +73,25 @@ function objects(t: T, e: ActivityEvent): string {
   return t("{name} 等 {n} 项", { name: name(e.targets[0]), n: e.n });
 }
 
+/** 应用密码、API 令牌改了什么。detail 是 JSON，只有改过的几项（见 gateway/token.go 的 credentialChange）。 */
+function changes(t: T, detail: string): string {
+  let c: { name?: string; paths?: (string[] | null)[]; read_only?: boolean; allow_settings?: boolean; expires_at?: number[] };
+  try { c = JSON.parse(detail); } catch { return detail; }
+  const dirs = (l: string[] | null) => (l?.includes("/") ? t("全部目录") : l?.join(", ") || "—");
+  const until = (n: number) => (n ? fmtUnix(n) : t("不过期"));
+  return [
+    c.name && t("改名为 {name}", { name: c.name }),
+    c.paths && t("目录") + " " + c.paths.map(dirs).join(" → "),
+    c.read_only !== undefined && (c.read_only ? t("改成只读") : t("取消只读")),
+    c.allow_settings !== undefined && (c.allow_settings ? t("允许修改设置") : t("不再允许修改设置")),
+    c.expires_at && t("有效期") + " " + c.expires_at.map(until).join(" → "),
+  ].filter(Boolean).join(" · ");
+}
+
 /** 一句话说明这条记录。 */
 function describe(t: T, e: ActivityEvent): string {
   const what = objects(t, e);
+  if (e.action === "auth.app_update" || e.action === "auth.token_update") return [what, changes(t, e.detail)].filter(Boolean).join(" · ");
   const detail = details(t)[e.action]?.[e.detail] ?? (e.action.startsWith("task.") ? taskKinds(t)[e.detail] : undefined) ?? e.detail;
   if (["file.rename", "file.copy", "file.move", "file.extract", "file.compress"].includes(e.action) && detail) return what + " → " + detail;
   if (e.action === "file.offline" && detail) return detail + " → " + what;

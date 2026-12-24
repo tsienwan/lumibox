@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -289,15 +290,24 @@ type AppCredential struct {
 	Paths    []string // 能访问的目录（全局路径），至少一个
 }
 
+// ErrNoAppPassword 表示没有这个应用密码，或者它是别人的。
+var ErrNoAppPassword = errors.New("应用密码不存在")
+
+// checkCredential 核对应用密码、API 令牌的名字和能访问的目录（全局路径），返回整理好的：新建和修改都用它。
+func checkCredential(name string, paths []string) (string, []string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len([]rune(name)) > 40 {
+		return "", nil, errors.New("名字不能为空，最长 40 个字")
+	}
+	scopes, err := NormalizeScopes(paths)
+	return name, scopes, err
+}
+
 var appEnc = base32.StdEncoding.WithPadding(base32.NoPadding)
 
 // CreateAppPassword 生成应用密码，明文只返回这一次。paths 是全局路径，存之前整理成规范形式。
 func (s *Service) CreateAppPassword(u *User, name string, paths []string, readOnly bool) (string, AppPassword, error) {
-	name = strings.TrimSpace(name)
-	if name == "" || len([]rune(name)) > 40 {
-		return "", AppPassword{}, errors.New("名字不能为空，最长 40 个字")
-	}
-	scopes, err := NormalizeScopes(paths)
+	name, scopes, err := checkCredential(name, paths)
 	if err != nil {
 		return "", AppPassword{}, err
 	}
@@ -340,6 +350,32 @@ func (s *Service) ListAppPasswords(uid int64) ([]AppPassword, error) {
 	return out, nil
 }
 
+// UpdateAppPassword 改 uid 自己的一个应用密码，返回改之前和改之后的样子。密码本身不变；每个请求都重新查库，所以马上生效。
+func (s *Service) UpdateAppPassword(uid, id int64, name string, paths []string, readOnly bool) (old, now AppPassword, err error) {
+	list, err := s.ListAppPasswords(uid)
+	if err != nil {
+		return old, now, err
+	}
+	i := slices.IndexFunc(list, func(a AppPassword) bool { return a.ID == id })
+	if i < 0 {
+		return old, now, ErrNoAppPassword
+	}
+	old, now = list[i], list[i]
+	if now.Name, now.Paths, err = checkCredential(name, paths); err != nil {
+		return old, now, err
+	}
+	now.ReadOnly = readOnly
+	res, err := s.db.Exec(`UPDATE app_passwords SET name = ?, read_only = ?, paths = ? WHERE id = ? AND user_id = ?`,
+		now.Name, b2i(readOnly), EncodeScopes(now.Paths), id, uid)
+	if err != nil {
+		return old, now, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return old, now, ErrNoAppPassword // 刚刚被吊销
+	}
+	return old, now, nil
+}
+
 // DeleteAppPassword 吊销应用密码。
 func (s *Service) DeleteAppPassword(uid, id int64) error {
 	res, err := s.db.Exec(`DELETE FROM app_passwords WHERE id = ? AND user_id = ?`, id, uid)
@@ -347,7 +383,7 @@ func (s *Service) DeleteAppPassword(uid, id int64) error {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return errors.New("应用密码不存在")
+		return ErrNoAppPassword
 	}
 	return nil
 }

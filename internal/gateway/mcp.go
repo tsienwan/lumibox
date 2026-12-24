@@ -1144,6 +1144,32 @@ func (s *Server) handleMCPTokenCreate(w http.ResponseWriter, r *http.Request, u 
 	return writeJSON(w, map[string]any{"token": plain, "item": item, "endpoint": s.mcpBase(r) + "/mcp"})
 }
 
+func (s *Server) handleMCPTokenUpdate(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	var in auth.MCPTokenUpdate
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	if in.Paths, err = newScopes(u, in.Paths); err != nil {
+		return err
+	}
+	in.AllowSettings = in.AllowSettings && u.IsAdmin() // 和新建一样，设置类工具只对管理员有意义
+	old, now, err := s.Auth.UpdateMCPToken(u.ID, id, in)
+	if errors.Is(err, auth.ErrNoMCPToken) {
+		return err
+	}
+	if err != nil {
+		return badRequest(err.Error())
+	}
+	noteCredential(r, credential{old.Name, old.Paths, old.ReadOnly, old.AllowSettings, old.ExpiresAt},
+		credential{now.Name, now.Paths, now.ReadOnly, now.AllowSettings, now.ExpiresAt})
+	now.Paths = stripAll(u, now.Paths)
+	return writeJSON(w, map[string]any{"item": now})
+}
+
 func (s *Server) handleMCPTokenDelete(w http.ResponseWriter, r *http.Request, u *auth.User) error {
 	id, err := pathID(r)
 	if err != nil {

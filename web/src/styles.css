@@ -821,6 +821,14 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline
 .kv-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
 .kv-list li { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
 .kv-list li:last-child { border-bottom: 0; }
+.cred { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cred-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.cred-name b, .cred-meta { min-width: 0; overflow-wrap: anywhere; }
+.cred-name .badge { flex: none; }
+/* 每一段前面的点画在左边的留白里，排到行首的那几个正好被切掉：换行时行头行尾都不会多出一个点 */
+.cred-meta { display: flex; flex-wrap: wrap; margin-left: -12px; clip-path: inset(0 0 0 12px); font-size: 12.5px; }
+.cred-meta > span { position: relative; min-width: 0; padding-left: 12px; }
+.cred-meta > span::before { content: "·"; position: absolute; left: 4px; }
 .totp-setup { display: flex; gap: 22px; align-items: flex-start; flex-wrap: wrap; }
 .qr { width: 184px; height: 184px; flex: none; border-radius: 14px; background: #fff; border: 1px solid var(--border); }
 .otp-input { letter-spacing: 0.35em; font-size: 18px; max-width: 200px; }

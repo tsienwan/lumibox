@@ -1,7 +1,9 @@
 package gateway
 
 import (
+	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/tsienwan/lumibox/internal/access"
@@ -41,6 +43,55 @@ func joinScopes(u *auth.User, paths []string) ([]string, error) {
 		out = append(out, g)
 	}
 	return out, nil
+}
+
+// newScopes 同 joinScopes，用在修改时：一个目录都没给就报错，不能因为漏填悄悄放宽成全部目录。
+func newScopes(u *auth.User, paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, badRequest(auth.ErrNoScope.Error())
+	}
+	return joinScopes(u, paths)
+}
+
+// credential 是应用密码、API 令牌上能改的几项（应用密码没有后两项）。
+type credential struct {
+	name          string
+	paths         []string // 全局路径
+	readOnly      bool
+	allowSettings bool
+	expiresAt     int64
+}
+
+// credentialChange 是操作记录里 auth.token_update、auth.app_update 的 detail（JSON）：只写改过的几项。
+type credentialChange struct {
+	Name          string       `json:"name,omitempty"`  // 新名字；旧名字是记录的对象
+	Paths         *[2][]string `json:"paths,omitempty"` // 改之前、改之后，全局路径
+	ReadOnly      *bool        `json:"read_only,omitempty"`
+	AllowSettings *bool        `json:"allow_settings,omitempty"`
+	ExpiresAt     *[2]int64    `json:"expires_at,omitempty"` // 改之前、改之后
+}
+
+// noteCredential 在操作记录里写明一个应用密码、API 令牌改了什么；什么都没改的不记。
+func noteCredential(r *http.Request, old, now credential) {
+	var c credentialChange
+	if now.name != old.name {
+		c.Name = now.name
+	}
+	if !slices.Equal(now.paths, old.paths) {
+		c.Paths = &[2][]string{old.paths, now.paths}
+	}
+	if now.readOnly != old.readOnly {
+		c.ReadOnly = &now.readOnly
+	}
+	if now.allowSettings != old.allowSettings {
+		c.AllowSettings = &now.allowSettings
+	}
+	if now.expiresAt != old.expiresAt {
+		c.ExpiresAt = &[2]int64{old.expiresAt, now.expiresAt}
+	}
+	b, _ := json.Marshal(c)
+	e := note(r)
+	e.Targets, e.Detail, e.Skip = []string{old.name}, string(b), c == credentialChange{}
 }
 
 // stripAll 把一组全局路径换回用户看到的路径。

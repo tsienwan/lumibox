@@ -430,10 +430,14 @@ export const api = {
   addPasskeyFinish: (ceremony: string, name: string, cred: unknown) => call<unknown>("POST", V + "/me/passkeys/finish?" + q({ ceremony, name }), cred),
   deletePasskey: (id: string) => call<unknown>("DELETE", V + "/me/passkeys/" + encodeURIComponent(id)),
   createAppPassword: (name: string, paths: string[], read_only: boolean) => call<{ password: string; item: AppPassword }>("POST", V + "/me/app-passwords", { name, paths, read_only }),
+  updateAppPassword: (id: number, name: string, paths: string[], read_only: boolean) => call<{ item: AppPassword }>("PUT", V + "/me/app-passwords/" + id, { name, paths, read_only }),
   deleteAppPassword: (id: number) => call<unknown>("DELETE", V + "/me/app-passwords/" + id),
   mcpTokens: () => call<MCPToken[]>("GET", V + "/me/mcp-tokens"),
   createMCPToken: (b: { name: string; paths: string[]; read_only: boolean; allow_settings: boolean; expires_at: number }) =>
     call<{ token: string; item: MCPToken; endpoint: string }>("POST", V + "/me/mcp-tokens", b),
+  /** 不带 expires_at 表示有效期保持不变 */
+  updateMCPToken: (id: number, b: { name: string; paths: string[]; read_only: boolean; allow_settings: boolean; expires_at?: number }) =>
+    call<{ item: MCPToken }>("PUT", V + "/me/mcp-tokens/" + id, b),
   deleteMCPToken: (id: number) => call<unknown>("DELETE", V + "/me/mcp-tokens/" + id),
   /** here：页面确认自己就在对外地址上，服务器看着不一样是因为反向代理改写了 Host。 */
   oidcLinkURL: (id: string, here: boolean) => V + "/me/oidc/" + encodeURIComponent(id) + "/link" + (here ? "?here=1" : ""),
