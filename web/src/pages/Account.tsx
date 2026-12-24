@@ -320,14 +320,18 @@ function PasskeyCard({ me, reload }: { me: Me; reload: () => void }) {
 // plainConn 报告设置页是不是从明文 HTTP 地址打开的（本机地址除外）。API 令牌和 WebDAV 只在加密连接上被接受（见 httpsec.Encrypted）。
 const plainConn = () => location.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 
+/** 放弃正在等着打开的那个修改窗口。应用密码和 API 令牌两张卡片共用：点“新建”“吊销”和别的“修改”时都先调用它，只认最后点的那一下。 */
+let dropEdit = () => {};
+
 /**
  * 点“修改”时先重新读一次，再按读到的打开窗口：这一页可能开了很久，拿当时的内容填窗口，只想改个名字，
  * 一保存就把别处刚收紧的权限又放了回去。waiting 是读得慢、要转圈的那一行：多数时候一下就读到了，不转，免得闪。
+ * 等的时候人又去点了别的（见 dropEdit），这次就不打开了：窗口晚到一步，会盖住他正在用的那个，把打了一半的字也接过去。
  */
 function useFreshEdit<T extends { id: number }>(load: () => Promise<T[]>, gone: string) {
   const [editing, setEditing] = useState<T | null>(null);
   const [waiting, setWaiting] = useState(0);
-  const reading = useRef(false);
+  const reading = useRef(0); // 正在读的是哪一行，0 表示没有在读
   const open = useRef<T | null>(null); // 现在开着的是哪一个：保存完要看的是这时候的，不是点“保存”那时候的
   const show = (item: T | null) => { open.current = item; setEditing(item); };
   // item 存好了，只关它自己的窗口。存得慢时，人可能早关掉它、去改另一个了：那个还没存，不能跟着关，提示里也要写明存好的是谁。
@@ -337,14 +341,22 @@ function useFreshEdit<T extends { id: number }>(load: () => Promise<T[]>, gone: 
     toast(mine ? t("已保存") : t("已保存“{name}”", { name }));
   };
   const edit = async (id: number) => {
-    if (reading.current) return;
-    reading.current = true;
+    if (reading.current === id) return;
+    dropEdit();
+    let live = true;
+    reading.current = id;
     const slow = window.setTimeout(() => setWaiting(id), 250);
+    const stop = () => { if (live) { live = false; reading.current = 0; window.clearTimeout(slow); setWaiting(0); } };
+    dropEdit = stop;
+    // 快捷键打开的那些对话框不经过 dropEdit，开着时同样不去盖住。
+    const late = () => !live || !!document.querySelector("[aria-modal=true]");
     try {
       const item = (await load()).find((x) => x.id === id);
+      if (late()) return;
       if (item) show(item); else toast(gone, "err"); // 别处吊销了；列表已经换成刚读到的
-    } catch (e) { toastErr(e); } finally { reading.current = false; window.clearTimeout(slow); setWaiting(0); }
+    } catch (e) { if (!late()) toastErr(e); } finally { stop(); }
   };
+  useEffect(() => () => dropEdit(), []); // 切到别的分区就不等了
   return { editing, waiting, edit, saved, close: () => show(null) };
 }
 
@@ -360,7 +372,7 @@ function AppPasswordCard({ me, reload, load }: { me: Me; reload: () => void; loa
     <section className="glass" aria-labelledby="h-ap">
       <div className="card-head">
         <KeyRound className="card-ic" /><h2 id="h-ap" className="grow">{t("应用密码")}</h2>
-        <button className="btn sm" onClick={() => setCreating(true)}><Plus />{t("新建")}</button>
+        <button className="btn sm" onClick={() => { dropEdit(); setCreating(true); }}><Plus />{t("新建")}</button>
       </div>
       <div className="card-body col" style={{ gap: 12 }}>
         <p className="dim">{t("WebDAV 客户端、挂载工具用应用密码登录，用户名是你的登录名。每个应用单独一个，可以限定目录和只读，随时修改或吊销。登录密码不能用于 WebDAV。")}</p>
@@ -369,7 +381,7 @@ function AppPasswordCard({ me, reload, load }: { me: Me; reload: () => void; loa
         {list.length > 0 && (
           <ul className="kv-list" role="list">
             {list.map((p) => (
-              <CredentialRow key={p.id} name={p.name} busy={waiting === p.id} onEdit={() => edit(p.id)} onRevoke={() => setDeleting(p)}
+              <CredentialRow key={p.id} name={p.name} busy={waiting === p.id} onEdit={() => edit(p.id)} onRevoke={() => { dropEdit(); setDeleting(p); }}
                 tags={p.read_only && <span className="badge plain">{t("只读")}</span>}
                 meta={[<span className="mono">{p.prefix}…</span>, fmtScopes(p.paths), t("最近使用 {b}", { b: fmtUnix(p.last_used) })]} />
             ))}
@@ -478,7 +490,7 @@ function McpCard({ admin, list, reload, load }: { admin: boolean; list: MCPToken
     <section className="glass" aria-labelledby="h-mcp">
       <div className="card-head">
         <Bot className="card-ic" /><h2 id="h-mcp" className="grow">{t("API 令牌（MCP 和 HTTP 接口）")}</h2>
-        <button className="btn sm" onClick={() => setCreating(true)}><Plus />{t("新建")}</button>
+        <button className="btn sm" onClick={() => { dropEdit(); setCreating(true); }}><Plus />{t("新建")}</button>
       </div>
       <div className="card-body col" style={{ gap: 12 }}>
         <p className="dim">{t("让 AI 客户端（MCP）、脚本和其他应用浏览、搜索、上传下载和整理你的文件。每个应用单独一个令牌，可以限定目录、只读和有效期，随时修改或吊销；权限不会超过你自己的。账号、密码和安全设置只能在网页上改。")}</p>
@@ -488,7 +500,7 @@ function McpCard({ admin, list, reload, load }: { admin: boolean; list: MCPToken
         {list.length > 0 && (
           <ul className="kv-list" role="list">
             {list.map((p) => (
-              <CredentialRow key={p.id} name={p.name} busy={waiting === p.id} onEdit={() => edit(p.id)} onRevoke={() => setDeleting(p)} tags={<>
+              <CredentialRow key={p.id} name={p.name} busy={waiting === p.id} onEdit={() => edit(p.id)} onRevoke={() => { dropEdit(); setDeleting(p); }} tags={<>
                 {p.read_only && <span className="badge plain">{t("只读")}</span>}
                 {p.allow_settings && <span className="badge plain">{t("已允许修改设置")}</span>}
                 {p.expires_at > 0 && p.expires_at < now && <span className="badge crit">{t("已过期")}</span>}
