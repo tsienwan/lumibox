@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -261,5 +262,57 @@ func TestHTTPStall(t *testing.T) {
 	}
 	if ents, _ := os.ReadDir(dir); len(ents) != 0 {
 		t.Fatalf("失败后不该留下半截文件：%v", ents)
+	}
+}
+
+// 下载途中任务目录可能被换成链接（目录所在的地方外部工具也能写，对方的服务器又能拖着不回）：
+// 新建、删除文件都只能在原来那个目录里，不能跟着链接走到外面。
+func TestHTTPStaysInDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 上开着的目录不能改名，换不掉")
+	}
+	asked, reply := make(chan struct{}), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked <- struct{}{}
+		<-reply
+		_, _ = io.WriteString(w, "内容")
+	}))
+	defer srv.Close()
+	base := t.TempDir()
+	dir, other := filepath.Join(base, "task-1"), filepath.Join(base, "别处")
+	for _, d := range []string{dir, other} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := NewHTTP(HTTPConfig{AllowPrivate: true})
+	id, err := h.Add(context.Background(), Source{URL: srv.URL + "/x.db"}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-asked
+	if err := errors.Join(os.Rename(dir, dir+"-旧"), os.Symlink(other, dir)); err != nil {
+		t.Fatal(err)
+	}
+	close(reply)
+	if st := waitStatus(t, h, id, func(s Status) bool { return s.State == Done || s.State == Failed }); st.State != Done {
+		t.Fatalf("应该照常下完：%+v", st)
+	}
+	if ents, _ := os.ReadDir(other); len(ents) != 0 {
+		t.Fatalf("跟着链接写到外面去了：%v", ents)
+	}
+	if err := os.WriteFile(filepath.Join(other, "x.db"), []byte("别人的"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Remove(context.Background(), id, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(other, "x.db")); err != nil {
+		t.Fatalf("跟着链接删到外面去了：%v", err)
+	}
+
+	// 一开始就是链接的不用。
+	if _, err := h.Add(context.Background(), Source{URL: srv.URL + "/x.db"}, dir); err == nil {
+		t.Fatal("任务目录是链接时不能往里下")
 	}
 }

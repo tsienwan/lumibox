@@ -63,6 +63,8 @@ type Tool interface {
 	Ready(ctx context.Context) error // 连得上、认证通过
 	Add(ctx context.Context, src Source, dir string) (handle string, err error)
 	Status(ctx context.Context, handle string) (Status, error)
+	// Remove 删除任务。deleteFiles 只是请工具把它下的文件一起删掉（aria2 没有这个功能），清空任务目录由调用方自己做：
+	// 不能按工具报告的路径在本机删文件，它说的不一定是真的。
 	Remove(ctx context.Context, handle string, deleteFiles bool) error
 }
 
@@ -164,8 +166,43 @@ func Pick(want, def string, enabled map[string]bool, src Source) (Info, error) {
 // 另一个容器里的下载工具可以只挂这一个子目录，碰不到旁边的数据库和主密钥。
 func DefaultDir(dataDir string) string { return filepath.Join(dataDir, "offline") }
 
+// OpenDir 打开一个任务自己的下载目录，没有时新建。它所在的临时目录外部工具也能写，这个名字可能先被占了，
+// 或者下载途中被换成链接：不是真正的目录就不用，免得跟着链接走到数据库、主密钥那里。
+func OpenDir(dir string) (*os.Root, error) {
+	tmp, sub := filepath.Split(filepath.Clean(dir))
+	if err := os.MkdirAll(tmp, 0o755); err != nil {
+		return nil, err
+	}
+	base, err := os.OpenRoot(tmp)
+	if err != nil {
+		return nil, err
+	}
+	defer base.Close()
+	if err := base.Mkdir(sub, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	want, err := base.Lstat(sub)
+	if err != nil {
+		return nil, err
+	}
+	if !want.IsDir() {
+		return nil, errTaskDir
+	}
+	root, err := base.OpenRoot(sub)
+	if err != nil {
+		return nil, err
+	}
+	// 看完到打开之间也可能被换掉，核对打开的就是刚才看到的那个。
+	if got, err := root.Stat("."); err != nil || !os.SameFile(want, got) {
+		root.Close()
+		return nil, errTaskDir
+	}
+	return root, nil
+}
+
 // 公共错误。
 var (
+	errTaskDir     = errors.New("这个任务的下载目录被换成了别的东西，没有继续")
 	ErrAuth        = errors.New("离线下载工具认证失败，检查用户名、密码或密钥")
 	ErrNotFound    = errors.New("下载工具里找不到这个任务")
 	ErrUnsupported = errors.New("这个下载工具不支持这种来源")
@@ -251,39 +288,6 @@ func relPath(dir, p string) (string, bool) {
 		return "", false
 	}
 	return filepath.ToSlash(r), true
-}
-
-// removeUnder 删除 dir 里的这些文件（相对路径），再清掉因此变空的子目录。不会删 dir 本身，也不会碰 dir 之外的东西。
-func removeUnder(dir string, rels []string) error {
-	var firstErr error
-	parents := map[string]bool{}
-	for _, r := range rels {
-		full := filepath.Join(dir, filepath.FromSlash(r))
-		if _, ok := relPath(dir, full); !ok {
-			continue
-		}
-		if err := os.Remove(full); err != nil && !errors.Is(err, os.ErrNotExist) && firstErr == nil {
-			firstErr = err
-		}
-		for p := filepath.Dir(full); ; p = filepath.Dir(p) {
-			if _, ok := relPath(dir, p); !ok {
-				break
-			}
-			parents[p] = true
-		}
-	}
-	// 由深到浅删除空目录；不空的目录 os.Remove 会失败，忽略即可。
-	for len(parents) > 0 {
-		deepest := ""
-		for p := range parents {
-			if len(p) > len(deepest) {
-				deepest = p
-			}
-		}
-		delete(parents, deepest)
-		_ = os.Remove(deepest)
-	}
-	return firstErr
 }
 
 const maxRPCBody = 16 << 20

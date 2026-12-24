@@ -234,9 +234,9 @@ func aria2Name(st aria2Status) string {
 	return ""
 }
 
-// Remove 删除整条任务链。aria2 自己不删文件，deleteFiles 时由这里删掉下载目录里属于这个任务的文件。
-func (a *Aria2) Remove(ctx context.Context, handle string, deleteFiles bool) error {
-	gids, st, err := a.chain(ctx, handle)
+// Remove 删除整条任务链。aria2 没有删文件的功能，下好的文件由调用方清空任务目录。
+func (a *Aria2) Remove(ctx context.Context, handle string, _ bool) error {
+	gids, _, err := a.chain(ctx, handle)
 	if err != nil && len(gids) == 0 {
 		return err
 	}
@@ -264,19 +264,5 @@ func (a *Aria2) Remove(ctx context.Context, handle string, deleteFiles bool) err
 		}
 		_ = a.call(ctx, "aria2.removeDownloadResult", nil, g)
 	}
-	if !deleteFiles || !filepath.IsAbs(st.Dir) {
-		return nil
-	}
-	var rels []string
-	if name := aria2Name(st); name != "" && !isMetadataOnly(st) {
-		if r, ok := relPath(st.Dir, name+".aria2"); ok && !strings.Contains(r, "/") {
-			rels = append(rels, r)
-		}
-	}
-	for _, f := range st.Files {
-		if r, ok := relPath(st.Dir, f.Path); ok && !strings.HasPrefix(path.Base(r), "[METADATA]") {
-			rels = append(rels, r, r+".aria2")
-		}
-	}
-	return removeUnder(st.Dir, rels)
+	return nil
 }

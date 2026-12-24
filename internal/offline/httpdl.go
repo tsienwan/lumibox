@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"path"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,10 +39,11 @@ type HTTP struct {
 type httpTask struct {
 	cancel context.CancelFunc
 	done   chan struct{}
+	dir    *os.Root // 下载目录：一直开着，中途被换成链接也还是原来那个
 
 	mu       sync.Mutex
 	st       Status
-	file     string // 已经创建的文件的完整路径
+	file     string // 已经创建的文件名
 	winStart time.Time
 	winBytes int64
 }
@@ -164,22 +164,23 @@ func (h *HTTP) Add(_ context.Context, src Source, dir string) (string, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return "", errHTTPOnly
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	root, err := OpenDir(dir)
+	if err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	t := &httpTask{cancel: cancel, done: make(chan struct{}), st: Status{State: Waiting, Name: src.Name, Dir: dir}}
+	t := &httpTask{cancel: cancel, done: make(chan struct{}), dir: root, st: Status{State: Waiting, Name: src.Name, Dir: dir}}
 	id := randomID(12)
 	h.mu.Lock()
 	h.tasks[id] = t
 	h.mu.Unlock()
-	go h.run(ctx, t, u, dir, src.Wrap)
+	go h.run(ctx, t, u, src.Wrap)
 	return id, nil
 }
 
-func (h *HTTP) run(ctx context.Context, t *httpTask, u *url.URL, dir string, wrap func(io.Reader) io.Reader) {
+func (h *HTTP) run(ctx context.Context, t *httpTask, u *url.URL, wrap func(io.Reader) io.Reader) {
 	defer close(t.done)
-	err := h.download(ctx, t, u, dir, wrap)
+	err := h.download(ctx, t, u, wrap)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.st.Speed = 0
@@ -188,7 +189,7 @@ func (h *HTTP) run(ctx context.Context, t *httpTask, u *url.URL, dir string, wra
 		return
 	}
 	if t.file != "" {
-		_ = os.Remove(t.file)
+		_ = t.dir.Remove(t.file)
 		t.file = ""
 	}
 	t.st.State = Failed
@@ -206,7 +207,7 @@ func (h *HTTP) run(ctx context.Context, t *httpTask, u *url.URL, dir string, wra
 // stallTimeout 是下载中允许多久收不到数据。对方发完响应头就不再发数据时，不能让任务一直挂在“下载中”。
 var stallTimeout = 2 * time.Minute
 
-func (h *HTTP) download(ctx context.Context, t *httpTask, u *url.URL, dir string, wrap func(io.Reader) io.Reader) (err error) {
+func (h *HTTP) download(ctx context.Context, t *httpTask, u *url.URL, wrap func(io.Reader) io.Reader) (err error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	watchdog := time.AfterFunc(stallTimeout, func() { cancel(errStalled) })
@@ -231,17 +232,16 @@ func (h *HTTP) download(ctx context.Context, t *httpTask, u *url.URL, dir string
 	if h.cfg.MaxSize > 0 && resp.ContentLength > h.cfg.MaxSize {
 		return errTooLarge
 	}
-	name := fileNameFrom(resp)
-	f, full, err := createUnique(dir, name)
+	f, name, err := createUnique(t.dir, fileNameFrom(resp))
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 	t.mu.Lock()
-	t.file = full
+	t.file = name
 	t.st.State = Downloading
 	if t.st.Name == "" {
-		t.st.Name = filepath.Base(full)
+		t.st.Name = name
 	}
 	if resp.ContentLength > 0 {
 		t.st.Total = resp.ContentLength
@@ -271,7 +271,7 @@ func (h *HTTP) download(ctx context.Context, t *httpTask, u *url.URL, dir string
 	}
 	t.mu.Lock()
 	t.st.Total, t.st.Done = n, n
-	t.st.Files = []File{{Path: filepath.Base(full), Size: n}}
+	t.st.Files = []File{{Path: name, Size: n}}
 	t.mu.Unlock()
 	return nil
 }
@@ -363,8 +363,8 @@ func sanitizeName(s string) string {
 	return s
 }
 
-// createUnique 在 dir 里新建文件，重名时加“ (1)”“ (2)”……，不会覆盖已有文件。
-func createUnique(dir, name string) (*os.File, string, error) {
+// createUnique 在 dir 里新建文件，重名时加“ (1)”“ (2)”……，不会覆盖已有文件。返回实际用的文件名。
+func createUnique(dir *os.Root, name string) (*os.File, string, error) {
 	ext := path.Ext(name)
 	stem := strings.TrimSuffix(name, ext)
 	for i := 0; i < 1000; i++ {
@@ -372,10 +372,9 @@ func createUnique(dir, name string) (*os.File, string, error) {
 		if i > 0 {
 			n = stem + " (" + strconv.Itoa(i) + ")" + ext
 		}
-		full := filepath.Join(dir, n)
-		f, err := os.OpenFile(full, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		f, err := dir.OpenFile(n, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 		if err == nil {
-			return f, full, nil
+			return f, n, nil
 		}
 		if !errors.Is(err, os.ErrExist) {
 			return nil, "", err
@@ -416,12 +415,13 @@ func (h *HTTP) Remove(ctx context.Context, handle string, deleteFiles bool) erro
 	h.mu.Lock()
 	delete(h.tasks, handle)
 	h.mu.Unlock()
+	defer t.dir.Close()
 	if deleteFiles {
 		t.mu.Lock()
 		file := t.file
 		t.mu.Unlock()
 		if file != "" {
-			if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if err := t.dir.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
 		}

@@ -201,11 +201,11 @@ func TestAria2(t *testing.T) {
 	if left != 0 {
 		t.Fatalf("还剩 %d 个任务没删", left)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "demo")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("文件应该被删掉了：%v", err)
-	}
-	if _, err := os.Stat(dir); err != nil {
-		t.Fatalf("下载目录本身不能删：%v", err)
+	// aria2 自己不删文件，由调用方清空任务目录。这里不按 aria2 说的路径去删：它说的不一定是真的，也可能经过链接走到外面。
+	for _, n := range []string{"a.bin", "b.bin"} {
+		if _, err := os.Stat(filepath.Join(dir, "demo", n)); err != nil {
+			t.Fatalf("不能按 aria2 报告的路径删文件：%v", err)
+		}
 	}
 	if _, err := a.Status(ctx, gid); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("删除后应该找不到，得到 %v", err)

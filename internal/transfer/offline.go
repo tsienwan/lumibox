@@ -101,10 +101,7 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 			cleanup()
 		}
 	}
-	if err := os.MkdirAll(localTmp, 0o755); err != nil {
-		return err
-	}
-	dir, err := openTaskDir(localTmp, sub)
+	dir, err := offline.OpenDir(localDir)
 	if err != nil {
 		return err
 	}
@@ -159,7 +156,7 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 		}
 	}
 	// 只信任本机临时目录：工具报告的路径只取相对部分，在任务目录里打开。
-	if dir, err = openTaskDir(localTmp, sub); err != nil {
+	if dir, err = offline.OpenDir(localDir); err != nil {
 		cleanup()
 		return err
 	}
@@ -195,40 +192,9 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 }
 
 var (
-	errTaskDir  = errors.New("这个任务的下载目录被换成了别的东西，没有继续")
 	errBadLink  = errors.New("这是个链接，没有指向这次下载的文件，没有存进网盘")
 	errNotAFile = errors.New("不是普通文件，没有存进网盘")
 )
-
-// openTaskDir 打开临时目录里这个任务自己的目录，没有时新建。临时目录外部工具也能写，这个名字可能先被占了，
-// 或者下载途中被换成链接：不是真正的目录就不用，免得跟着链接走到数据库、主密钥那里。
-func openTaskDir(tmp, sub string) (*os.Root, error) {
-	base, err := os.OpenRoot(tmp)
-	if err != nil {
-		return nil, err
-	}
-	defer base.Close()
-	if err := base.Mkdir(sub, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
-		return nil, err
-	}
-	want, err := base.Lstat(sub)
-	if err != nil {
-		return nil, err
-	}
-	if !want.IsDir() {
-		return nil, errTaskDir
-	}
-	dir, err := base.OpenRoot(sub)
-	if err != nil {
-		return nil, err
-	}
-	// 看完到打开之间也可能被换掉，核对打开的就是刚才看到的那个。
-	if got, err := dir.Stat("."); err != nil || !os.SameFile(want, got) {
-		dir.Close()
-		return nil, errTaskDir
-	}
-	return dir, nil
-}
 
 // openDownloaded 打开任务目录里下载好的文件。指向同一个任务里别的文件的链接照常，指到外面的打不开；
 // 只接受普通文件，大小以打开的这个文件为准。
