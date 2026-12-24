@@ -48,7 +48,7 @@ func (s *Service) RegisterOffline(m *task.Manager, workers int, tools OfflineToo
 type offlineCP struct {
 	Tool   string `json:"tool"` // 交给了哪个工具：重启后回到它那里找，期间改了设置也不重新选
 	Handle string `json:"handle"`
-	Phase  string `json:"phase"` // download / upload
+	Sent   int    `json:"sent"` // 下完以后已经处理过几个文件：重启后从下一个接着存
 }
 
 func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineTools) error {
@@ -101,7 +101,7 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 		if err != nil {
 			return err
 		}
-		cp = offlineCP{Tool: tool.Slug(), Handle: hd, Phase: "download"}
+		cp = offlineCP{Tool: tool.Slug(), Handle: hd}
 		save()
 	}
 	cleanup := func() {
@@ -110,46 +110,39 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 		tool.Remove(rc, cp.Handle, true)
 		os.RemoveAll(localDir)
 	}
+	// stopped 在任务被打断时用：有人取消就清掉工具里的任务和临时文件；程序在退出时都留着，下次启动接着做。
+	stopped := func() error {
+		if !h.Quitting() {
+			cleanup()
+		}
+		return ctx.Err()
+	}
+	// 重启以后也从这里开始：工具可能刚启动、还在检查文件，等它说下完了才有文件列表。
 	var st offline.Status
-	for cp.Phase == "download" {
+	for {
 		st, err = tool.Status(ctx, cp.Handle)
+		if ctx.Err() != nil {
+			return stopped()
+		}
 		if err != nil {
-			if ctx.Err() != nil {
-				if errors.Is(ctx.Err(), context.Canceled) {
-					cleanup()
-				}
-				return ctx.Err()
-			}
 			return err
 		}
 		h.SetTotal(-1, st.Total)
 		h.AddDone(0, st.Done-h.DoneBytes())
-		switch st.State {
-		case offline.Failed:
+		if st.State == offline.Failed {
 			cleanup()
 			if st.Error == "" {
 				st.Error = "下载失败"
 			}
 			return errors.New(st.Error)
-		case offline.Done, offline.Seeding:
-			cp.Phase = "upload"
-			save()
 		}
-		if cp.Phase == "download" {
-			select {
-			case <-ctx.Done():
-				// 取消（不是程序退出）时清掉工具里的任务和临时文件。
-				if errors.Is(ctx.Err(), context.Canceled) {
-					cleanup()
-				}
-				return ctx.Err()
-			case <-time.After(3 * time.Second):
-			}
+		if st.State == offline.Done || st.State == offline.Seeding {
+			break
 		}
-	}
-	if len(st.Files) == 0 {
-		if st, err = tool.Status(ctx, cp.Handle); err != nil {
-			return err
+		select {
+		case <-ctx.Done():
+			return stopped()
+		case <-time.After(3 * time.Second):
 		}
 	}
 	// 只信任本机临时目录：工具报告的路径只取相对部分，在任务目录里打开。
@@ -159,22 +152,29 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 	}
 	defer dir.Close()
 	h.SetTotal(int64(len(st.Files)), -1)
-	for _, f := range st.Files {
-		if err := ctx.Err(); err != nil {
-			return err
+	for i, f := range st.Files {
+		if i < cp.Sent {
+			continue
+		}
+		if ctx.Err() != nil {
+			dir.Close()
+			return stopped()
 		}
 		rel := path.Clean("/" + strings.ReplaceAll(f.Path, `\`, "/"))
 		if rel == "/" {
 			h.Fail(f.Path, errors.New("路径不合法"))
-			continue
-		}
-		if err := s.uploadLocal(ctx, dir, rel[1:], path.Join(p.Dst, path.Dir(rel)), path.Base(rel)); err != nil {
+		} else if err := s.uploadLocal(ctx, dir, rel[1:], path.Join(p.Dst, path.Dir(rel)), path.Base(rel)); err == nil {
+			h.AddDone(1, 0)
+			top, _, _ := strings.Cut(rel[1:], "/")
+			h.SetResult(top) // 下载到的文件，或者装着它们的目录
+		} else if ctx.Err() != nil { // 是被打断的，不是这个文件存不进去
+			dir.Close()
+			return stopped()
+		} else {
 			h.Fail(rel, err)
-			continue
 		}
-		h.AddDone(1, 0)
-		top, _, _ := strings.Cut(strings.TrimPrefix(rel, "/"), "/")
-		h.SetResult(top) // 下载到的文件，或者装着它们的目录
+		cp.Sent = i + 1
+		save()
 	}
 	dir.Close() // Windows 上目录开着时删不掉
 	cleanup()

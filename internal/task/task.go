@@ -101,6 +101,9 @@ func (h *Handle) Params(dst any) error { return json.Unmarshal(h.params, dst) }
 // Checkpoint 返回上次保存的检查点（新任务为空）。
 func (h *Handle) Checkpoint() string { return h.checkpoint }
 
+// Quitting 报告程序是不是正在退出。这时任务也会被打断，但下次启动会从检查点接着做，不能当成有人取消了。
+func (h *Handle) Quitting() bool { return h.m.ctx.Err() != nil }
+
 // SaveCheckpoint 保存检查点（连同进度）。
 func (h *Handle) SaveCheckpoint(cp string) {
 	h.mu.Lock()

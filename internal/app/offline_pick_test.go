@@ -193,7 +193,7 @@ func TestOfflineResumesSameTool(t *testing.T) {
 	e := newEnv(t)
 	tmp := offline.DefaultDir(filepath.Join(e.dir, "data"))
 	var asked []string
-	res, err := e.db.Exec(`INSERT INTO tasks(kind, state, creator_id, title, params, checkpoint, created_at) VALUES (?, ?, ?, '', '{"v":1,"url":"magnet:?xt=urn:btih:x","dst":"/甲"}', '{"tool":"aria2","handle":"gid","phase":"download"}', 1)`,
+	res, err := e.db.Exec(`INSERT INTO tasks(kind, state, creator_id, title, params, checkpoint, created_at) VALUES (?, ?, ?, '', '{"v":1,"url":"magnet:?xt=urn:btih:x","dst":"/甲"}', '{"tool":"aria2","handle":"gid"}', 1)`,
 		transfer.KindOffline, task.Waiting, e.admin.ID)
 	if err != nil {
 		t.Fatal(err)
