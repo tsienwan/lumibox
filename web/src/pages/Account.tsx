@@ -1,7 +1,7 @@
 // 设置页的个人分区：头像、密码、两步验证、Passkey、登录设备、应用密码（WebDAV）、API 令牌（MCP 和 HTTP 接口）、单点登录绑定、语言和主题。
 import { Select } from "../components/Select";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Bot, Camera, CircleAlert, Download, ExternalLink, Fingerprint, History, ImageUp, KeyRound, Laptop, Link2, LogOut, Pencil, Plus, ShieldCheck, ShieldOff, Smartphone, Trash2, Unlink, UserRound } from "lucide-react";
+import { Bot, Camera, CircleAlert, Download, ExternalLink, Fingerprint, History, ImageUp, KeyRound, Laptop, Link2, LoaderCircle, LogOut, Pencil, Plus, ShieldCheck, ShieldOff, Smartphone, Trash2, Unlink, UserRound } from "lucide-react";
 import { api, saveBlob, type AppPassword, type MCPToken, type Me, type SessionItem, type User } from "../api";
 import { QR } from "../components/QR";
 import { languages, langMode, setLang, t, useT, type LangMode } from "../i18n";
@@ -19,10 +19,12 @@ export type AccountSec = "account" | "security" | "access" | "prefs";
 export function AccountPane({ sec, user, avatar, recent, onChanged }: { sec: AccountSec; user: User; avatar?: number; recent: boolean; onChanged: () => void }) {
   const [me, setMe] = useState<Me | null>(null);
   const [err, setErr] = useState("");
-  const reload = useCallback(() => api.me().then((m) => { setMe(m); setErr(""); }, (e) => setErr((e as Error).message)), []);
+  const loadMe = useCallback(() => api.me().then((m) => { setMe(m); setErr(""); return m; }), []);
+  const reload = useCallback(() => loadMe().then(() => {}, (e) => setErr((e as Error).message)), [loadMe]);
   // 令牌列表和账号信息一起等，不让它读到后才接在卡片下面；读不出来时提示一声，别的照样能用。
   const [tokens, setTokens] = useState<MCPToken[] | null>(null);
-  const reloadTokens = useCallback(() => { api.mcpTokens().then((l) => setTokens(l ?? []), (e) => { toastErr(e); setTokens((l) => l ?? []); }); }, []);
+  const loadTokens = useCallback(() => api.mcpTokens().then((l) => { setTokens(l ?? []); return l ?? []; }), []);
+  const reloadTokens = useCallback(() => { loadTokens().catch((e) => { toastErr(e); setTokens((l) => l ?? []); }); }, [loadTokens]);
   useEffect(() => { if (sec === "security" || sec === "access") reload(); if (sec === "access") reloadTokens(); }, [sec, reload, reloadTokens]);
   if (sec === "account") return <><ProfileCard user={user} avatar={avatar} onChanged={onChanged} /><PasswordCard /><RecentCard on={recent} onChanged={onChanged} /></>;
   if (sec === "prefs") return <PrefsCard />;
@@ -38,8 +40,8 @@ export function AccountPane({ sec, user, avatar, recent, onChanged }: { sec: Acc
     <SessionsCard />
   </>;
   return <>
-    <AppPasswordCard me={me} reload={reload} />
-    <McpCard admin={me.user.role === "admin"} list={tokens ?? []} reload={reloadTokens} />
+    <AppPasswordCard me={me} reload={reload} load={() => loadMe().then((m) => m.app_passwords ?? [])} />
+    <McpCard admin={me.user.role === "admin"} list={tokens ?? []} reload={reloadTokens} load={loadTokens} />
   </>;
 }
 
@@ -318,11 +320,31 @@ function PasskeyCard({ me, reload }: { me: Me; reload: () => void }) {
 // plainConn 报告设置页是不是从明文 HTTP 地址打开的（本机地址除外）。API 令牌和 WebDAV 只在加密连接上被接受（见 httpsec.Encrypted）。
 const plainConn = () => location.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 
-function AppPasswordCard({ me, reload }: { me: Me; reload: () => void }) {
+/**
+ * 点“修改”时先重新读一次，再按读到的打开窗口：这一页可能开了很久，拿当时的内容填窗口，只想改个名字，
+ * 一保存就把别处刚收紧的权限又放了回去。waiting 是读得慢、要转圈的那一行：多数时候一下就读到了，不转，免得闪。
+ */
+function useFreshEdit<T extends { id: number }>(load: () => Promise<T[]>, gone: string) {
+  const [editing, setEditing] = useState<T | null>(null);
+  const [waiting, setWaiting] = useState(0);
+  const reading = useRef(false);
+  const edit = async (id: number) => {
+    if (reading.current) return;
+    reading.current = true;
+    const slow = window.setTimeout(() => setWaiting(id), 250);
+    try {
+      const item = (await load()).find((x) => x.id === id);
+      if (item) setEditing(item); else toast(gone, "err"); // 别处吊销了；列表已经换成刚读到的
+    } catch (e) { toastErr(e); } finally { reading.current = false; window.clearTimeout(slow); setWaiting(0); }
+  };
+  return { editing, waiting, edit, close: () => setEditing(null) };
+}
+
+function AppPasswordCard({ me, reload, load }: { me: Me; reload: () => void; load: () => Promise<AppPassword[]> }) {
   const t = useT();
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<{ password: string; item: AppPassword } | null>(null);
-  const [editing, setEditing] = useState<AppPassword | null>(null);
+  const { editing, waiting, edit, close } = useFreshEdit(load, t("应用密码不存在"));
   const [deleting, setDeleting] = useState<AppPassword | null>(null);
   const list = me.app_passwords ?? [];
   const dav = location.origin + "/dav/";
@@ -339,7 +361,7 @@ function AppPasswordCard({ me, reload }: { me: Me; reload: () => void }) {
         {list.length > 0 && (
           <ul className="kv-list" role="list">
             {list.map((p) => (
-              <CredentialRow key={p.id} name={p.name} onEdit={() => setEditing(p)} onRevoke={() => setDeleting(p)}
+              <CredentialRow key={p.id} name={p.name} busy={waiting === p.id} onEdit={() => edit(p.id)} onRevoke={() => setDeleting(p)}
                 tags={p.read_only && <span className="badge plain">{t("只读")}</span>}
                 meta={[<span className="mono">{p.prefix}…</span>, fmtScopes(p.paths), t("最近使用 {b}", { b: fmtUnix(p.last_used) })]} />
             ))}
@@ -347,7 +369,7 @@ function AppPasswordCard({ me, reload }: { me: Me; reload: () => void }) {
         )}
       </div>
       {creating && <AppPasswordDialog onClose={() => setCreating(false)} onCreated={(r) => { setCreating(false); setCreated(r); reload(); }} />}
-      {editing && <AppPasswordDialog item={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); toast(t("已保存")); reload(); }} />}
+      {editing && <AppPasswordDialog item={editing} onClose={close} onSaved={() => { close(); toast(t("已保存")); reload(); }} />}
       {created && (
         <Modal title={t("应用密码已创建")} onClose={() => setCreated(null)} foot={<button className="btn primary" onClick={() => setCreated(null)}>{t("我已保存")}</button>}>
           <div className="note warn"><CircleAlert /><span>{t("密码只显示这一次，关掉后不能再查看。")}</span></div>
@@ -367,7 +389,7 @@ function AppPasswordCard({ me, reload }: { me: Me; reload: () => void }) {
 }
 
 /** 应用密码、API 令牌列表里的一行。名字长、标签多时往下换行，不截断；meta 里的每一段整段换行，日期不从中间断开。 */
-function CredentialRow({ name, tags, meta, onEdit, onRevoke }: { name: string; tags: ReactNode; meta: ReactNode[]; onEdit: () => void; onRevoke: () => void }) {
+function CredentialRow({ name, tags, meta, busy, onEdit, onRevoke }: { name: string; tags: ReactNode; meta: ReactNode[]; busy: boolean; onEdit: () => void; onRevoke: () => void }) {
   const t = useT();
   return (
     <li>
@@ -376,7 +398,7 @@ function CredentialRow({ name, tags, meta, onEdit, onRevoke }: { name: string; t
         <span className="cred-meta muted">{meta.map((m, i) => <span key={i}>{m}</span>)}</span>
       </div>
       <span className="rows-acts">
-        <button className="icon-btn sm" onClick={onEdit} aria-label={t("修改 {name}", { name })} title={t("修改")}><Pencil /></button>
+        <button className="icon-btn sm" onClick={onEdit} aria-busy={busy} aria-label={t("修改 {name}", { name })} title={t("修改")}>{busy ? <LoaderCircle className="spin" /> : <Pencil />}</button>
         <button className="icon-btn sm" onClick={onRevoke} aria-label={t("吊销 {name}", { name })} title={t("吊销")}><Trash2 /></button>
       </span>
     </li>
@@ -430,11 +452,11 @@ function AppPasswordDialog({ item, onClose, onCreated, onSaved }: { item?: AppPa
   );
 }
 
-function McpCard({ admin, list, reload }: { admin: boolean; list: MCPToken[]; reload: () => void }) {
+function McpCard({ admin, list, reload, load }: { admin: boolean; list: MCPToken[]; reload: () => void; load: () => Promise<MCPToken[]> }) {
   const t = useT();
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<{ token: string; item: MCPToken; endpoint: string } | null>(null);
-  const [editing, setEditing] = useState<MCPToken | null>(null);
+  const { editing, waiting, edit, close } = useFreshEdit(load, t("API 令牌不存在"));
   const [deleting, setDeleting] = useState<MCPToken | null>(null);
   const endpoint = location.origin + "/mcp";
   const apiBase = location.origin + "/api/v1";
@@ -458,7 +480,7 @@ function McpCard({ admin, list, reload }: { admin: boolean; list: MCPToken[]; re
         {list.length > 0 && (
           <ul className="kv-list" role="list">
             {list.map((p) => (
-              <CredentialRow key={p.id} name={p.name} onEdit={() => setEditing(p)} onRevoke={() => setDeleting(p)} tags={<>
+              <CredentialRow key={p.id} name={p.name} busy={waiting === p.id} onEdit={() => edit(p.id)} onRevoke={() => setDeleting(p)} tags={<>
                 {p.read_only && <span className="badge plain">{t("只读")}</span>}
                 {p.allow_settings && <span className="badge plain">{t("已允许修改设置")}</span>}
                 {p.expires_at > 0 && p.expires_at < now && <span className="badge crit">{t("已过期")}</span>}
@@ -469,7 +491,7 @@ function McpCard({ admin, list, reload }: { admin: boolean; list: MCPToken[]; re
         )}
       </div>
       {creating && <McpTokenDialog admin={admin} onClose={() => setCreating(false)} onCreated={(r) => { setCreating(false); setCreated(r); reload(); }} />}
-      {editing && <McpTokenDialog admin={admin} item={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); toast(t("已保存")); reload(); }} />}
+      {editing && <McpTokenDialog admin={admin} item={editing} onClose={close} onSaved={() => { close(); toast(t("已保存")); reload(); }} />}
       {created && (
         <Modal wide title={t("API 令牌已创建")} onClose={() => setCreated(null)} foot={<button className="btn primary" onClick={() => setCreated(null)}>{t("我已保存")}</button>}>
           <div className="note warn"><CircleAlert /><span>{t("令牌只显示这一次，关掉后不能再查看。")}</span></div>
