@@ -403,3 +403,45 @@ func TestOfflineStrayRemovedLater(t *testing.T) {
 		t.Fatalf("删任务时应该把欠的删掉：%d 次", tool.wiped)
 	}
 }
+
+// 没存进去的还占着多少，任务里要写着；重试存好、任务没了就不再写。还没下完的按下到的算。
+func TestOfflineKeptSize(t *testing.T) {
+	e := newEnv(t)
+	tool := &keepTool{files: []string{"集/一.txt", "集/二.txt"}, states: []offline.State{offline.Done}}
+	tmp, tools := offlineDir(t, e, tool)
+	quit := e.reboot(nil, tools)
+	defer func() { quit() }()
+	block := filepath.Join(e.dir, "a", "集")
+	noErr(t, os.WriteFile(block, nil, 0o644))
+	id := e.offline(transfer.OfflineParams{})
+	size := int64(2 * len("内容：集/一.txt"))
+	if tk := e.wait(id); tk.State != task.Failed || tk.Kept != size {
+		t.Fatalf("应该写着占了 %d：%s %q %d", size, tk.State, tk.Error, tk.Kept)
+	}
+	noErr(t, os.Remove(block), e.tasks.Retry(id))
+	if tk := e.wait(id); tk.State != task.Succeeded || tk.Kept != 0 {
+		t.Fatalf("存好了就不占了：%s %q %d", tk.State, tk.Error, tk.Kept)
+	}
+
+	// 下到一半失败：文件先撑到了最后的大小，按下到的算。
+	tool.mu.Lock()
+	tool.states, tool.fail = []offline.State{offline.Downloading}, offline.ErrAuth
+	tool.mu.Unlock()
+	if tk := e.wait(e.offline(transfer.OfflineParams{})); tk.State != task.Failed || tk.Kept != 0 {
+		t.Fatalf("一点都没下到，不该说占了地方：%s %q %d", tk.State, tk.Error, tk.Kept)
+	}
+
+	// 排队时取消：清掉了，不再写着。
+	tool.mu.Lock()
+	tool.states = []offline.State{offline.Done}
+	tool.mu.Unlock()
+	noErr(t, os.RemoveAll(block), os.WriteFile(block, nil, 0o644))
+	id = e.offline(transfer.OfflineParams{})
+	e.wait(id)
+	quit() // 排着队就行，不让它真的开始
+	_, err := e.db.Exec(`UPDATE tasks SET state = ? WHERE id = ?`, task.Waiting, id)
+	noErr(t, err, e.tasks.Cancel(id))
+	if tk, _ := e.tasks.Get(id); tk.State != task.Canceled || tk.Kept != 0 || !gone(filepath.Join(tmp, "task-"+strconv.FormatInt(id, 10))) {
+		t.Fatalf("取消了就不占了：%s %d", tk.State, tk.Kept)
+	}
+}

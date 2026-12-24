@@ -168,6 +168,7 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 	}
 	json.Unmarshal([]byte(h.Checkpoint()), &r.cp)
 	json.Unmarshal([]byte(h.Layout()), &r.lay)
+	defer func() { h.SetKept(r.kept()) }()
 	// 点“重试”时会清空失败记录，重启接着做时不会：没存进去的只在点了“重试”以后再存。
 	if h.Failures() == 0 {
 		r.cp.Again, r.cp.Left, r.cp.Keep = append(r.cp.Again, r.cp.Left...), nil, false
@@ -190,6 +191,27 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 		return err
 	}
 	return r.put(ctx)
+}
+
+// kept 数出这个任务还有多少字节留在临时目录里：没存进去的要等人重试，或者说不要了，不会自己清掉。
+func (r *offlineRun) kept() (n int64) {
+	dir := cmp.Or(r.lay.Dir, r.cp.Dir)
+	if dir == "" {
+		return 0
+	}
+	filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return nil // 链接指到的不算它的；数不到的就不算
+		}
+		if fi, err := d.Info(); err == nil {
+			n += fi.Size()
+		}
+		return nil
+	})
+	if r.lay.Dir == "" { // 还没下完：有的工具先把文件撑到最后的大小，其实没占那么多
+		n = min(n, r.h.DoneBytes())
+	}
+	return n
 }
 
 // put 把下好的文件存进网盘。

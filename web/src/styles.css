@@ -819,6 +819,7 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline
 .task-ic.run { background: var(--accent-soft); color: var(--accent); }
 .task-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 12.5px; }
 .task-err { font-size: 12.5px; color: var(--crit); overflow-wrap: anywhere; }
+.task-kept { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 2px; font-size: 12.5px; }
 .task-fail { padding: 0 20px 14px 66px; }
 .task-fail .table td { max-width: 420px; }
 

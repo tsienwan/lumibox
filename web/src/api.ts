@@ -143,6 +143,8 @@ export interface Task {
   error?: string; created_at: number; started_at: number; finished_at: number;
   failures?: { path: string; error: string }[] | null;
   creator?: string;
+  /** 结束了还占着多少字节的磁盘：没存进网盘的离线下载，重试存好或者删掉任务才清掉。 */
+  kept?: number;
 }
 
 /** 取消、删除任务的结果：warning 是任务没了、但下载工具里的没删掉时要提醒的话。 */

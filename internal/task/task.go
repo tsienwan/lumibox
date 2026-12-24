@@ -44,6 +44,7 @@ type Task struct {
 	StartedAt  int64           `json:"started_at"`
 	FinishedAt int64           `json:"finished_at"`
 	Speed      int64           `json:"speed,omitempty"` // 字节/秒，只在运行中有
+	Kept       int64           `json:"kept,omitempty"`  // 结束了还占着多少字节的磁盘，重试做成了或者删掉任务才清掉
 }
 
 // Failure 是任务里失败的一项。
@@ -75,6 +76,14 @@ type Handle struct {
 	speed     int64
 	failures  int
 	result    string
+	kept      int64
+}
+
+// SetKept 说明任务结束以后还有多少字节留在磁盘上等着重试。
+func (h *Handle) SetKept(n int64) {
+	h.mu.Lock()
+	h.kept = n
+	h.mu.Unlock()
 }
 
 // SetResult 说明这个任务做出了什么（例如下载到的文件名），通知里用。
@@ -392,7 +401,7 @@ func (m *Manager) schedule(kind string) {
 		if err != nil {
 			return
 		}
-		res, err := m.db.Exec(`UPDATE tasks SET state = ?, started_at = ?, error = '' WHERE id = ? AND state = ?`, Running, time.Now().Unix(), id, Waiting)
+		res, err := m.db.Exec(`UPDATE tasks SET state = ?, started_at = ?, error = '', kept = 0 WHERE id = ? AND state = ?`, Running, time.Now().Unix(), id, Waiting)
 		if err != nil {
 			return
 		}
@@ -439,8 +448,11 @@ func (m *Manager) start(kind string, id, creator int64, params json.RawMessage, 
 			state, msg = Failed, fmt.Sprintf("%d 项失败", h.Failures())
 		}
 		// 做成了就用不着放置计划了。和状态一起改：先清掉它再断电，下次启动会以为还没做过。
-		m.db.Exec(`UPDATE tasks SET state = ?1, error = ?2, finished_at = ?3, layout = CASE WHEN ?1 = ?4 THEN '' ELSE layout END WHERE id = ?5`,
-			state, msg, time.Now().Unix(), Succeeded, id)
+		h.mu.Lock()
+		kept := h.kept
+		h.mu.Unlock()
+		m.db.Exec(`UPDATE tasks SET state = ?1, error = ?2, finished_at = ?3, layout = CASE WHEN ?1 = ?4 THEN '' ELSE layout END, kept = ?5 WHERE id = ?6`,
+			state, msg, time.Now().Unix(), Succeeded, kept, id)
 		m.mu.Lock()
 		delete(m.running, id)
 		m.mu.Unlock()
@@ -502,7 +514,7 @@ func (m *Manager) Cancel(id int64) error {
 	}
 	m.dropping.Lock()
 	defer m.dropping.Unlock()
-	n, err := m.drop(`UPDATE tasks SET state = ?, finished_at = ? WHERE id = ? AND state = ?`, Canceled, time.Now().Unix(), id, Waiting)
+	n, err := m.drop(`UPDATE tasks SET state = ?, finished_at = ?, kept = 0 WHERE id = ? AND state = ?`, Canceled, time.Now().Unix(), id, Waiting)
 	if err != nil {
 		return err
 	}
@@ -585,7 +597,7 @@ func (m *Manager) List(creator int64) ([]*Task, error) {
 }
 
 func (m *Manager) query(where string, args ...any) ([]*Task, error) {
-	rs, err := m.db.Query(`SELECT id, kind, state, creator_id, title, params, done_items, total_items, done_bytes, total_bytes, error, retries, created_at, started_at, finished_at FROM tasks `+where, args...)
+	rs, err := m.db.Query(`SELECT id, kind, state, creator_id, title, params, done_items, total_items, done_bytes, total_bytes, error, retries, created_at, started_at, finished_at, kept FROM tasks `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -594,7 +606,7 @@ func (m *Manager) query(where string, args ...any) ([]*Task, error) {
 	for rs.Next() {
 		var t Task
 		var params string
-		rs.Scan(&t.ID, &t.Kind, &t.State, &t.CreatorID, &t.Title, &params, &t.DoneItems, &t.TotalItems, &t.DoneBytes, &t.TotalBytes, &t.Error, &t.Retries, &t.CreatedAt, &t.StartedAt, &t.FinishedAt)
+		rs.Scan(&t.ID, &t.Kind, &t.State, &t.CreatorID, &t.Title, &params, &t.DoneItems, &t.TotalItems, &t.DoneBytes, &t.TotalBytes, &t.Error, &t.Retries, &t.CreatedAt, &t.StartedAt, &t.FinishedAt, &t.Kept)
 		t.Params = json.RawMessage(params)
 		out = append(out, &t)
 	}

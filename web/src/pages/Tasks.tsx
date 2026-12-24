@@ -28,6 +28,7 @@ export function Tasks({ admin }: { admin: boolean }) {
 
   const running = (list ?? []).filter((x) => active(x.state));
   const finished = (list ?? []).filter((x) => !active(x.state));
+  const kept = finished.reduce((n, x) => n + (x.kept ?? 0), 0);
   const act = async (f: () => Promise<unknown>) => { try { await f(); reload(); } catch (e) { toastErr(e); } };
   const warn = (r: TaskDone) => { if (r.warning) toast(t(r.warning), "err"); };
   const cancel = (x: Task) => act(() => api.cancelTask(x.id).then(warn));
@@ -54,13 +55,14 @@ export function Tasks({ admin }: { admin: boolean }) {
         <Confirm title={t("清空已结束的任务")} action={t("清空")} danger onClose={() => setClearing(false)}
           onConfirm={async () => { await api.clearTasks(admin && all).then(warn); reload(); }}>
           <p>{admin && all ? t("会删除所有人已经结束的任务记录。") : t("会删除你已经结束的任务记录。")}{t("进行中的任务不受影响。")}</p>
+          {kept > 0 && <p>{t("其中没存进网盘的下载还占着 {size}，会一起删掉。", { size: fmtSize(kept) })}</p>}
         </Confirm>
       )}
     </>
   );
 }
 
-interface Acts { act: (f: () => Promise<unknown>) => void; cancel: (x: Task) => void; drop: (x: Task) => void; showCreator: boolean }
+interface Acts { act: (f: () => Promise<unknown>) => void; cancel: (x: Task) => void; drop: (x: Task) => Promise<void>; showCreator: boolean }
 
 function TaskGroup({ title, tasks, ...acts }: Acts & { title: string; tasks: Task[] }) {
   const t = useT();
@@ -80,6 +82,8 @@ function TaskRow({ task, act, cancel, drop, showCreator }: Acts & { task: Task }
   const t = useT();
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<Task | null>(null);
+  const [dropping, setDropping] = useState(false);
+  const kept = active(task.state) ? 0 : task.kept ?? 0;
   const kinds = taskKinds(t);
   const states: Record<string, { label: string; cls: string; icon: React.ReactNode }> = {
     waiting: { label: t("等待中"), cls: "off", icon: <Clock /> },
@@ -121,12 +125,18 @@ function TaskRow({ task, act, cancel, drop, showCreator }: Acts & { task: Task }
             <span>{fmtUnix(task.finished_at || task.started_at || task.created_at)}</span>
           </div>
           {task.error && <span className="task-err">{t(task.error)}</span>}
+          {kept > 0 && (
+            <div className="task-kept">
+              <span>{t("还占着磁盘 {size}", { size: fmtSize(kept) })}</span>
+              <button className="btn sm" onClick={() => setDropping(true)}>{t("不要了")}</button>
+            </div>
+          )}
         </div>
         <div className="row" style={{ gap: 4 }}>
           {hasFailures && <button className="icon-btn sm bare" onClick={expand} aria-expanded={open} aria-label={t("失败的条目")} title={t("失败的条目")}>{open ? <ChevronDown /> : <ChevronRight />}</button>}
           {active(task.state) && <button className="icon-btn sm" onClick={() => cancel(task)} aria-label={t("取消")} title={t("取消")}><X /></button>}
           {(task.state === "failed" || task.state === "canceled") && <button className="icon-btn sm" onClick={() => act(() => api.retryTask(task.id))} aria-label={t("重试")} title={t("重试")}><RotateCw /></button>}
-          {!active(task.state) && <button className="icon-btn sm" onClick={() => drop(task)} aria-label={t("删除")} title={t("删除")}><Trash2 /></button>}
+          {!active(task.state) && !kept && <button className="icon-btn sm" onClick={() => drop(task)} aria-label={t("删除")} title={t("删除")}><Trash2 /></button>}
         </div>
       </div>
       {open && (
@@ -139,6 +149,11 @@ function TaskRow({ task, act, cancel, drop, showCreator }: Acts & { task: Task }
             </table>
           )}
         </div>
+      )}
+      {dropping && (
+        <Confirm title={t("不要这些文件了？")} action={t("删掉")} danger onClose={() => setDropping(false)} onConfirm={() => drop(task)}>
+          <p>{t("没存进网盘的 {size} 会删掉，任务也从列表里去掉。以后还要的话，得重新下载。", { size: fmtSize(kept) })}</p>
+        </Confirm>
       )}
     </li>
   );

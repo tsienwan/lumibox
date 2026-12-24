@@ -198,7 +198,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/tasks?all=1` | **令牌**。自己的任务；管理员加 `all=1` 看全部。`[{id,kind,state,title,done_items,total_items,done_bytes,total_bytes,speed,error,created_at,started_at,finished_at}]`。`state`：waiting / running / succeeded / failed / canceled；`kind`：copy / move / rename / decompress / offline / index / usage / duplicates / hash |
+| GET | `/tasks?all=1` | **令牌**。自己的任务；管理员加 `all=1` 看全部。`[{id,kind,state,title,done_items,total_items,done_bytes,total_bytes,speed,error,created_at,started_at,finished_at,kept?}]`。`kept` 是结束了还占着多少字节的磁盘：离线下载没存进网盘的文件，重试存好或者删掉任务才清掉，不会自己删。`state`：waiting / running / succeeded / failed / canceled；`kind`：copy / move / rename / decompress / offline / index / usage / duplicates / hash |
 | GET | `/tasks/{id}` | **令牌**。同上，多一个 `failures:[{path,error}]` |
 | POST | `/tasks/{id}/cancel` / `/tasks/{id}/retry` | **令牌**。取消的返回和下面删除的一样 |
 | DELETE | `/tasks/{id}` | **令牌**。删除已结束的任务 → `{ok, warning?}`。离线下载的，下载工具里的那个和没存进网盘的文件一起删；任务删掉了、下载工具里的没删掉（例如连不上）时带 `warning`，是给人看的一句话，这时要自己去下载工具里删 |
