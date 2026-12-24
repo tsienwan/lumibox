@@ -4,6 +4,29 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.5.0
+
+### New
+
+- API tokens and app passwords can now be edited after you create them: the name, the folders they can reach, whether they are read-only, whether they may change settings, and when they expire (the last two apply to API tokens only). The token itself stays the same, so apps that use it keep working, and changes take effect right away. You confirm your identity first, and the activity log records what changed.
+
+### Improved
+
+- When you turn on "Read-only", "Allow changing settings" is dimmed and says why it can't be selected.
+
+### Security
+
+- An API token limited to certain folders no longer sees the names of neighboring files and folders when it lists a parent folder over MCP. Before, it could see names and sizes but could not open anything.
+- Older tokens marked both "Read-only" and "Allow changing settings" can no longer read settings through the HTTP API either, matching MCP.
+- When an encrypted or password-protected folder sits above a user's root folder, its name is no longer shown to that user.
+
+### Fixed
+
+- After an administrator changes a user's root folder, tokens and app passwords list only the folders they can really reach, and editing the note on an older share or file request no longer points the link at a different folder with the same name.
+- If a folder name ends with a space, a new token is no longer limited to the neighboring folder without the space.
+- When a user's root folder is inside an encrypted vault, music playing from it now stops once the vault is locked.
+- With two windows open, revoking a token in the older one can no longer remove a token you just created in the other. The same goes for app passwords.
+
 ## v0.4.5
 
 ### Fixed
