@@ -460,6 +460,7 @@ function OfflineSection() {
           <option value="">{t("不指定")}</option>
           {enabled.map((x) => <option key={x.slug} value={x.slug}>{t(x.name)}</option>)}
         </Select>
+        <span className="hint">{t("添加下载时没指定工具就先用它。它下不了的，例如内置下载遇到磁力链，换成下面另一个启用了的工具。")}</span>
       </div>
       {cfg.tools.map((tl) => (
         <fieldset key={tl.slug} className={"sub-card" + (tl.enabled ? "" : " off")}>

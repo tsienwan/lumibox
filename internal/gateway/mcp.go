@@ -696,7 +696,7 @@ var mcpTools = map[string]mcpTool{
 			return map[string]any{"deleted": deleted, "in_trash": inTrash, "failed": failed}, nil
 		}},
 	"offline_download": {title: "离线下载", desc: "让服务器把 http(s) 地址或磁力链下载到指定目录（后台任务）。", kind: mcpWrite, act: "file.offline",
-		schema: obj(map[string]any{"urls": strList("http(s) 地址或磁力链"), "destination": str("保存到哪个目录"), "tool": str("下载工具，留空用默认工具")}, "urls", "destination"),
+		schema: obj(map[string]any{"urls": strList("http(s) 地址或磁力链"), "destination": str("保存到哪个目录"), "tool": str("下载工具：http、aria2、qbittorrent 或 transmission。一般留空，会按链接自动选；种子的地址不以 .torrent 结尾时要指明一个 BT 工具")}, "urls", "destination"),
 		run: func(s *Server, r *http.Request, c *auth.MCPCredential, args json.RawMessage) (any, error) {
 			a, err := decode[struct {
 				URLs []string `json:"urls"`
@@ -716,19 +716,10 @@ var mcpTools = map[string]mcpTool{
 			if len(a.URLs) == 0 || len(a.URLs) > 20 {
 				return nil, errors.New("一次 1～20 个链接")
 			}
-			ids := []int64{}
 			note(r).Targets, note(r).N, note(r).Detail = []string{dst}, len(a.URLs), sourcesOf(a.URLs)
-			for _, u := range a.URLs {
-				u = strings.TrimSpace(u)
-				low := strings.ToLower(u)
-				if !strings.HasPrefix(low, "http://") && !strings.HasPrefix(low, "https://") && !strings.HasPrefix(low, "magnet:?") {
-					return nil, errors.New("只支持 http(s) 链接和磁力链：" + u)
-				}
-				id, err := s.Tasks.Submit(transfer.KindOffline, c.User.ID, "离线下载 "+u, transfer.OfflineParams{V: 1, URL: u, Tool: a.Tool, Dst: dst})
-				if err != nil {
-					return nil, err
-				}
-				ids = append(ids, id)
+			ids, err := s.submitOffline(c.User, a.URLs, dst, a.Tool)
+			if err != nil {
+				return nil, err
 			}
 			return map[string]any{"tasks": ids}, nil
 		}},

@@ -329,22 +329,26 @@ export function OfflineDialog({ dir: start, onClose, goTasks }: { dir: string; o
   const [torrent, setTorrent] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    api.offlineTools().then((l) => { setTools(l ?? []); if (l?.length) setTool(l[0].slug); }).catch((e) => { setTools([]); toastErr(e); });
+    api.offlineTools().then((l) => setTools(l ?? [])).catch((e) => { setTools([]); toastErr(e); });
   }, []);
   const list = urls.split(/\s+/).map((s) => s.trim()).filter(Boolean);
   const submit = async () => {
     setBusy(true);
+    let n = 0;
     try {
-      let n = 0;
       if (list.length) n += (await api.offline(list, dir, tool)).tasks?.length ?? list.length;
+      setUrls(""); // 链接已经提交了：种子没成时改好再点，不会把它们又下载一遍
       if (torrent) { await api.offlineTorrent(torrent, dir, tool); n++; }
       taskToast(goTasks, n);
       onClose();
-    } catch (e) { toastErr(e); } finally { setBusy(false); }
+    } catch (e) {
+      if (n) taskToast(goTasks, n);
+      toastErr(e);
+    } finally { setBusy(false); }
   };
   return (
     <Modal wide title={t("离线下载")} onClose={onClose} foot={<>
-      <button className="btn primary" disabled={busy || !tool || (!list.length && !torrent)} onClick={submit}>{t("开始下载")}</button>
+      <button className="btn primary" disabled={busy || !tools?.length || (!list.length && !torrent)} onClick={submit}>{t("开始下载")}</button>
     </>}>
       <div className="field">
         <label htmlFor="off-u">{t("链接")}</label>
@@ -363,9 +367,11 @@ export function OfflineDialog({ dir: start, onClose, goTasks }: { dir: string; o
           <div className="note warn"><CircleAlert /><span>{t("没有可用的下载工具，请管理员在“设置 → 离线下载”里启用。")}</span></div>
         ) : (
           <Select id="off-tool" className="select" value={tool} onChange={(e) => setTool(e.target.value)}>
+            <option value="">{t("自动选择")}</option>
             {tools.map((x) => <option key={x.slug} value={x.slug}>{t(x.name)}</option>)}
           </Select>
         )}
+        {!!tools?.length && <span className="hint">{t("自动选择先用默认的工具，它下不了这种链接时换成另一个启用了的。种子的地址不以 .torrent 结尾时，请自己选工具。")}</span>}
       </div>
     </Modal>
   );

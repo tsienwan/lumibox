@@ -22,6 +22,7 @@ import (
 // gwEnv 是在 env 上再组装一个网关，用来测权限从接口层到任务层的整条路。
 type gwEnv struct {
 	*env
+	srv    *gateway.Server
 	ts     *httptest.Server
 	metas  *meta.Store
 	shares *share.Store
@@ -46,7 +47,7 @@ func newGW(t *testing.T, conf ...func(*gateway.Config)) *gwEnv {
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
-	return &gwEnv{env: e, ts: ts, metas: metas, shares: shares}
+	return &gwEnv{env: e, srv: srv, ts: ts, metas: metas, shares: shares}
 }
 
 func (g *gwEnv) login(name string) *client {

@@ -44,7 +44,7 @@ func plantedDownload(t *testing.T, e *env, tool *plantTool) *task.Task {
 	if err := os.MkdirAll(tmp, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	e.xfer.RegisterOffline(e.tasks, 1, func(string) (offline.Tool, string, string, error) { return tool, tmp, "", nil })
+	e.xfer.RegisterOffline(e.tasks, 1, func(string, offline.Source) (offline.Tool, string, string, error) { return tool, tmp, "", nil })
 	id, err := e.tasks.Submit(transfer.KindOffline, e.admin.ID, "离线下载", transfer.OfflineParams{V: 1, URL: "magnet:?xt=urn:btih:x", Dst: "/甲"})
 	if err != nil {
 		t.Fatal(err)

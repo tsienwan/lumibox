@@ -544,49 +544,82 @@ func (s *Server) handleSetOffline(w http.ResponseWriter, r *http.Request, _ *aut
 	return s.handleGetOffline(w, r, nil)
 }
 
-// OfflineTool 按设置构造离线下载工具（任务执行时调用）。返回工具、本机临时目录、工具看到的临时目录。
-func (s *Server) OfflineTool(slug string) (offline.Tool, string, string, error) {
+// OfflineTool 按设置构造下载 src 用的工具（任务执行时调用），slug 为空时自动选。返回工具、本机临时目录、工具看到的临时目录。
+func (s *Server) OfflineTool(slug string, src offline.Source) (offline.Tool, string, string, error) {
 	st := s.Settings.Offline()
-	if slug == "" {
-		slug = st.Default
+	info, err := offline.Pick(slug, st.Default, st.Enabled, src)
+	if err != nil {
+		return nil, "", "", err
 	}
-	if !st.Enabled[slug] {
-		return nil, "", "", errors.New("这个下载工具没有启用")
+	var raw map[string]any
+	json.Unmarshal(st.Configs[info.Slug], &raw)
+	if raw == nil {
+		raw = map[string]any{}
 	}
-	for _, info := range offline.Registry() {
-		if info.Slug != slug {
-			continue
-		}
-		var raw map[string]any
-		json.Unmarshal(st.Configs[slug], &raw)
-		if raw == nil {
-			raw = map[string]any{}
-		}
-		for _, f := range driver.Fields(info.Config) {
-			if f.Secret {
-				if v, err := s.Secrets.Get(offlineSecretName(slug, f.Name)); err == nil {
-					raw[f.Name] = string(v)
-				} else if errors.Is(err, secrets.ErrNotFound) {
-					raw[f.Name] = ""
-				}
+	for _, f := range driver.Fields(info.Config) {
+		if f.Secret {
+			if v, err := s.Secrets.Get(offlineSecretName(info.Slug, f.Name)); err == nil {
+				raw[f.Name] = string(v)
+			} else if errors.Is(err, secrets.ErrNotFound) {
+				raw[f.Name] = ""
 			}
 		}
-		b, _ := json.Marshal(raw)
-		cfg, err := transfer.DecodeConfig(info, b)
-		if err != nil {
-			return nil, "", "", err
-		}
-		tool, err := info.New(cfg, nil)
-		if err != nil {
-			return nil, "", "", err
-		}
-		tmp := st.TempDir
-		if tmp == "" {
-			tmp = offline.DefaultDir(s.cfg.DataDir)
-		}
-		return tool, tmp, st.ToolTempDir, nil
 	}
-	return nil, "", "", errors.New("不认识的下载工具")
+	b, _ := json.Marshal(raw)
+	cfg, err := transfer.DecodeConfig(info, b)
+	if err != nil {
+		return nil, "", "", err
+	}
+	tool, err := info.New(cfg, nil)
+	if err != nil {
+		return nil, "", "", err
+	}
+	tmp := st.TempDir
+	if tmp == "" {
+		tmp = offline.DefaultDir(s.cfg.DataDir)
+	}
+	return tool, tmp, st.ToolTempDir, nil
+}
+
+// canOffline 在提交之前看有没有工具能下载 src：没有的话马上说清要启用什么，不用等任务失败了才知道。
+func (s *Server) canOffline(slug string, src offline.Source) error {
+	st := s.Settings.Offline()
+	if _, err := offline.Pick(slug, st.Default, st.Enabled, src); err != nil {
+		return badRequest(err.Error())
+	}
+	return nil
+}
+
+// submitOffline 提交一批链接，每个一个任务。先全部看一遍，有一个不行就都不提交，免得改好重发时重复下载。
+func (s *Server) submitOffline(u *auth.User, urls []string, dst, tool string) ([]int64, error) {
+	list := []string{}
+	for _, raw := range urls {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		low := strings.ToLower(raw)
+		if !strings.HasPrefix(low, "http://") && !strings.HasPrefix(low, "https://") && !strings.HasPrefix(low, "magnet:?") {
+			return nil, badRequest("只支持 http(s) 链接和磁力链：" + raw)
+		}
+		if err := s.canOffline(tool, offline.Source{URL: raw}); err != nil {
+			return nil, err
+		}
+		list = append(list, raw)
+	}
+	ids := []int64{}
+	for _, raw := range list {
+		title := raw
+		if len([]rune(title)) > 80 {
+			title = string([]rune(title)[:80]) + "…"
+		}
+		id, err := s.Tasks.Submit(transfer.KindOffline, u.ID, "离线下载 "+title, transfer.OfflineParams{V: 1, URL: raw, Tool: tool, Dst: dst})
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
 }
 
 func (s *Server) handleOfflineTools(w http.ResponseWriter, _ *http.Request, _ *auth.User) error {
@@ -619,26 +652,10 @@ func (s *Server) handleOffline(w http.ResponseWriter, r *http.Request, u *auth.U
 	if len(in.URLs) == 0 || len(in.URLs) > 100 {
 		return badRequest("一次最多添加 100 个链接")
 	}
-	ids := []int64{}
 	note(r).Targets, note(r).N, note(r).Detail = []string{dst}, len(in.URLs), sourcesOf(in.URLs)
-	for _, raw := range in.URLs {
-		raw = strings.TrimSpace(raw)
-		if raw == "" {
-			continue
-		}
-		low := strings.ToLower(raw)
-		if !strings.HasPrefix(low, "http://") && !strings.HasPrefix(low, "https://") && !strings.HasPrefix(low, "magnet:?") {
-			return badRequest("只支持 http(s) 链接和磁力链：" + raw)
-		}
-		title := raw
-		if len([]rune(title)) > 80 {
-			title = string([]rune(title)[:80]) + "…"
-		}
-		id, err := s.Tasks.Submit(transfer.KindOffline, u.ID, "离线下载 "+title, transfer.OfflineParams{V: 1, URL: raw, Tool: in.Tool, Dst: dst})
-		if err != nil {
-			return err
-		}
-		ids = append(ids, id)
+	ids, err := s.submitOffline(u, in.URLs, dst, in.Tool)
+	if err != nil {
+		return err
 	}
 	return writeJSON(w, map[string]any{"tasks": ids})
 }
@@ -660,6 +677,9 @@ func (s *Server) handleOfflineTorrent(w http.ResponseWriter, r *http.Request, u 
 		return badRequest("这不是一个种子文件")
 	}
 	name := q.Get("name")
+	if err := s.canOffline(q.Get("tool"), offline.Source{Torrent: body}); err != nil {
+		return err
+	}
 	note(r).Targets, note(r).Detail = []string{dst}, name
 	id, err := s.Tasks.Submit(transfer.KindOffline, u.ID, "离线下载 "+name, transfer.OfflineParams{V: 1, Torrent: body, Name: name, Tool: q.Get("tool"), Dst: dst})
 	if err != nil {

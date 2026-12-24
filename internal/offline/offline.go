@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -70,6 +71,8 @@ type Tool interface {
 type Info struct {
 	Slug   string
 	Name   string // 显示名（中文原文，界面显示时翻译）
+	Web    bool   // 下得了普通网址
+	BT     bool   // 下得了种子和磁力链
 	Config any
 	// New 用配置（结构体值或指针）建立客户端。client 用来连外部工具，传 nil 时用默认客户端；
 	// 内置 http 工具不用它，而是自己建一个带 SSRF 防护的客户端。
@@ -79,28 +82,28 @@ type Info struct {
 // Registry 返回全部工具，顺序固定。
 func Registry() []Info {
 	return []Info{
-		{Slug: "http", Name: "内置下载", Config: HTTPConfig{}, New: func(cfg any, _ *http.Client) (Tool, error) {
+		{Slug: "http", Name: "内置下载", Web: true, Config: HTTPConfig{}, New: func(cfg any, _ *http.Client) (Tool, error) {
 			c, err := configAs[HTTPConfig](cfg)
 			if err != nil {
 				return nil, err
 			}
 			return NewHTTP(c), nil
 		}},
-		{Slug: "aria2", Name: "aria2", Config: Aria2Config{}, New: func(cfg any, client *http.Client) (Tool, error) {
+		{Slug: "aria2", Name: "aria2", Web: true, BT: true, Config: Aria2Config{}, New: func(cfg any, client *http.Client) (Tool, error) {
 			c, err := configAs[Aria2Config](cfg)
 			if err != nil {
 				return nil, err
 			}
 			return NewAria2(c, client)
 		}},
-		{Slug: "qbittorrent", Name: "qBittorrent", Config: QbitConfig{}, New: func(cfg any, client *http.Client) (Tool, error) {
+		{Slug: "qbittorrent", Name: "qBittorrent", BT: true, Config: QbitConfig{}, New: func(cfg any, client *http.Client) (Tool, error) {
 			c, err := configAs[QbitConfig](cfg)
 			if err != nil {
 				return nil, err
 			}
 			return NewQbit(c, client)
 		}},
-		{Slug: "transmission", Name: "Transmission", Config: TransmissionConfig{}, New: func(cfg any, client *http.Client) (Tool, error) {
+		{Slug: "transmission", Name: "Transmission", BT: true, Config: TransmissionConfig{}, New: func(cfg any, client *http.Client) (Tool, error) {
 			c, err := configAs[TransmissionConfig](cfg)
 			if err != nil {
 				return nil, err
@@ -108,6 +111,54 @@ func Registry() []Info {
 			return NewTransmission(c, client)
 		}},
 	}
+}
+
+// Takes 报告这个工具下不下得了 src。以 .torrent 结尾的网址都算下得了：BT 工具取来种子接着下里面的东西，
+// 内置下载把种子文件本身存下来。
+func (i Info) Takes(src Source) bool {
+	if src.URL == "" || strings.HasPrefix(strings.ToLower(src.URL), "magnet:") {
+		return i.BT
+	}
+	u, err := url.Parse(src.URL)
+	seed := err == nil && strings.EqualFold(path.Ext(u.Path), ".torrent")
+	return i.Web || i.BT && seed
+}
+
+var (
+	errUnknownTool = errors.New("不认识的下载工具")
+	errDisabled    = errors.New("这个下载工具没有启用")
+	errNoWebTool   = errors.New("没有能下载普通网址的工具，请管理员在“设置 → 离线下载”里启用内置下载或 aria2。这其实是种子的地址时，请指明用哪个工具")
+	errNoBTTool    = errors.New("没有能下载种子和磁力链的工具，请管理员在“设置 → 离线下载”里启用 qBittorrent、aria2 或 Transmission")
+)
+
+// Pick 决定 src 用哪个工具下载。want 是指明的工具，照它的来；为空时先看默认的 def，
+// 它没启用或者下不了这种来源，就换成第一个启用了又下得了的。
+func Pick(want, def string, enabled map[string]bool, src Source) (Info, error) {
+	if want != "" {
+		for _, i := range Registry() {
+			if i.Slug != want {
+				continue
+			}
+			if !enabled[want] {
+				return Info{}, errDisabled
+			}
+			return i, nil
+		}
+		return Info{}, errUnknownTool
+	}
+	var pick *Info
+	for _, i := range Registry() {
+		if enabled[i.Slug] && i.Takes(src) && (pick == nil || i.Slug == def) {
+			pick = &i
+		}
+	}
+	switch {
+	case pick != nil:
+		return *pick, nil
+	case Info{Web: true}.Takes(src):
+		return Info{}, errNoWebTool
+	}
+	return Info{}, errNoBTTool
 }
 
 // DefaultDir 是默认的本机临时下载目录：数据目录下的 offline/。程序启动时就建好，

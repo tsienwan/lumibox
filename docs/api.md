@@ -138,9 +138,9 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | POST | `/fs/duplicates` | 登录用户。找重复文件：`{path, read}` → `{task}`。`read` 为真时，没有能比较的校验值的文件也从存储里读出来比 |
 | GET | `/fs/duplicates?path=` | 登录用户。上次的结果：`{report, task}`，没有结果时 `report` 为 null。`report`：`{path, at, indexed, skipped, failed, read, unsure, unsure_size, more, groups:[{size, files:[{path,mtime,delete?}]}]}`；`unsure` 是大小和别的一样、但没有能比较的校验值的文件数，`unsure_size` 是全读一遍最多要读多少，`more` 是没列出来的组数 |
 | POST | `/fs/duplicates/remove` | 登录用户。删除结果里多余的文件：`{path, paths, permanent?}`，返回和 `/fs/remove` 一样。每一组至少要留一个；要留下的那一份不在了，或者要删的在查找之后改过的，不删并记在 `failed` 里 |
-| POST | `/fs/offline` | **令牌**。`{urls:[…], dst, tool}` → `{tasks:[id]}`（磁力链、http(s) 地址） |
-| PUT | `/fs/offline/torrent?dst=&tool=&name=` | **令牌**。请求体是 .torrent 文件 → `{task}` |
-| GET | `/fs/offline/tools` | **令牌**。可用的离线下载工具 `[{slug,name}]` |
+| POST | `/fs/offline` | **令牌**。`{urls:[…], dst, tool}` → `{tasks:[id]}`（磁力链、http(s) 地址）。`tool` 是下载工具的 `slug`，照它的来；留空时按链接自动选：先用默认的，它下不了这种链接就换成另一个启用了的，都不行时返回 400，说明要启用什么。以 `.torrent` 结尾的地址 BT 工具也能下；种子的地址不是这样结尾时要指明 `tool`，不然当成普通网址。有一个链接不行就都不提交 |
+| PUT | `/fs/offline/torrent?dst=&tool=&name=` | **令牌**。请求体是 .torrent 文件 → `{task}`。`tool` 留空时同样自动选 |
+| GET | `/fs/offline/tools` | **令牌**。启用了的离线下载工具 `[{slug,name,default}]` |
 
 ## 下载
 

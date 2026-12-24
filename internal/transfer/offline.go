@@ -27,7 +27,7 @@ import (
 // KindOffline 是离线下载任务。
 const KindOffline = "offline"
 
-// OfflineParams 是离线下载任务的参数。Torrent 是种子文件内容（URL 为空时）。
+// OfflineParams 是离线下载任务的参数。Torrent 是种子文件内容（URL 为空时）；Tool 为空时按来源自动选工具。
 type OfflineParams struct {
 	V       int    `json:"v"`
 	URL     string `json:"url"`
@@ -37,8 +37,8 @@ type OfflineParams struct {
 	Dst     string `json:"dst"`
 }
 
-// OfflineTools 按设置构造下载工具。返回工具、本机临时目录、工具看到的临时目录。
-type OfflineTools func(slug string) (offline.Tool, string, string, error)
+// OfflineTools 按设置构造下载 src 用的工具，slug 为空时自动选。返回工具、本机临时目录、工具看到的临时目录。
+type OfflineTools func(slug string, src offline.Source) (offline.Tool, string, string, error)
 
 // RegisterOffline 注册离线下载任务。
 func (s *Service) RegisterOffline(m *task.Manager, workers int, tools OfflineTools) {
@@ -46,6 +46,7 @@ func (s *Service) RegisterOffline(m *task.Manager, workers int, tools OfflineToo
 }
 
 type offlineCP struct {
+	Tool   string `json:"tool"` // 交给了哪个工具：重启后回到它那里找，期间改了设置也不重新选
 	Handle string `json:"handle"`
 	Phase  string `json:"phase"` // download / upload
 }
@@ -65,7 +66,13 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 	if err := s.Access.Decide(u, p.Dst, access.Write); err != nil {
 		return err
 	}
-	tool, localTmp, toolTmp, err := tools(p.Tool)
+	var cp offlineCP
+	json.Unmarshal([]byte(h.Checkpoint()), &cp)
+	if cp.Tool != "" {
+		p.Tool = cp.Tool
+	}
+	src := offline.Source{URL: p.URL, Torrent: p.Torrent, Name: p.Name}
+	tool, localTmp, toolTmp, err := tools(p.Tool, src)
 	if err != nil {
 		return err
 	}
@@ -83,20 +90,18 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 		return err
 	}
 	dir.Close() // 下载要很久，不一直占着；传的时候重新打开、重新核对
-	var cp offlineCP
-	json.Unmarshal([]byte(h.Checkpoint()), &cp)
 	save := func() {
 		b, _ := json.Marshal(cp)
 		h.SaveCheckpoint(string(b))
 	}
 	if cp.Handle == "" {
 		ctx := flow.At(ctx, s.FS.Bottom(path.Join(p.Dst, "*")))
-		hd, err := tool.Add(ctx, offline.Source{URL: p.URL, Torrent: p.Torrent, Name: p.Name,
-			Wrap: func(r io.Reader) io.Reader { return s.FS.Flow.FromRemote(ctx, r) }}, toolDir)
+		src.Wrap = func(r io.Reader) io.Reader { return s.FS.Flow.FromRemote(ctx, r) }
+		hd, err := tool.Add(ctx, src, toolDir)
 		if err != nil {
 			return err
 		}
-		cp = offlineCP{Handle: hd, Phase: "download"}
+		cp = offlineCP{Tool: tool.Slug(), Handle: hd, Phase: "download"}
 		save()
 	}
 	cleanup := func() {
