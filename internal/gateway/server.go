@@ -588,7 +588,7 @@ func (s *Server) tokenUser(r *http.Request, tok string, tk tokenUse) (u *auth.Us
 		s.noteFailed(r, nil, activity.ViaToken, failToken)
 		return nil, http.StatusUnauthorized, "unauthorized", err.Error()
 	}
-	if tk == settingsToken && !(cred.AllowSettings && cred.User.IsAdmin()) {
+	if tk == settingsToken && !(cred.AllowSettings && cred.User.IsAdmin() && !cred.ReadOnly) { // 和 mcpTool.allowed 一致
 		return nil, http.StatusForbidden, "forbidden", "这个 API 令牌不能管理设置"
 	}
 	readMethod := r.Method == http.MethodGet || r.Method == http.MethodHead ||

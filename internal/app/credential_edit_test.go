@@ -157,6 +157,26 @@ func TestEditAPIToken(t *testing.T) {
 	}
 }
 
+// 库里两个都记着的令牌（以前的接口会照样存下）按只读算：HTTP 接口和 MCP 一样，设置读都不能读。
+func TestReadOnlyTokenHasNoSettings(t *testing.T) {
+	g := newGW(t)
+	_, out := must(g.login("admin"), "POST", "/api/v1/me/mcp-tokens", map[string]any{"name": "脚本", "paths": []string{"/"}, "allow_settings": true})
+	tok := out["token"].(string)
+	can := func() (http, mcp bool) {
+		code, _ := g.bearer(tok, "GET", "/api/v1/admin/settings/site", "")
+		return code == 200, slices.Contains(g.tools(tok), "get_settings")
+	}
+	if a, b := can(); !a || !b {
+		t.Fatalf("允许修改设置的令牌应该能读设置：%v %v", a, b)
+	}
+	if _, err := g.db.Exec(`UPDATE mcp_tokens SET read_only = 1, allow_settings = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if a, b := can(); a || b {
+		t.Fatalf("只读令牌不该能读设置：%v %v", a, b)
+	}
+}
+
 // 有效期默认保持不变；过期的令牌续上以后，原来的令牌接着能用。
 func TestRenewAPIToken(t *testing.T) {
 	g := newGW(t)
