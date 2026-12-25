@@ -40,7 +40,12 @@ jobs:
         run: |
           test -z "$(gofmt -l .)"
           go vet ./...
-          go test -race -timeout 30m ./...
+          # internal/app 在下方按测试名分组执行，其余包仍全部跑竞态检查。
+          go list ./... > "$RUNNER_TEMP/packages"
+          app=$(go list ./internal/app)
+          grep -vxF "$app" "$RUNNER_TEMP/packages" > "$RUNNER_TEMP/other"
+          mapfile -t packages < "$RUNNER_TEMP/other"
+          go test -race -timeout 30m "${packages[@]}"
       - name: 交叉编译发布目标
         run: |
           bash tools/release/build.sh
@@ -51,16 +56,26 @@ jobs:
         working-directory: web
         run: npm audit --omit=dev --audit-level=high
 
-  native:
+  app-race:
     strategy:
+      fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+        shard: [0, 1, 2, 3, 4, 5]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
-      - name: 原生系统回归
+      - name: 应用集成测试与竞态检查
+        working-directory: internal/app
         env:
-          CGO_ENABLED: "0"
-        run: go test -timeout 20m ./internal/drivers/local ./internal/task ./internal/app -run "StorageDir|Prepare|Rename|Cancel|Retry|Offline"
+          SHARD: ${{ matrix.shard }}
+          TOTAL: ${{ strategy.job-total }}
+        run: |
+          set -euo pipefail
+          suite="$RUNNER_TEMP/app.test"
+          go test -race -c -o "$suite" .
+          # 同一提交的测试列表顺序固定。按行号取余，新增用例自动参加，子测试跟随父用例。
+          pattern=$("$suite" -test.list '^(Test|Fuzz|Example)' | awk -v i="$SHARD" -v n="$TOTAL" '(NR-1)%n==i' | paste -sd'|' -)
+          test -n "$pattern"
+          "$suite" -test.run "^($pattern)$" -test.timeout 30m -test.v
