@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -144,6 +145,10 @@ func TestLinks(t *testing.T) {
 	g.rule("/甲", "allow", access.List, access.Read)
 	g.rule("/甲/歌/禁.txt", "deny", access.Read)
 	odd := "it's #1 100% & 你好+?.txt"
+	if runtime.GOOS == "windows" {
+		// 本地文件名不能含问号，改用带百分号的字面序列，仍能检出重复解码。
+		odd = "it's #1 100% & 你好+%3F.txt"
+	}
 	g.fs.Mkdir(g.ctx, "/甲", "歌")
 	g.fs.Mkdir(g.ctx, "/甲/歌", "锁")
 	g.put("/甲", odd, "one")

@@ -593,13 +593,19 @@ func TestRoundTripKeepsLimits(t *testing.T) {
 	g := newGW(t)
 	os.MkdirAll(filepath.Join(g.dir, "c"), 0o755)
 	g.storage("/云", "test-nocase", map[string]any{"root": filepath.Join(g.dir, "c")})
-	g.dirs("/云/照片", "/云/照片/private", "/云/照片/private/x", "/甲/Secret", "/甲/secret")
+	g.dirs("/云/照片", "/云/照片/private", "/云/照片/private/x", "/甲/secret")
+	// 能共存时给旁边的目录设规则；不分大小写时用另一种写法给自己设规则。
+	if _, err := os.Stat(filepath.Join(g.dir, "a", "Secret")); os.IsNotExist(err) {
+		g.dirs("/甲/Secret")
+	} else if err != nil {
+		t.Fatal(err)
+	}
 	g.put("/云/照片/private", "a.txt", "X")
 	bob := g.user("bob", "/")
 	g.rule("/", "allow", access.List, access.Read)
 	g.rule("/云/照片/Private", "deny", access.Read)
 	g.rule("/云/照片/Private/X", "deny", access.Read)
-	g.rule("/甲/Secret", "deny", access.Read) // 分大小写的存储上是另一个目录
+	g.rule("/甲/Secret", "deny", access.Read)
 	g.lock("/云/照片/Private", "old-pass-1")
 	state := func() string {
 		var out []string
@@ -622,6 +628,9 @@ func TestRoundTripKeepsLimits(t *testing.T) {
 		g.rename(admin, "/云/照片/Open", "private")
 		g.rename(admin, "/甲/secret", "临时")
 		g.rename(admin, "/甲/临时", "secret")
+		if g.acc.Decide(bob, "/甲/Secret/a.txt", access.Read) == nil {
+			t.Fatal("来回改名后禁止规则丢了")
+		}
 		if i == 0 {
 			before = state() // 目录自己多了一份，之后不再增加
 		} else if got := state(); got != before {
@@ -658,11 +667,28 @@ func TestSwapNamesKeepsLimits(t *testing.T) {
 					g.rule("/甲/"+c.own, "deny", access.Read, access.List)
 				}
 				h := g.login(who)
-				if code, out := h.do("POST", "/api/v1/fs/mkdir", map[string]string{"path": "/甲", "name": c.near}); code != 200 {
-					t.Fatalf("新建目录：%d %v", code, out)
+				_, err := os.Stat(filepath.Join(g.dir, "a", c.near))
+				if err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
 				}
-				for _, x := range [][2]string{{c.near, "t"}, {c.own, "u"}, {"t", c.near}, {"u", c.own}, {c.near, "x"}} {
-					g.rename(h, "/甲/"+x[0], x[1])
+				code, out := h.do("POST", "/api/v1/fs/mkdir", map[string]string{"path": "/甲", "name": c.near})
+				if err == nil {
+					// 文件系统把两种写法当作同一个目录。应拒绝重建，原目录来回改名后仍受保护。
+					if code != 409 || errCode(out) != "exists" {
+						t.Fatalf("不应重建已有目录：%d %v", code, out)
+					}
+					g.rename(h, "/甲/"+c.own, "u")
+					g.rename(h, "/甲/u", c.own)
+				} else {
+					if code != 200 {
+						t.Fatalf("新建目录：%d %v", code, out)
+					}
+					for _, x := range [][2]string{{c.near, "t"}, {c.own, "u"}, {"t", c.near}, {"u", c.own}, {c.near, "x"}} {
+						g.rename(h, "/甲/"+x[0], x[1])
+					}
+				}
+				if g.read("/甲/"+c.own+"/a.txt") != "X" {
+					t.Fatal("原目录内容丢了")
 				}
 				if lock {
 					g.wantLocked("bob", "/甲/"+c.own, "pass-word-1")

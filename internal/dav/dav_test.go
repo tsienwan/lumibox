@@ -75,6 +75,7 @@ func newDAV(t *testing.T) *testDAV {
 	}
 	d := &testDAV{t: t, dir: t.TempDir(), served: make(chan struct{}, 100)}
 	m := vfs.New(db, sec, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	t.Cleanup(m.Close)
 	for _, in := range []vfs.StorageInput{
 		{MountPath: "/disk", Driver: "local", Config: map[string]any{"root": d.dir}},
 		{MountPath: "/broken", Driver: "broken-test", Config: map[string]any{}},

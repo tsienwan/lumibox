@@ -45,10 +45,12 @@ func TestIndexSkipsBrokenStorage(t *testing.T) {
 		t.Fatalf("第一次建索引应该成功：%+v", tk)
 	}
 
-	os.Rename(bad, bad+"-掉线")
+	// Windows 不允许移动驱动仍持有根句柄的目录。释放后模拟掉线，按原配置重新加载。
+	e.fs.Close()
+	noErr(t, os.Rename(bad, bad+"-掉线"))
 	e.fs.Reload(e.ctx)
 	e.put("/乙", "beta-two.txt", "x")
-	os.Remove(filepath.Join(e.dir, "a", "alpha-one.txt"))
+	noErr(t, os.Remove(filepath.Join(e.dir, "a", "alpha-one.txt")))
 	tk := e.index(search.IndexParams{})
 	if tk.State != task.Failed || len(tk.Failures) != 1 || tk.Failures[0].Path != "/0坏" {
 		t.Fatalf("应该只有掉线的存储记进失败项：%s %+v", tk.State, tk.Failures)
@@ -60,8 +62,8 @@ func TestIndexSkipsBrokenStorage(t *testing.T) {
 		t.Fatal("掉线的存储原来的条目不能删")
 	}
 
-	os.Rename(bad+"-掉线", bad)
-	os.Remove(filepath.Join(bad, "子目录", "留着的.txt"))
+	noErr(t, os.Rename(bad+"-掉线", bad))
+	noErr(t, os.Remove(filepath.Join(bad, "子目录", "留着的.txt")))
 	e.fs.Reload(e.ctx)
 	if tk := e.index(search.IndexParams{}); tk.State != task.Succeeded || e.found("留着的") != 0 {
 		t.Fatalf("恢复之后应该重新对账：%+v", tk)
@@ -76,7 +78,8 @@ func TestIndexKeepsEntriesOfPartialListing(t *testing.T) {
 	e.storage("/", "local", map[string]any{"root": root})
 	e.put("/", "根上的文件.txt", "x")
 	e.index(search.IndexParams{})
-	os.Rename(root, root+"-掉线")
+	e.fs.Close()
+	noErr(t, os.Rename(root, root+"-掉线"))
 	e.fs.Reload(e.ctx)
 	e.put("/甲", "gamma.txt", "x")
 	if tk := e.index(search.IndexParams{}); len(tk.Failures) != 1 || e.found("根上的文件") != 1 || e.found("gamma") != 1 {

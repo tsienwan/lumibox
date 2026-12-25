@@ -213,7 +213,9 @@ func TestSFTPRoundTrip(t *testing.T) {
 	root := filepath.Join(base, "root")
 	os.Mkdir(root, 0o755)
 	os.WriteFile(filepath.Join(base, "outside.txt"), []byte("secret"), 0o644)
-	cfg := Config{Host: host, Port: pn, Username: "u", Password: "pw-for-test", Root: filepath.ToSlash(root), Fingerprint: srv.fp}
+	// 服务端把 Windows 盘符路径表示成 /C:/...，不加前缀会被当作相对路径。
+	remoteRoot := "/" + strings.TrimPrefix(filepath.ToSlash(root), "/")
+	cfg := Config{Host: host, Port: pn, Username: "u", Password: "pw-for-test", Root: remoteRoot, Fingerprint: srv.fp}
 
 	// 指纹不对、密码不对都要连不上。
 	bad := cfg

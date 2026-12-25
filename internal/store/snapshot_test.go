@@ -2,7 +2,9 @@ package store
 
 import (
 	"database/sql"
+	"flag"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -41,7 +43,25 @@ const addTable = `CREATE TABLE zz_new (id INTEGER PRIMARY KEY); UPDATE settings 
 
 // 新版本升级了结构、没启动成功，退回旧版本：自动换回快照，坏掉的库改名留着。
 func TestSnapshotRecover(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "lumibox.db")
+	const name = "snapshot-recover-test.db"
+	const crash = "snapshot-crash"
+	if flag.Arg(0) == crash {
+		// 子进程只用父进程准备好的测试库，不从参数或环境变量读取路径。
+		if _, ok := readPending(name); !ok {
+			t.Fatal("没有待恢复的测试快照")
+		}
+		withMigrations(t, addTable)
+		db := mustOpen(t, name)
+		if setting(db, "k") != "新版本改过" {
+			t.Fatal("迁移没有执行")
+		}
+		if _, err := db.Exec(`UPDATE settings SET value = '没启动成功时写的' WHERE key = 'k'`); err != nil {
+			t.Fatal(err)
+		}
+		os.Exit(0) // 模拟进程突然退出：不让 SQLite 合并日志，由系统释放文件句柄。
+	}
+
+	p := filepath.Join(t.TempDir(), name)
 	db := mustOpen(t, p)
 	db.Exec(`INSERT INTO settings(key, version, value, updated_at) VALUES ('k', 1, '原来的', 0)`)
 	db.Close()
@@ -51,18 +71,31 @@ func TestSnapshotRecover(t *testing.T) {
 	}
 
 	downgrade := withMigrations(t, addTable)
-	for range 3 { // 新版本反复重启
+	for range 2 { // 前两次正常关闭，最后一次在子进程里中断。
 		db = mustOpen(t, p)
-		if setting(db, "k") != "新版本改过" {
+		got := setting(db, "k")
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if got != "新版本改过" {
 			t.Fatal("迁移没有执行")
 		}
 		if len(snaps(p)) != 1 {
 			t.Fatalf("应该只有一份快照：%v", snaps(p))
 		}
 	}
-	// 最后一次不关数据库，模拟被直接杀掉、日志还没合并进库。
-	defer db.Close()
-	db.Exec(`UPDATE settings SET value = '没启动成功时写的' WHERE key = 'k'`)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestSnapshotRecover$", "--", crash)
+	cmd.Dir = filepath.Dir(p)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("模拟新版本中断失败：%v\n%s", err, output)
+	}
+	if wal, err := os.Stat(p + "-wal"); err != nil || wal.Size() == 0 {
+		t.Fatalf("中断后没有留下非空的数据库日志：%v", err)
+	}
 
 	downgrade()
 	old := mustOpen(t, p)

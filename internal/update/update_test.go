@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"testing"
 )
 
@@ -98,8 +99,12 @@ func TestManaged(t *testing.T) {
 			t.Errorf("%s：升级应该失败", by)
 		}
 	}
-	if st := New(Config{Version: "v1.0.0", PubKey: key, DataDir: t.TempDir()}).Status(); st.Managed || !st.CanApply {
-		t.Errorf("没设时照常能升级：%+v", st)
+	st := New(Config{Version: "v1.0.0", PubKey: key, DataDir: t.TempDir()}).Status()
+	if st.Managed || st.CanApply != (runtime.GOOS != "windows") {
+		t.Errorf("没设时应按当前平台决定能否自动升级：%+v", st)
+	}
+	if runtime.GOOS == "windows" && st.Reason != "Windows 上不支持自动升级，请手动替换程序" {
+		t.Errorf("应说明如何手动升级：%+v", st)
 	}
 }
 

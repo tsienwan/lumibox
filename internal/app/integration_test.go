@@ -62,9 +62,11 @@ func newEnv(t *testing.T) *env {
 	sec, _ := secrets.New(db, key, path, auto)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
 	e := &env{t: t, ctx: ctx, dir: dir, db: db, sec: sec}
 	e.fs = vfs.New(db, sec, log)
+	// 先停后台任务，再释放驱动持有的目录句柄，否则 Windows 不能回收测试临时目录。
+	t.Cleanup(e.fs.Close)
+	t.Cleanup(cancel)
 	e.auth = auth.New(db)
 	e.auth.SetSecrets(sec)
 	e.acc, _ = access.New(db)
