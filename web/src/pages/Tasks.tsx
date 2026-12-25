@@ -1,6 +1,6 @@
 // 任务：复制、移动、批量重命名、解压、离线下载、建索引。每 2 秒刷新一次，页面不可见时停止。
 import { useCallback, useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleSlash, Clock, ListChecks, LoaderCircle, RotateCw, Trash2, X } from "lucide-react";
+import { ChevronDown, ChevronUp, HardDrive, CircleAlert, CircleCheck, CircleSlash, Clock, ListChecks, LoaderCircle, RotateCw, Trash2, X } from "lucide-react";
 import { api, type Task, type TaskDone } from "../api";
 import { useT } from "../i18n";
 import { Confirm, Empty, PageHead, Pills, fmtSize, fmtSpeed, fmtUnix, toast, toastErr, useVisibleInterval } from "../components/ui";
@@ -32,11 +32,11 @@ export function Tasks({ admin }: { admin: boolean }) {
   const act = async (f: () => Promise<unknown>) => { try { await f(); reload(); } catch (e) { toastErr(e); } };
   const warn = (r: TaskDone) => { if (r.warning) toast(t(r.warning), "err"); };
   const cancel = (x: Task) => act(() => api.cancelTask(x.id).then(warn));
-  const drop = (x: Task) => act(() => api.deleteTask(x.id).then(warn));
+  const drop = async (x: Task) => { warn(await api.deleteTask(x.id)); reload(); };
 
   return (
     <>
-      <PageHead title={t("任务")} sub={t("复制、移动、解压、离线下载等在后台进行，关掉页面也不会中断。")}>
+      <PageHead title={t("任务")} sub={t("关掉页面后，任务仍会在后台继续。")}>
         {admin && <Pills label={t("范围")} value={all ? "all" : "mine"} onChange={(v) => setAll(v === "all")} options={[{ v: "mine", label: t("我的") }, { v: "all", label: t("全部") }]} />}
         <button className="btn" onClick={() => setClearing(true)} disabled={!finished.length}><Trash2 />{t("清空已结束")}</button>
       </PageHead>
@@ -68,7 +68,7 @@ function TaskGroup({ title, tasks, ...acts }: Acts & { title: string; tasks: Tas
   const t = useT();
   if (!tasks.length) return null;
   return (
-    <section className="glass" aria-label={title}>
+    <section className="glass task-group" aria-label={title}>
       <div className="card-head"><h2>{title}</h2><span className="badge plain">{tasks.length}</span></div>
       <ul className="task-list" role="list">
         {tasks.map((x) => <TaskRow key={x.id} task={x} {...acts} />)}
@@ -93,60 +93,93 @@ function TaskRow({ task, act, cancel, drop, showCreator }: Acts & { task: Task }
     canceled: { label: t("已取消"), cls: "off", icon: <CircleSlash /> },
   };
   const st = states[task.state] ?? states.waiting;
-  const pct = task.total_bytes > 0 ? (task.done_bytes / task.total_bytes) * 100 : task.total_items > 0 ? (task.done_items / task.total_items) * 100 : task.state === "succeeded" ? 100 : 0;
-  // 结束了还有失败的条目（部分失败）时可以展开看。
-  const hasFailures = task.state === "failed" || !!task.error || (task.failures?.length ?? 0) > 0;
-  const expand = async () => {
-    const next = !open;
-    setOpen(next);
-    if (next) api.task(task.id).then(setDetail, toastErr);
-  };
+  const kind = kinds[task.kind] ?? task.kind;
+  const title = t(task.title);
+  const prefix = kind + " ";
+  const busy = active(task.state);
+  const total = task.total_bytes > 0 ? task.total_bytes : Math.max(0, task.total_items);
+  const done = task.total_bytes > 0 ? task.done_bytes : task.done_items;
+  const pct = task.state === "waiting" || !total ? 0 : Math.min(100, Math.max(0, Math.floor(done / total * 100)));
+  const canRetry = task.state === "failed" || task.state === "canceled";
+  const hasFailures = task.state === "failed" || !!task.error || !!task.failures?.length;
   const failures = (detail ?? task).failures ?? [];
+  const name = title.startsWith(prefix) ? title.slice(prefix.length) : title;
+  const panel = "task-failures-" + task.id;
+
+  // 详情只在展开时查询。上一次重试留下的结果不能盖住本次查询。
+  useEffect(() => {
+    if (!open || !hasFailures) return;
+    let live = true;
+    setDetail(null);
+    api.task(task.id).then((x) => { if (live) setDetail(x); }, (e) => {
+      if (live) { setOpen(false); toastErr(e); }
+    });
+    return () => { live = false; };
+  }, [open, hasFailures, task.id, task.finished_at]);
+
   return (
     <li className="task-row">
       <div className="task-main">
-        <span className={"task-ic " + st.cls} aria-hidden="true">{st.icon}</span>
-        <div className="col grow" style={{ gap: 4, minWidth: 0 }}>
-          <div className="row" style={{ gap: 8, minWidth: 0 }}>
-            <span className="tag-mount">{kinds[task.kind] ?? task.kind}</span>
-            <b className="ellipsis" title={task.title}>{t(task.title)}</b>
-          </div>
-          {active(task.state) && (
-            <div className="bar" role="progressbar" aria-label={t("进度")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(pct)}>
-              <i style={{ width: (task.state === "waiting" ? 0 : pct) + "%" }} />
-            </div>
-          )}
-          <div className="task-meta muted num">
-            <span className={"badge " + st.cls}>{st.label}</span>
-            {task.total_items > 0 && <span>{t("{done} / {total} 项", { done: task.done_items, total: task.total_items })}</span>}
-            {task.total_bytes > 0 && <span>{fmtSize(task.done_bytes)} / {fmtSize(task.total_bytes)}</span>}
-            {task.state === "running" && !!task.speed && <span>{fmtSpeed(task.speed)}</span>}
-            {showCreator && task.creator && <span>{task.creator}</span>}
-            <span>{fmtUnix(task.finished_at || task.started_at || task.created_at)}</span>
-          </div>
-          {task.error && <span className="task-err">{t(task.error)}</span>}
-          {kept > 0 && (
-            <div className="task-kept">
-              <span>{t("还占着磁盘 {size}", { size: fmtSize(kept) })}</span>
-              <button className="btn sm" onClick={() => setDropping(true)}>{t("不要了")}</button>
-            </div>
-          )}
+        <div className="task-heading">
+          <b dir="auto">{name || kind}</b>
+          <span className={"task-state " + st.cls}>{st.icon}{st.label}</span>
         </div>
-        <div className="row" style={{ gap: 4 }}>
-          {hasFailures && <button className="icon-btn sm bare" onClick={expand} aria-expanded={open} aria-label={t("失败的条目")} title={t("失败的条目")}>{open ? <ChevronDown /> : <ChevronRight />}</button>}
-          {active(task.state) && <button className="icon-btn sm" onClick={() => cancel(task)} aria-label={t("取消")} title={t("取消")}><X /></button>}
-          {(task.state === "failed" || task.state === "canceled") && <button className="icon-btn sm" onClick={() => act(() => api.retryTask(task.id))} aria-label={t("重试")} title={t("重试")}><RotateCw /></button>}
-          {!active(task.state) && !kept && <button className="icon-btn sm" onClick={() => drop(task)} aria-label={t("删除")} title={t("删除")}><Trash2 /></button>}
+        <div className="task-actions">
+          {busy && <button className="icon-btn sm" onClick={() => cancel(task)} aria-label={t("取消")} title={t("取消")}><X /></button>}
+          {canRetry && <button className="btn sm task-retry" onClick={() => act(() => api.retryTask(task.id))}><RotateCw />{t("重试")}</button>}
+          {!busy && !kept && <button className="icon-btn sm" onClick={() => drop(task).catch(toastErr)} aria-label={t("删除")} title={t("删除")}><Trash2 /></button>}
+        </div>
+        <div className="task-meta num">
+          {name && name !== kind && <span>{kind}</span>}
+          {!busy && task.total_items > 0 && <span>{t("{done} / {total} 项", { done: task.done_items, total: task.total_items })}</span>}
+          {showCreator && task.creator && <bdi>{task.creator}</bdi>}
+          <span>{fmtUnix(task.finished_at || task.started_at || task.created_at)}</span>
         </div>
       </div>
-      {open && (
-        <div className="task-fail">
-          {detail === null ? <span className="muted">…</span> : failures.length === 0 ? <span className="muted">{t("没有单独失败的条目")}</span> : (
-            <table className="table">
-              <caption className="sr-only">{t("失败的条目")}</caption>
-              <thead><tr><th scope="col">{t("路径")}</th><th scope="col">{t("原因")}</th></tr></thead>
-              <tbody>{failures.map((f, i) => <tr key={i}><td className="mono ellipsis" title={f.path}>{f.path}</td><td>{t(f.error)}</td></tr>)}</tbody>
-            </table>
+      {busy && (
+        <div className="bar" role="progressbar" aria-label={t("进度")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={total ? pct : undefined}>
+          <i style={{ width: pct + "%" }} />
+        </div>
+      )}
+      {((busy && task.total_items > 0) || task.total_bytes > 0 || (task.state === "running" && !!task.speed)) && (
+        <div className="task-stats num">
+          {busy && !!total && <strong>{pct}%</strong>}
+          {task.total_bytes > 0 && <span>{fmtSize(task.done_bytes)} / {fmtSize(task.total_bytes)}</span>}
+          {busy && task.total_items > 0 && <span>{t("{done} / {total} 项", { done: task.done_items, total: task.total_items })}</span>}
+          {task.state === "running" && !!task.speed && <span className="task-speed">{fmtSpeed(task.speed)}</span>}
+        </div>
+      )}
+      {task.error && <p className="task-err">{t(task.error)}</p>}
+      {(kept > 0 || hasFailures) && (
+        <div className="task-info">
+          <div className="task-tools">
+            {hasFailures && (
+              <button className="task-disclosure" onClick={() => setOpen(!open)} aria-expanded={open} aria-controls={panel}>
+                {t("失败详情")}{open ? <ChevronUp /> : <ChevronDown />}
+              </button>
+            )}
+            {kept > 0 && (
+              <div className="task-kept">
+                <span><HardDrive />{t("暂存 {size}", { size: fmtSize(kept) })}</span>
+                <button onClick={() => setDropping(true)}>{t("清理")}</button>
+              </div>
+            )}
+          </div>
+          {hasFailures && (
+            <div className="task-fail" id={panel} hidden={!open}>
+              {open && (detail === null ? <span role="status">…</span> : !failures.length ? <span>{t("没有单独失败的条目")}</span> : (
+                <ul role="list" aria-label={t("失败的条目")}>
+                  {failures.map((f, i) => (
+                    <li key={i}>
+                      <dl>
+                        <div><dt>{t("路径")}</dt><dd><bdi>{f.path}</bdi></dd></div>
+                        <div><dt>{t("原因")}</dt><dd><bdi>{t(f.error)}</bdi></dd></div>
+                      </dl>
+                    </li>
+                  ))}
+                </ul>
+              ))}
+            </div>
           )}
         </div>
       )}

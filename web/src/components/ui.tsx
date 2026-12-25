@@ -284,7 +284,15 @@ export function Confirm({ title, children, action, danger, onClose, onConfirm }:
     <Modal title={title} onClose={onClose} foot={<>
       <button className="btn" onClick={onClose}>{t("取消")}</button>
       <button className={"btn " + (danger ? "danger-solid" : "primary")} disabled={busy} autoFocus
-        onClick={async () => { setBusy(true); try { await onConfirm(); onClose(); } catch (e) { toastErr(e); } finally { setBusy(false); } }}>{action}</button>
+        onClick={async (e) => {
+          const button = e.currentTarget;
+          setBusy(true);
+          try {
+            await onConfirm();
+            // 请求慢时，用户可能已经关掉了这个对话框。旧请求不能关掉后来打开的窗口。
+            if (button.isConnected) onClose();
+          } catch (err) { toastErr(err); } finally { setBusy(false); }
+        }}>{action}</button>
     </>}>
       {children}
     </Modal>
