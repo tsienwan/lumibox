@@ -20,12 +20,46 @@ env:
   UPDATE_KEY: ${{ vars.LUMIBOX_UPDATE_KEY }}
 
 jobs:
-  ci:
+  precheck:
     if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      verified: ${{ steps.record.outputs.verified }}
+    steps:
+      - name: 核对默认分支上同一提交的检查结果
+        id: record
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAIN: ${{ github.event.repository.default_branch }}
+        run: |
+          # 只看最近一次推送。不能按成功状态预筛，否则会漏掉后来的失败。
+          verified=false
+          if record=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f event=push -f branch="$MAIN" -f head_sha="$GITHUB_SHA" -f per_page=1 \
+            --jq '.workflow_runs[0] | select(.event == "push" and .path == ".github/workflows/ci.yml"
+              and .status == "completed" and .conclusion == "success")
+              | [.repository.full_name, .head_repository.full_name, .head_branch, .head_sha] | join(" ")') &&
+            [[ "$record" == "$GITHUB_REPOSITORY $GITHUB_REPOSITORY $MAIN $GITHUB_SHA" ]]; then
+            verified=true
+            echo "默认分支已通过完整检查，复用 $GITHUB_SHA 的结果"
+          else
+            echo "未核实同一提交的成功记录，重新执行完整检查"
+          fi
+          echo "verified=$verified" >> "$GITHUB_OUTPUT"
+
+  ci:
+    needs: precheck
+    if: github.event_name == 'push' && needs.precheck.outputs.verified != 'true'
     uses: ./.github/workflows/ci.yml
 
   build:
-    needs: ci
+    needs: [precheck, ci]
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && needs.precheck.result == 'success' &&
+      (needs.ci.result == 'success' ||
+       (needs.ci.result == 'skipped' && needs.precheck.outputs.verified == 'true')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -130,7 +164,7 @@ jobs:
 
   publish:
     needs: image
-    if: github.event_name == 'push'
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.image.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
