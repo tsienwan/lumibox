@@ -568,6 +568,16 @@ var migrations = []string{
 
 	// 26：离线下载结束以后，没存进网盘的文件还在临时目录里占着多少字节。
 	`ALTER TABLE tasks ADD COLUMN kept INTEGER NOT NULL DEFAULT 0;`,
+
+	// 27：同一账号的一次下载请求只建一个任务。清理任务后断开关联，留下用过的编号，不能再凭它新建。
+	`CREATE TABLE task_receipts (
+		creator_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		key_hash   BLOB NOT NULL,
+		task_id    INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
+		created_at INTEGER NOT NULL,
+		PRIMARY KEY (creator_id, key_hash)
+	) WITHOUT ROWID;
+	CREATE INDEX task_receipts_task ON task_receipts(task_id) WHERE task_id IS NOT NULL;`,
 }
 
 // Open 打开（必要时创建）数据库并执行未执行过的迁移；要改结构时先留一份快照（见 snapshot.go）。

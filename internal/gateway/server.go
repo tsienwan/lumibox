@@ -330,6 +330,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/fs/offline", s.apiT(s.logged("file.offline", s.handleOffline), loggedIn, withToken))
 	m.HandleFunc("PUT /api/v1/fs/offline/torrent", s.apiT(s.logged("file.offline", s.handleOfflineTorrent), loggedIn, withToken))
 	m.HandleFunc("GET /api/v1/fs/offline/tools", s.apiT(s.handleOfflineTools, loggedIn, withToken))
+	m.HandleFunc("GET /api/v1/fs/offline/receipt", s.apiT(s.handleOfflineReceipt, loggedIn, withToken))
 	for _, method := range []string{"GET", "HEAD"} {
 		m.HandleFunc(method+" /d/{path...}", s.apiT(s.handleDownload(false), signedOrViewer, withToken))
 		m.HandleFunc(method+" /p/{path...}", s.apiT(s.handleDownload(true), signedOrViewer, withToken))

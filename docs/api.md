@@ -31,7 +31,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/token` | **令牌**。→ `{user:{id,name,role}, paths, read_only, rename_inside, offline_place}`：令牌属于谁、限定在哪些目录、是不是只读。`rename_inside` 为 1 表示 `/fs/batch-rename` 认 `inside`，`offline_place` 为 1 表示离线下载认 `place`；旧版没有这两项 |
+| GET | `/token` | **令牌**。→ `{user:{id,name,role}, paths, read_only, rename_inside, offline_place, offline_receipt}`。返回令牌所属账号、限定目录、只读状态。对应值为 1 时，`rename_inside` 表示批量改名支持 `inside`，`offline_place` 表示离线下载支持 `place`，`offline_receipt` 表示支持下载回执。缺少某项时按不支持处理 |
 
 ## 启动和登录
 
@@ -141,6 +141,14 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | POST | `/fs/offline` | **令牌**。`{urls:[…], dst, tool, place?}` → `{tasks:[id]}`（磁力链、http(s) 地址）。`tool` 是下载工具的 `slug`，照它的来；留空时按链接自动选：先用默认的，它下不了这种链接就换成另一个启用了的，都不行时返回 400，说明要启用什么。以 `.torrent` 结尾的地址 BT 工具也能下；种子的地址不是这样结尾时要指明 `tool`，不然当成普通网址。有一个链接不行就都不提交。`place` 是命名规则，见下面，带上它时一次只能有一个链接 |
 | PUT | `/fs/offline/torrent?dst=&tool=&name=&place=` | **令牌**。请求体是 .torrent 文件 → `{task}`。`tool` 留空时同样自动选；`place` 是编码后的 JSON，内容和上面一样 |
 | GET | `/fs/offline/tools` | **令牌**。启用了的离线下载工具 `[{slug,name,default}]` |
+| GET | `/fs/offline/receipt?dst=` | **令牌**。请求头带上提交时的 `Idempotency-Key`，找回 `{task,created_at}`。可选参数 `dst` 是提交时用户看到的实际目标目录，包含作品文件夹。不返回下载地址、文件内容或任务参数 |
+
+**离线下载回执**。客户端需要在断线后确认任务是否已创建时，先检查 `GET /token` 的 `offline_receipt`。每次新选择生成 16 个随机字节，编码为 32 位小写十六进制字符串，提交前保存。单个链接的 `POST /fs/offline` 和单个种子的 `PUT /fs/offline/torrent` 都可以把它放在请求头 `Idempotency-Key` 中。前者返回 `{tasks:[id],created_at}`，后者返回 `{task:id,created_at}`，时间为任务创建时的 Unix 秒数。不带这个头时保持原有响应，每次提交各建任务。
+
+- 断线后在同一个实例、同一账号下带原请求头查询回执。可换用同账号的有效令牌，当前仍须对目标目录有离线下载和写入权限。查询返回 404 表示没有找到可见的回执，原请求可能仍在途中。不要仅凭 404 换一个编号重发。旧版服务、切换账号或实例、恢复较早备份时，先人工核对任务。
+- 需要接着整理文件时，建议把原请求的 `dst` 编码后随查询传入。Lumibox 会用当前账号的根目录解析该路径，如果与原任务的全局目标不同，返回 404。省略 `dst` 时仍检查原目标的权限，但不核对用户路径是否指向原处。
+- 在支持回执的同一数据库中，同一账号带原编号和相同参数重发，得到原任务及原创建时间。目标按全局路径核对，链接、种子内容和名称、所选工具及命名规则都参与比较。请求编号在两条接口间共用。参数不同返回 409（`idempotency_conflict`）。编号为空、重复传头、格式不对或带编号提交多个链接返回 400。
+- 清除任务后请求编号仍保留。只有收到 410 且错误码为 `receipt_gone`，才能确认原任务记录已清除。这不能证明下载工具中的任务或已存的文件也已删除。404（`not_found`）不表示已清除。要重试失败或取消的任务，请用 `POST /tasks/{id}/retry`。回执防止重复创建 Lumibox 任务，不能保证外部下载器或存储只执行一次。MCP 的 `offline_download` 不使用此请求头。
 
 **对象存储上的批量改名**。外层文件夹也改名、整棵目录都在同一个 S3 存储上时，Lumibox 把 `inside` 里的改名合在一起，每个文件只复制一遍。通过可写别名或加密层访问同一个 S3 存储也一样。大文件可能分段复制。外层文件夹不改名时会逐项处理，文件和它所在的子文件夹都改名时，同一文件可能复制多次。
 

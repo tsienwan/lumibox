@@ -668,7 +668,10 @@ func checkPlace(p *transfer.Place) error {
 
 // submitOffline 提交一批链接，每个一个任务。先全部看一遍，有一个不行就都不提交，免得改好重发时重复下载。
 // place 是命名规则（见 transfer.Place），只能用在单独一个链接上，没有时原样存。
-func (s *Server) submitOffline(u *auth.User, urls []string, dst, tool string, place *transfer.Place) ([]int64, error) {
+func (s *Server) submitOffline(u *auth.User, urls []string, dst, tool string, place *transfer.Place, key string) (map[string]any, error) {
+	if key != "" && (len(urls) != 1 || strings.TrimSpace(urls[0]) == "") {
+		return nil, badRequest("带请求编号时只能提交一个链接")
+	}
 	list := []string{}
 	for _, raw := range urls {
 		raw = strings.TrimSpace(raw)
@@ -679,8 +682,10 @@ func (s *Server) submitOffline(u *auth.User, urls []string, dst, tool string, pl
 		if !strings.HasPrefix(low, "http://") && !strings.HasPrefix(low, "https://") && !strings.HasPrefix(low, "magnet:?") {
 			return nil, badRequest("只支持 http(s) 链接和磁力链：" + raw)
 		}
-		if err := s.canOffline(tool, offline.Source{URL: raw}); err != nil {
-			return nil, err
+		if key == "" {
+			if err := s.canOffline(tool, offline.Source{URL: raw}); err != nil {
+				return nil, err
+			}
 		}
 		list = append(list, raw)
 	}
@@ -699,13 +704,21 @@ func (s *Server) submitOffline(u *auth.User, urls []string, dst, tool string, pl
 		if place != nil {
 			title = place.Name
 		}
-		id, err := s.Tasks.Submit(transfer.KindOffline, u.ID, "离线下载 "+title, transfer.OfflineParams{V: 1, URL: raw, Tool: tool, Dst: dst, Place: place})
+		p := transfer.OfflineParams{V: 1, URL: raw, Tool: tool, Dst: dst, Place: place}
+		if key != "" {
+			rec, err := s.submitOfflineOnce(u, key, title, p)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"tasks": []int64{rec.Task}, "created_at": rec.CreatedAt}, nil
+		}
+		id, err := s.Tasks.Submit(transfer.KindOffline, u.ID, "离线下载 "+title, p)
 		if err != nil {
 			return nil, err
 		}
 		ids = append(ids, id)
 	}
-	return ids, nil
+	return map[string]any{"tasks": ids}, nil
 }
 
 func (s *Server) handleOfflineTools(w http.ResponseWriter, _ *http.Request, _ *auth.User) error {
@@ -739,12 +752,16 @@ func (s *Server) handleOffline(w http.ResponseWriter, r *http.Request, u *auth.U
 	if len(in.URLs) == 0 || len(in.URLs) > 100 {
 		return badRequest("一次最多添加 100 个链接")
 	}
-	note(r).Targets, note(r).N, note(r).Detail = []string{dst}, len(in.URLs), sourcesOf(in.URLs)
-	ids, err := s.submitOffline(u, in.URLs, dst, in.Tool, in.Place)
+	key, err := offlineKey(r, false)
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, map[string]any{"tasks": ids})
+	note(r).Targets, note(r).N, note(r).Detail = []string{dst}, len(in.URLs), sourcesOf(in.URLs)
+	out, err := s.submitOffline(u, in.URLs, dst, in.Tool, in.Place, key)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, out)
 }
 
 func (s *Server) handleOfflineTorrent(w http.ResponseWriter, r *http.Request, u *auth.User) error {
@@ -754,6 +771,10 @@ func (s *Server) handleOfflineTorrent(w http.ResponseWriter, r *http.Request, u 
 		return err
 	}
 	if err := s.Access.Decide(u, dst, access.Write); err != nil {
+		return err
+	}
+	key, err := offlineKey(r, false)
+	if err != nil {
 		return err
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, 8<<20+1))
@@ -779,11 +800,19 @@ func (s *Server) handleOfflineTorrent(w http.ResponseWriter, r *http.Request, u 
 	if place != nil {
 		title = place.Name
 	}
-	if err := s.canOffline(q.Get("tool"), offline.Source{Torrent: body}); err != nil {
+	note(r).Targets, note(r).Detail = []string{dst}, name
+	p := transfer.OfflineParams{V: 1, Torrent: body, Name: name, Tool: q.Get("tool"), Dst: dst, Place: place}
+	if key != "" {
+		rec, err := s.submitOfflineOnce(u, key, title, p)
+		if err != nil {
+			return err
+		}
+		return writeJSON(w, rec)
+	}
+	if err := s.canOffline(p.Tool, offline.Source{Torrent: body}); err != nil {
 		return err
 	}
-	note(r).Targets, note(r).Detail = []string{dst}, name
-	id, err := s.Tasks.Submit(transfer.KindOffline, u.ID, "离线下载 "+title, transfer.OfflineParams{V: 1, Torrent: body, Name: name, Tool: q.Get("tool"), Dst: dst, Place: place})
+	id, err := s.Tasks.Submit(transfer.KindOffline, u.ID, "离线下载 "+title, p)
 	if err != nil {
 		return err
 	}

@@ -7,6 +7,22 @@ import (
 	"testing"
 )
 
+// 第 27 条迁移不改旧任务，不根据标题或参数猜测原来的请求编号。
+func TestMigrateTaskReceipts(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "t.db")
+	oldDB(t, p, 26, `INSERT INTO tasks(kind, state, creator_id, title, params, created_at, checkpoint, layout, kept)
+		VALUES ('offline', 'failed', 1, '旧下载', '{"v":1}', 1, '进度', '清单', 50)`)
+	db := mustOpen(t, p)
+	defer db.Close()
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM tasks WHERE kind='offline' AND checkpoint='进度' AND layout='清单' AND kept=50`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("旧下载应该保持原样：%d %v", n, err)
+	}
+	if err := db.QueryRow(`SELECT count(*) FROM task_receipts`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("旧下载不应有回执：%d %v", n, err)
+	}
+}
+
 // 第 11 条迁移：应用密码和 API 令牌原来的单个目录变成只有一项的目录列表，旧的 path 列删掉。
 func TestMigrateScopes(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "t.db")

@@ -502,20 +502,25 @@ func (m *Manager) done(id int64, kind string, creator int64, params json.RawMess
 	return d
 }
 
-// Submit 提交任务。
-func (m *Manager) Submit(kind string, creator int64, title string, params any) (int64, error) {
+func (m *Manager) prepare(kind string, params any) ([]byte, error) {
 	m.mu.Lock()
 	_, ok := m.runners[kind]
 	m.mu.Unlock()
 	if !ok {
-		return 0, errors.New("不认识的任务类型")
+		return nil, errors.New("不认识的任务类型")
 	}
-	raw, err := json.Marshal(params)
+	return json.Marshal(params)
+}
+
+const insertTask = `INSERT INTO tasks(kind, state, creator_id, title, params, created_at) VALUES (?, ?, ?, ?, ?, ?)`
+
+// Submit 提交任务。
+func (m *Manager) Submit(kind string, creator int64, title string, params any) (int64, error) {
+	raw, err := m.prepare(kind, params)
 	if err != nil {
 		return 0, err
 	}
-	res, err := m.db.Exec(`INSERT INTO tasks(kind, state, creator_id, title, params, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		kind, Waiting, creator, title, string(raw), time.Now().Unix())
+	res, err := m.db.Exec(insertTask, kind, Waiting, creator, title, string(raw), time.Now().Unix())
 	if err != nil {
 		return 0, err
 	}
