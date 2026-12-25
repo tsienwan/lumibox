@@ -1,6 +1,6 @@
 ARG BINARY_SOURCE=build
 # Lumibox 容器镜像。
-#   docker build -t lumibox --build-arg VERSION=v0.6.0 .
+#   docker build -t lumibox --build-arg VERSION=v0.7.0 .
 # 多架构：docker buildx build --platform linux/amd64,linux/arm64 -t lumibox .
 # 最终镜像只有一个静态二进制、CA 证书和空的 /data、/tmp，以非 root 用户运行。
 

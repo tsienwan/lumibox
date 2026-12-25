@@ -8,13 +8,13 @@
 
 名字来自 lumi（光）和 box（盒子）：一只发光的盒子。
 
-当前版本：**v0.6.0**（见 [CHANGELOG.md](CHANGELOG.md)）。项目还很年轻，在通过外部安全审查之前，请放在 HTTPS 后面使用，并定期备份数据目录。
+当前版本为 **v0.7.0**，详见[变更记录](CHANGELOG.md)。项目还很年轻，在通过外部安全审查之前，请放在 HTTPS 后面使用，并定期备份数据目录。
 
-## 0.6 版新功能
+## 0.7 版新功能
 
-**离线下载可以补存。** 如果网盘空间不足，打开“任务”就能看到下好的文件还占着多少临时空间。腾出空间后点“重试”，Lumibox 会从临时目录把剩下的文件存进去。取消过的任务会重新下载，存入前先核对已有文件，避免重复保存。
+**提交下载后断线，也能找回原任务。** 应用通过 [HTTP 接口](docs/api.md) 提交单个链接或种子文件时，可以带上请求编号 `Idempotency-Key`。如果没收到回复，应用可以凭编号查到原任务号和创建时间。即使 Lumibox 重启过，同一账号带上原编号重发相同请求也不会重复建任务。
 
-**下载时就能整理文件。** 通过 HTTP 接口提交电影、剧集、漫画和小说时，可以指定[命名规则](docs/api.md)。批量改名接口也能把文件夹和里面的文件一起改名。客户端可以先查 `GET /api/v1/token` 返回的 `offline_place` 和 `rename_inside`，确认服务端是否支持这两项功能。S3 大文件会在服务端分段复制，支持超过 5 GiB 的文件。
+打开“任务”就能查看下载进度，失败或取消后可以在原任务上点“重试”。应用不带请求编号时，仍然每次提交都建新任务。
 
 ## 功能
 
@@ -45,13 +45,13 @@
 | **网格视图：图片缩略图** | **播放加密存储里的视频** |
 | ![浅色主题下的网格视图](docs/images/screenshots/zh-CN/grid-light.jpg) | ![播放加密保存的视频](docs/images/screenshots/zh-CN/encrypted-video.jpg) |
 | **离线下载** | **任务与重试** |
-| ![选择下载工具](docs/images/screenshots/zh-CN/offline.jpg) | ![查看离线下载占用的临时空间并重试](docs/images/screenshots/zh-CN/tasks.jpg) |
+| ![添加离线下载链接](docs/images/screenshots/zh-CN/offline.jpg) | ![查看下载进度，重试已取消的任务](docs/images/screenshots/zh-CN/tasks.jpg) |
 
 <p align="center"><img src="docs/images/screenshots/zh-CN/mobile.jpg" alt="手机上的 Lumibox" width="300"></p>
 
 ## 快速开始（Docker）
 
-官方镜像发布在 GitHub Container Registry，支持 linux/amd64 和 linux/arm64：`ghcr.io/tsienwan/lumibox:0.6.0`。`0` 和 `latest` 两个标签总是指向最新版本；想手动控制升级，就在生产环境里写死具体版本。
+Lumibox 在 GitHub Container Registry 提供 linux/amd64 和 linux/arm64 镜像。想手动控制升级，可以固定使用已发布的版本，标签格式如 `ghcr.io/tsienwan/lumibox:0.7.0`。`0` 和 `latest` 两个标签会跟随最新发布版本。
 
 ```bash
 mkdir -p ~/lumibox && cd ~/lumibox

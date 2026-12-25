@@ -8,13 +8,13 @@
 
 The name is lumi (light) + box: a box that glows.
 
-Current version: **v0.6.0** (see [CHANGELOG.en.md](CHANGELOG.en.md)). It is a young project: until it has had an external security review, run it behind HTTPS and keep regular backups of the data directory.
+The current version is **v0.7.0** (see the [changelog](CHANGELOG.en.md)). Until the project has had an external security review, run it behind HTTPS and keep regular backups of the data directory.
 
-## New in 0.6
+## New in 0.7
 
-**Recover offline downloads.** If your drive runs out of space, open **Tasks** to see how much data is waiting to be saved. Free some space and choose **Retry**. Lumibox saves the remaining files from the temporary folder. If you canceled the task, it downloads again and checks existing files before saving anything twice.
+**Find a download after losing the response.** Apps that submit a single link or torrent file through the [HTTP API](docs/api.md) can now attach an `Idempotency-Key`. If the connection drops, the app can look up the original task number and creation time. Sending the same request again with the same key and account returns the original task, even after Lumibox restarts.
 
-**Organize files as they arrive.** HTTP clients can supply [naming rules](docs/api.md) for movies, series, comics and novels. The batch rename API can also rename folders and their contents together. Clients can check `offline_place` and `rename_inside` at `GET /api/v1/token` before using these features. S3 uses multipart copies for large objects, including files over 5 GiB.
+Open **Tasks** to follow the download or retry a failed or canceled task. Apps that omit the key still create a new task with each submission.
 
 ## Features
 
@@ -45,13 +45,13 @@ Screenshots are taken from a demo instance.
 | **Grid view with thumbnails** | **Video from an encrypted storage** |
 | ![Grid view in the light theme](docs/images/screenshots/en/grid-light.jpg) | ![Playing a video stored encrypted](docs/images/screenshots/en/encrypted-video.jpg) |
 | **Offline download** | **Tasks and retries** |
-| ![Choosing a download tool](docs/images/screenshots/en/offline.jpg) | ![Temporary space used by an offline download and its retry action](docs/images/screenshots/en/tasks.jpg) |
+| ![Adding links for offline download](docs/images/screenshots/en/offline.jpg) | ![Download progress and a retry button for a canceled task](docs/images/screenshots/en/tasks.jpg) |
 
 <p align="center"><img src="docs/images/screenshots/en/mobile.jpg" alt="Lumibox on a phone" width="300"></p>
 
 ## Quick start (Docker)
 
-Official images are published to GitHub Container Registry for linux/amd64 and linux/arm64: `ghcr.io/tsienwan/lumibox:0.6.0`. The tags `0` and `latest` always point to the newest release; pin an exact version in production if you prefer to update by hand.
+Lumibox publishes images for linux/amd64 and linux/arm64 to GitHub Container Registry. To control upgrades, pin a published version using a tag such as `ghcr.io/tsienwan/lumibox:0.7.0`. The `0` and `latest` tags track the newest release.
 
 ```bash
 mkdir -p ~/lumibox && cd ~/lumibox

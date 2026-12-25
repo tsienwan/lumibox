@@ -4,6 +4,15 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.7.0 · 2026-12-25
+
+### Offline download receipts
+
+- Apps that submit a single link or torrent file over HTTP can use an `Idempotency-Key` to recover the task number and creation time if the response is lost. Concurrent requests and retries after a restart create only one task when the account, key and request match.
+- Lumibox checks current access to the destination on each lookup. Apps can also send the original path to verify that it still points to the same folder. Reusing a key with different download settings returns a conflict.
+- Clearing a task keeps its key reserved, so repeating the request cannot start another download. To resume a failed or canceled download, choose **Retry** in **Tasks**.
+- Clients can check `offline_receipt` in the response to `GET /api/v1/token` for [receipt support](docs/api.md). Requests without a key keep their previous behavior and response format.
+
 ## v0.6.0
 
 ### Offline downloads
