@@ -120,7 +120,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | DELETE | `/fs/upload/{id}` | **令牌**。放弃 |
 | POST | `/fs/copy` | **令牌**。`{src:[路径], dst, conflict:"skip"|"overwrite"|"rename"}` → `{task}` |
 | POST | `/fs/move` | **令牌**。同上。来源也要能读取。同一存储内交给驱动；跨存储时逐个文件复制后删除源文件，失败或因同名被跳过的文件留在原处，源目录只在全部搬完后删除 |
-| POST | `/fs/batch-rename` | **令牌**。`{dir, pairs:[{from,to,inside?:[{from,to}]}]}` → `{task}`，连同 `inside` 一次最多 10000 项。`pairs` 里的 `from`、`to` 是 `dir` 下面的名字。`from` 是文件夹时可以带 `inside`，把里面的一起改掉：它的 `from` 是相对这个文件夹的路径（写原来的名字，可以是文件或子文件夹），`to` 是新名字，还在原来那一层。带 `inside` 的一对要么全改好，要么不动；文件夹的 `to` 可以和 `from` 一样，只改里面的。对象存储上改名要把内容复制一遍，写在一起只复制一次 |
+| POST | `/fs/batch-rename` | **令牌**。`{dir, pairs:[{from,to,inside?:[{from,to}]}]}` → `{task}`，连同 `inside` 一次最多 10000 项。`pairs` 里的 `from`、`to` 是 `dir` 下面的名字。文件夹可以带 `inside`，把里面的文件和子文件夹一起改名。`inside` 里的 `from` 是相对这个文件夹的原路径，`to` 是同一层的新名字。外层的 `from`、`to` 相同就只改里面。每一对单独处理，失败时尽量撤回，没能撤回的看任务详情 |
 | GET | `/fs/video?path=` | 网盘转码好的清晰度 → `{streams:[{key,label,height,hls,url}]}`，按高度从高到低；存储不支持时是空列表。`url` 是下面的播放地址 |
 | GET | `/fs/video/play?path=&key=` | 某个清晰度：HLS 时返回改写过的播放列表，整段视频时跳到代取地址 |
 | GET | `/fs/video/seg?…` | 代取播放列表里的分片、密钥、子播放列表。地址由服务器生成并签名（绑定请求者、文件、清晰度、上游地址、有效期），不能自己拼；上游内容一律按音视频或二进制返回 |
@@ -141,6 +141,10 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | POST | `/fs/offline` | **令牌**。`{urls:[…], dst, tool, place?}` → `{tasks:[id]}`（磁力链、http(s) 地址）。`tool` 是下载工具的 `slug`，照它的来；留空时按链接自动选：先用默认的，它下不了这种链接就换成另一个启用了的，都不行时返回 400，说明要启用什么。以 `.torrent` 结尾的地址 BT 工具也能下；种子的地址不是这样结尾时要指明 `tool`，不然当成普通网址。有一个链接不行就都不提交。`place` 是命名规则，见下面，带上它时一次只能有一个链接 |
 | PUT | `/fs/offline/torrent?dst=&tool=&name=&place=` | **令牌**。请求体是 .torrent 文件 → `{task}`。`tool` 留空时同样自动选；`place` 是编码后的 JSON，内容和上面一样 |
 | GET | `/fs/offline/tools` | **令牌**。启用了的离线下载工具 `[{slug,name,default}]` |
+
+**对象存储上的批量改名**。外层文件夹也改名、整棵目录都在同一个 S3 存储上时，Lumibox 把 `inside` 里的改名合在一起，每个文件只复制一遍。通过可写别名或加密层访问同一个 S3 存储也一样。大文件可能分段复制。外层文件夹不改名时会逐项处理，文件和它所在的子文件夹都改名时，同一文件可能复制多次。
+
+中断后接着改时，如果新位置已有同名文件，Lumibox 会核对大小和 ETag。分段复制或服务端加密可能使相同内容的 ETag 不同。无法确认时两边的文件都会保留，请核对后再试。
 
 **离线下载的命名规则 `place`**：不带时原样存进 `dst`。带上时，`dst` 写作品自己的文件夹（例如 `/影视/雾港来信 (2021)`，没有会自动建），下完存进去时直接是标准的名字：
 
@@ -200,7 +204,7 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 | --- | --- | --- |
 | GET | `/tasks?all=1` | **令牌**。自己的任务；管理员加 `all=1` 看全部。`[{id,kind,state,title,done_items,total_items,done_bytes,total_bytes,speed,error,created_at,started_at,finished_at,kept?}]`。`kept` 是结束了还占着多少字节的磁盘：离线下载没存进网盘的文件，重试存好或者删掉任务才清掉，不会自己删。`state`：waiting / running / succeeded / failed / canceled；`kind`：copy / move / rename / decompress / offline / index / usage / duplicates / hash |
 | GET | `/tasks/{id}` | **令牌**。同上，多一个 `failures:[{path,error}]` |
-| POST | `/tasks/{id}/cancel` / `/tasks/{id}/retry` | **令牌**。取消的返回和下面删除的一样 |
+| POST | `/tasks/{id}/cancel` / `/tasks/{id}/retry` | **令牌**。取消的返回和下面删除的一样。运行中的离线下载会在后台取消。下载工具里的任务没清掉时，已取消的任务会在 `error` 里说明。重试先清掉旧任务，再重新下载。取消前已经存好的文件会按实际存入的路径读取核对。内容相同的跳过，缺失的补回，同名但内容不同的另存。核对失败会保留下好的文件供重试 |
 | DELETE | `/tasks/{id}` | **令牌**。删除已结束的任务 → `{ok, warning?}`。离线下载的，下载工具里的那个和没存进网盘的文件一起删；任务删掉了、下载工具里的没删掉（例如连不上）时带 `warning`，是给人看的一句话，这时要自己去下载工具里删 |
 | POST | `/tasks/clear` | **令牌**。清掉自己已结束的任务（管理员加 `?all=1`）；限定了目录的令牌只清掉它看得到的。返回同上 |
 

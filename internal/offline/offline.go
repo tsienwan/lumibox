@@ -41,14 +41,15 @@ const (
 
 // Status 是任务的当前状态。
 type Status struct {
-	State State
-	Name  string
-	Total int64
-	Done  int64
-	Speed int64  // 字节/秒
-	Files []File // 完成后在本机临时目录里的文件（相对 Dir 的路径，用“/”分隔）
-	Dir   string // 下载目录（本机路径，Lumibox 能读到）
-	Error string
+	State       State
+	Unconfirmed bool // 工具尚未列出这个任务，不能当作已找回，也不能立即重下
+	Name        string
+	Total       int64
+	Done        int64
+	Speed       int64  // 字节/秒
+	Files       []File // 完成后在本机临时目录里的文件（相对 Dir 的路径，用“/”分隔）
+	Dir         string // 下载目录（本机路径，Lumibox 能读到）
+	Error       string
 }
 
 // File 是下载完成的一个文件。
@@ -61,6 +62,7 @@ type File struct {
 type Tool interface {
 	Slug() string                    // "aria2" / "qbittorrent" / "transmission" / "http"
 	Ready(ctx context.Context) error // 连得上、认证通过
+	// 添加失败但 handle 不为空时，工具可能已经收到了请求，重试前要用这个标识清理。
 	Add(ctx context.Context, src Source, dir string) (handle string, err error)
 	Status(ctx context.Context, handle string) (Status, error)
 	// Remove 删除任务。deleteFiles 只是请工具把它下的文件一起删掉（aria2 没有这个功能），清空任务目录由调用方自己做：

@@ -208,8 +208,8 @@ func TestOfflineUnsavedAndMissing(t *testing.T) {
 	}
 }
 
-// 取消时什么都不留，再重试从头来。
-func TestOfflineCancelDropsLayout(t *testing.T) {
+// 取消清理临时文件，保留已存记录。用户连目标文件也删了，下次重试应该从头补回来。
+func TestOfflineCancelRebuildsDeleted(t *testing.T) {
 	e := newEnv(t)
 	tool := &keepTool{files: []string{"一.txt", "集/二.txt"}, states: []offline.State{offline.Done}}
 	tmp, tools := offlineDir(t, e, tool)
@@ -226,8 +226,8 @@ func TestOfflineCancelDropsLayout(t *testing.T) {
 	noErr(t, e.tasks.Retry(id))
 	eventually(t, "开始下载", func() bool { _, _, asked := tool.counts(); return asked > before })
 	noErr(t, e.tasks.Cancel(id))
-	if tk := e.wait(id); tk.State != task.Canceled || !gone(filepath.Join(tmp, "task-1")) || e.layout(id) != "" {
-		t.Fatalf("取消以后什么都不留：%s %q", tk.State, e.layout(id))
+	if tk := e.wait(id); tk.State != task.Canceled || !gone(filepath.Join(tmp, "task-1")) || !strings.Contains(e.layout(id), `"recheck":true`) {
+		t.Fatalf("取消应该清理临时文件，保留已存记录：%s %q", tk.State, e.layout(id))
 	}
 	noErr(t, os.Remove(block), os.Remove(filepath.Join(e.dir, "a", "一.txt")))
 	tool.mu.Lock()
@@ -374,14 +374,21 @@ func TestOfflineStrayRemovedLater(t *testing.T) {
 		_, _, before := tool.counts()
 		eventually(t, "开始下载", func() bool { _, _, asked := tool.counts(); return asked > before })
 		noErr(t, e.tasks.Cancel(id))
-		if tk := e.wait(id); tk.State != task.Canceled {
-			t.Fatalf("应该取消：%s %q", tk.State, tk.Error)
+		if tk := e.wait(id); tk.State != task.Canceled || !strings.Contains(tk.Error, "可能还在下载") {
+			t.Fatalf("应该取消并提示工具没清掉：%s %q", tk.State, tk.Error)
 		}
 	}
 	down := errors.New("连不上")
 	set(down, offline.Downloading)
 	id := e.offline(transfer.OfflineParams{})
 	canceled(id)
+	noErr(t, e.tasks.Retry(id))
+	if tk := e.wait(id); tk.State != task.Failed || !strings.Contains(tk.Error, "旧任务") {
+		t.Fatalf("旧任务还没清掉就不能重新下载：%s %q", tk.State, tk.Error)
+	}
+	if added, _, _ := tool.counts(); added != 1 {
+		t.Fatalf("新旧任务不能同时写入同一个目录，已经提交 %d 次", added)
+	}
 	set(nil, offline.Done)
 	noErr(t, e.tasks.Retry(id))
 	if tk := e.wait(id); tk.State != task.Succeeded || tool.wiped != 2 { // 上次欠的一个，这次存好以后的一个
@@ -401,6 +408,26 @@ func TestOfflineStrayRemovedLater(t *testing.T) {
 	noErr(t, e.tasks.Delete(id))
 	if tool.wiped != 3 {
 		t.Fatalf("删任务时应该把欠的删掉：%d 次", tool.wiped)
+	}
+}
+
+// 正在运行时误点一次重试不能清掉已记录的失败项，否则重启时会把存了一半的误当成全部存好。
+func TestOfflineInvalidRetryPreservesFailures(t *testing.T) {
+	e := newEnv(t)
+	res, err := e.db.Exec(`INSERT INTO tasks(kind, state, creator_id, title, params, created_at)
+		VALUES (?, ?, ?, '离线下载', '{}', 0)`, transfer.KindOffline, task.Running, e.admin.ID)
+	noErr(t, err)
+	id, err := res.LastInsertId()
+	noErr(t, err)
+	_, err = e.db.Exec(`INSERT INTO task_failures(task_id, path, error) VALUES (?, '/甲/一.txt', '存储不可用')`, id)
+	noErr(t, err)
+	if err := e.tasks.Retry(id); err == nil {
+		t.Fatal("运行中的任务不能重试")
+	}
+	tk, err := e.tasks.Get(id)
+	noErr(t, err)
+	if len(tk.Failures) != 1 || tk.State != task.Running {
+		t.Fatalf("不应删掉失败记录：%+v", tk)
 	}
 }
 

@@ -7,7 +7,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -26,7 +28,9 @@ type keepTool struct {
 	have    bool            // 工具里有这个任务
 	fail    error           // 下一次问时给的错误，给一次就没了
 	refuse  error           // 添加时给的错误
+	pending string          // 已经送到、但没等到回话时的任务标识
 	stuck   error           // 移除时给的错误，一直给
+	sweep   chan string     // 第一次补删时通知测试，再等取消
 	hold    chan struct{}   // 添加时收下任务以后，等它关上才回话
 	added   int
 	removed int
@@ -41,7 +45,7 @@ func (k *keepTool) Add(ctx context.Context, _ offline.Source, dir string) (strin
 	defer k.mu.Unlock()
 	k.added++
 	if k.refuse != nil {
-		return "", k.refuse
+		return k.pending, k.refuse
 	}
 	k.have = true
 	if k.hold != nil {
@@ -60,6 +64,10 @@ func (k *keepTool) Add(ctx context.Context, _ offline.Source, dir string) (strin
 			continue
 		}
 		p := filepath.Join(dir, f)
+		// Windows 的普通路径会自动去掉目录名末尾的半角空格。要按工具报告的原名建出测试文件。
+		if runtime.GOOS == "windows" && strings.Contains(f, " /") {
+			p = `\\?\` + p
+		}
 		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.WriteFile(p, []byte("内容："+f), 0o644)); err != nil {
 			return "", err
 		}
@@ -88,8 +96,15 @@ func (k *keepTool) Status(context.Context, string) (offline.Status, error) {
 	}
 	return st, nil
 }
-func (k *keepTool) Remove(_ context.Context, _ string, files bool) error {
+func (k *keepTool) Remove(ctx context.Context, handle string, files bool) error {
 	k.mu.Lock()
+	if ch := k.sweep; ch != nil {
+		k.sweep = nil
+		k.mu.Unlock()
+		ch <- handle
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	defer k.mu.Unlock()
 	if k.stuck != nil {
 		return k.stuck
@@ -173,6 +188,12 @@ func TestOfflineSurvivesRestart(t *testing.T) {
 	tool.mu.Lock()
 	tool.states = []offline.State{offline.Waiting, offline.Done}
 	tool.mu.Unlock()
+	// 关机期间迁移了临时目录。老任务仍在之前的目录下载，新目录里可能已经有同名的文件。
+	other := t.TempDir()
+	noErr(t, os.Mkdir(filepath.Join(other, "task-1"), 0o755))
+	sentinel := filepath.Join(other, "task-1", "影片.mkv")
+	noErr(t, os.WriteFile(sentinel, []byte("不能动"), 0o600))
+	tools = func(string, offline.Source) (offline.Tool, string, string, error) { return tool, other, "", nil }
 	e.tasks = task.New(e.ctx, e.db, log)
 	e.xfer.RegisterOffline(e.tasks, 1, tools)
 	if tk := e.wait(id); tk.State != task.Succeeded || !slices.Equal(saved(t, e), []string{"影片.mkv"}) {
@@ -180,6 +201,9 @@ func TestOfflineSurvivesRestart(t *testing.T) {
 	}
 	if added, removed, _ := tool.counts(); added != 1 || removed != 1 {
 		t.Fatalf("应该只添加一次、最后删掉：添加 %d 次，删掉 %d 次", added, removed)
+	}
+	if b, err := os.ReadFile(sentinel); err != nil || string(b) != "不能动" || e.read("/甲/影片.mkv") != "内容：影片.mkv" {
+		t.Fatalf("重启应从原临时目录继续，不能改动新目录里的同名文件：%v %q", err, b)
 	}
 }
 
@@ -334,6 +358,36 @@ func TestOfflineCancelWhileAdding(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(tmp, "task-1")); err == nil {
 		t.Error("临时目录没有清掉")
+	}
+}
+
+// 第一次添加时回话丢了，重试清理旧任务期间又被取消。提示和补删记录都不能丢。
+func TestOfflineCancelDuringSweep(t *testing.T) {
+	e := newEnv(t)
+	sweeping := make(chan string, 1)
+	tool := &keepTool{pending: "tag:未确认", refuse: io.ErrUnexpectedEOF, sweep: sweeping}
+	_, tools := offlineDir(t, e, tool)
+	defer e.reboot(nil, tools)()
+	id := e.offline(transfer.OfflineParams{})
+	if tk := e.wait(id); tk.State != task.Failed {
+		t.Fatalf("没有收到回话应该失败：%s %q", tk.State, tk.Error)
+	}
+	noErr(t, e.tasks.Retry(id))
+	select {
+	case h := <-sweeping:
+		if h != tool.pending {
+			t.Fatalf("补删标识不对：%q", h)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("重试没有先补删")
+	}
+	noErr(t, e.tasks.Cancel(id))
+	if tk := e.wait(id); tk.State != task.Canceled || !strings.Contains(tk.Error, "下载工具") {
+		t.Fatalf("取消补删要提醒用户工具还没清掉：%s %q", tk.State, tk.Error)
+	}
+	noErr(t, e.tasks.Delete(id))
+	if added, removed, _ := tool.counts(); added != 1 || removed != 1 {
+		t.Fatalf("不能重新添加，删任务时还得补删，添加 %d 次，删除 %d 次", added, removed)
 	}
 }
 

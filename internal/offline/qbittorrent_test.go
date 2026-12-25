@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -96,6 +97,49 @@ func (f *fakeQbit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.tagsGone = append(f.tagsGone, r.PostForm.Get("tags"))
 	default:
 		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+func TestQbitRestoredTags(t *testing.T) {
+	ctx := t.Context()
+	f := &fakeQbit{t: t, password: randomID(8), torrents: map[string]map[string]any{}}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	q, err := NewQbit(QbitConfig{URL: srv.URL, Password: f.password}, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tag := func(age time.Duration) string {
+		return qbitTag + "-" + randomID(8) + "-" + strconv.FormatInt(time.Now().Add(-age).UnixMilli(), 10)
+	}
+	old, recent, other := tag(3*time.Minute), tag(time.Second), tag(2*time.Second)
+	for range 3 {
+		if _, err := q.Status(ctx, "tag:"+old); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("旧任务过了等待期，应该让恢复流程再查：%v", err)
+		}
+	}
+	for _, s := range []string{recent, other, tag(-time.Hour), qbitTag + "-" + randomID(8)} {
+		if st, err := q.Status(ctx, "tag:"+s); err != nil || st.State != Waiting || !st.Unconfirmed || !q.pending(s) {
+			t.Fatalf("刚提交或不知道提交时间的标签要等：%v %v", st, err)
+		}
+	}
+	f.mu.Lock()
+	f.torrents["a"] = map[string]any{"hash": "a", "state": "downloading", "tags": recent}
+	f.mu.Unlock()
+	if st, err := q.Status(ctx, "tag:"+recent); err != nil || st.State != Downloading {
+		t.Fatalf("应该已开始下载：%v %v", st, err)
+	}
+	f.mu.Lock()
+	delete(f.torrents, "a")
+	f.mu.Unlock()
+	if _, err := q.Status(ctx, "tag:"+recent); !errors.Is(err, ErrNotFound) || !q.pending(other) {
+		t.Fatalf("一个任务消失不能影响另一个标签的等待期：%v", err)
+	}
+	q.mu.Lock()
+	q.watches[other] = qbitWatch{since: time.Now().Add(-3 * time.Minute)}
+	q.mu.Unlock()
+	if _, err := q.Status(ctx, "tag:"+other); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("恢复时尚在取种子的标签，过期后也要重新核对：%v", err)
 	}
 }
 
@@ -352,6 +396,8 @@ func TestQbitRemoveJustAdded(t *testing.T) {
 		t.Fatal(err)
 	}
 	tag, _ := cutTag(h)
+	// 种子地址可能要过很久才取回来，不能只等开头几秒。
+	q.watches[tag] = qbitWatch{since: time.Now().Add(-10 * time.Second), submitted: true}
 	time.AfterFunc(150*time.Millisecond, func() {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -364,5 +410,142 @@ func TestQbitRemoveJustAdded(t *testing.T) {
 	defer f.mu.Unlock()
 	if f.deleted["h"] != "true" || !slices.Contains(f.tagsGone, tag) {
 		t.Fatalf("任务、文件和标签都要删掉：%v %v", f.deleted, f.tagsGone)
+	}
+}
+
+// 接收请求后回话中断：上层仍要拿得到标签，换了客户端也能找到稍后出现的任务。
+func TestQbitAddReplyLost(t *testing.T) {
+	f := &fakeQbit{t: t, password: randomID(8), torrents: map[string]map[string]any{}, deleted: map[string]string{}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v2/torrents/add" {
+			w.Header().Set("Content-Length", "100")
+		}
+		f.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	newClient := func() *Qbit {
+		q, err := NewQbit(QbitConfig{URL: srv.URL, Password: f.password}, srv.Client())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return q
+	}
+	h, err := newClient().Add(t.Context(), Source{URL: "https://example.com/test.torrent"}, t.TempDir())
+	tag, ok := cutTag(h)
+	if !errors.Is(err, io.ErrUnexpectedEOF) || !ok || f.lastAdd["tags"] != qbitTag+","+tag {
+		t.Fatalf("回话中断时应记住发出去的标签：%q %v", h, err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if err := newClient().Remove(ctx, h, true); !errors.Is(err, context.DeadlineExceeded) || len(f.tagsGone) != 0 {
+		t.Fatalf("没等到出现应该保留标识：%v，删掉的标签 %v", err, f.tagsGone)
+	}
+	f.mu.Lock()
+	f.torrents["h"] = map[string]any{"hash": "h", "tags": tag}
+	f.mu.Unlock()
+	if err := newClient().Remove(t.Context(), h, true); err != nil || f.deleted["h"] != "true" {
+		t.Fatalf("应该能补删：%v，删掉的任务 %v", err, f.deleted)
+	}
+}
+
+// 服务确实收到了请求，在把结果交给客户端之前模拟连接被重置。
+type resetAddReply struct{ http.RoundTripper }
+
+func (tr resetAddReply) RoundTrip(r *http.Request) (*http.Response, error) {
+	res, err := tr.RoundTripper.RoundTrip(r)
+	if err == nil && r.URL.Path == "/api/v2/torrents/add" {
+		res.Body.Close()
+		return nil, syscall.ECONNRESET
+	}
+	return res, err
+}
+
+func TestQbitUnconfirmedAdd(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		code int
+		keep bool
+	}{
+		{"连接重置", 0, true},
+		{"网关断线", 502, true},
+		{"网关超时", 504, true},
+		{"请求超时", 408, true},
+		{"身份无效", 401, false},
+		{"冲突", 409, false},
+		{"明确拒绝", 200, false},
+		{"登录网关超时", 504, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := &fakeQbit{t: t, password: randomID(8)}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if c.name == "登录网关超时" {
+					w.WriteHeader(c.code)
+					return
+				}
+				if r.URL.Path == "/api/v2/torrents/add" && c.code != 0 {
+					w.WriteHeader(c.code)
+					if !c.keep {
+						_, _ = io.WriteString(w, "Fails.")
+						return
+					}
+				}
+				f.ServeHTTP(w, r)
+			}))
+			defer srv.Close()
+			client := srv.Client()
+			if c.code == 0 {
+				client.Transport = resetAddReply{client.Transport}
+			}
+			q, err := NewQbit(QbitConfig{URL: srv.URL, Password: f.password}, client)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h, err := q.Add(t.Context(), Source{URL: "https://example.com/test.torrent"}, t.TempDir())
+			tag, ok := cutTag(h)
+			if err == nil || (c.keep && (!ok || f.lastAdd["tags"] != qbitTag+","+tag)) || (!c.keep && h != "") {
+				t.Fatalf("提交后是否要补删 = %v，得到 %q %v", c.keep, h, err)
+			}
+		})
+	}
+}
+
+// 查询和删除的响应都可能丢。清理失败时不能把补删依赖的标签先删了。
+func TestQbitRemoveKeepsTagUntilDeleted(t *testing.T) {
+	for _, failure := range []struct {
+		path string
+		code int
+	}{{"info", 502}, {"delete", 404}, {"delete", 503}} {
+		t.Run(failure.path+strconv.Itoa(failure.code), func(t *testing.T) {
+			tag := qbitTag + "-" + randomID(8)
+			f := &fakeQbit{t: t, password: randomID(8), torrents: map[string]map[string]any{
+				"h": {"hash": "h", "tags": tag},
+			}, deleted: map[string]string{}}
+			var once sync.Once
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fail := false
+				if r.URL.Path == "/api/v2/torrents/"+failure.path {
+					once.Do(func() { fail = true })
+				}
+				if fail {
+					w.WriteHeader(failure.code)
+					return
+				}
+				f.ServeHTTP(w, r)
+			}))
+			defer srv.Close()
+			remove := func() error {
+				q, err := NewQbit(QbitConfig{URL: srv.URL, Password: f.password}, srv.Client())
+				if err != nil {
+					t.Fatal(err)
+				}
+				return q.Remove(t.Context(), "tag:"+tag, true)
+			}
+			if err := remove(); err == nil || errors.Is(err, ErrNotFound) || len(f.tagsGone) != 0 {
+				t.Fatalf("失败时应保留标签并通知调用方补删：%v，删掉的标签 %v", err, f.tagsGone)
+			}
+			if err := remove(); err != nil || f.deleted["h"] != "true" || !slices.Equal(f.tagsGone, []string{tag}) {
+				t.Fatalf("补删不完整：%v，任务 %v，标签 %v", err, f.deleted, f.tagsGone)
+			}
+		})
 	}
 }

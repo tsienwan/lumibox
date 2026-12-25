@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,8 +32,13 @@ type Qbit struct {
 	mu      sync.Mutex
 	cookies []*http.Cookie // 登录拿到的会话 Cookie（SID）
 	logged  bool
-	since   time.Time // 从什么时候起等任务出现在 qBittorrent 里（加的是种子的地址时，它要先去取）
-	fetched bool      // 已经出现过了
+	watches map[string]qbitWatch // 同一连接上的每个标签独立等待、确认
+}
+
+type qbitWatch struct {
+	since     time.Time
+	submitted bool // 这个客户端刚收到添加成功的应答
+	fetched   bool // 已经见过这个任务
 }
 
 // NewQbit 建立 qBittorrent 客户端，不发请求。
@@ -94,6 +100,11 @@ func (q *Qbit) login(ctx context.Context) error {
 	return nil
 }
 
+// qbitUnconfirmed 表示请求可能已送达，没拿到可靠的应答。登录失败和明确的拒绝不在此列。
+type qbitUnconfirmed struct{ error }
+
+func (e *qbitUnconfirmed) Unwrap() error { return e.error }
+
 // do 发请求；没登录先登录，会话过期（403）时重新登录再试一次。
 func (q *Qbit) do(ctx context.Context, method, p string, body []byte, contentType string) ([]byte, error) {
 	q.mu.Lock()
@@ -124,13 +135,10 @@ func (q *Qbit) do(ctx context.Context, method, p string, body []byte, contentTyp
 		q.mu.Unlock()
 		resp, err := q.c.Do(req)
 		if err != nil {
-			return nil, err
+			return nil, &qbitUnconfirmed{err}
 		}
 		data, err := readBody(resp.Body)
 		resp.Body.Close()
-		if err != nil {
-			return nil, err
-		}
 		switch {
 		case resp.StatusCode == http.StatusForbidden && attempt == 0:
 			if err := q.login(ctx); err != nil {
@@ -143,8 +151,12 @@ func (q *Qbit) do(ctx context.Context, method, p string, body []byte, contentTyp
 			return nil, ErrNotFound
 		case resp.StatusCode == http.StatusConflict:
 			return nil, errQbitRefused
+		case resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode >= 500:
+			return nil, &qbitUnconfirmed{remoteErr("qBittorrent", data)}
 		case !succeeded(resp.StatusCode):
 			return nil, remoteErr("qBittorrent", data)
+		case err != nil:
+			return nil, &qbitUnconfirmed{err}
 		}
 		return data, nil
 	}
@@ -170,7 +182,8 @@ func (q *Qbit) Add(ctx context.Context, src Source, dir string) (string, error) 
 			return "", err
 		}
 	}
-	tag := qbitTag + "-" + randomID(8)
+	// 补删可能在另一次启动后执行。把提交时间一起记在标签里，工具还在取种子时不能当作已经删掉。
+	tag := qbitTag + "-" + randomID(8) + "-" + strconv.FormatInt(time.Now().UnixMilli(), 10)
 
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
@@ -192,13 +205,21 @@ func (q *Qbit) Add(ctx context.Context, src Source, dir string) (string, error) 
 	}
 	data, err := q.do(ctx, http.MethodPost, "/api/v2/torrents/add", buf.Bytes(), mw.FormDataContentType())
 	if err != nil {
+		// 连接重置、网关超时等情况下，任务可能已经进了队列。把标签交给调用方供之后补删。
+		var uncertain *qbitUnconfirmed
+		if errors.As(err, &uncertain) {
+			return "tag:" + tag, err
+		}
 		return "", err
 	}
 	if strings.TrimSpace(string(data)) == "Fails." {
 		return "", errQbitRefused
 	}
 	q.mu.Lock()
-	q.since, q.fetched = time.Now(), false
+	if q.watches == nil {
+		q.watches = make(map[string]qbitWatch)
+	}
+	q.watches[tag] = qbitWatch{since: time.Now(), submitted: true}
 	q.mu.Unlock()
 	return "tag:" + tag, nil
 }
@@ -239,33 +260,55 @@ func (q *Qbit) find(ctx context.Context, handle string) (qbitTorrent, error) {
 	return list[0], nil
 }
 
-// fetching 是按标签找不到任务时的状态：qBittorrent 先答应下来，过一会儿才出现在列表里；加的是种子的地址时，它要先自己去取来。
-func (q *Qbit) fetching() (Status, error) {
+// watch 重启后从标签里的提交时间接着等。时间不明或在未来时，从第一次查询开始留足等待期。
+func (q *Qbit) watch(tag string, seen bool) qbitWatch {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	w, ok := q.watches[tag]
+	if !ok {
+		if q.watches == nil {
+			q.watches = make(map[string]qbitWatch)
+		}
+		w.since = time.Now()
+		if at := strings.LastIndexByte(tag, '-'); at > len(qbitTag) && len(tag[at+1:]) == 13 {
+			if ms, err := strconv.ParseInt(tag[at+1:], 10, 64); err == nil && ms > 0 && ms < w.since.UnixMilli() {
+				w.since = time.UnixMilli(ms)
+			}
+		}
+	}
+	w.fetched = w.fetched || seen
+	q.watches[tag] = w
+	return w
+}
+
+// fetching 刚提交的任务可能还在取种子。恢复的任务超过等待期仍不在时，让上层连续核对三次后再重新下载。
+func (q *Qbit) fetching(tag string) (Status, error) {
+	w := q.watch(tag, false)
 	switch {
-	case q.fetched: // 出现过又没了，是在 qBittorrent 里被删掉了
+	case w.fetched:
 		return Status{}, ErrNotFound
-	case q.since.IsZero(): // 程序重启过，从现在算起
-		q.since = time.Now()
-	case time.Since(q.since) > qbitFetchTimeout:
+	case time.Since(w.since) >= qbitFetchTimeout:
+		if !w.submitted {
+			return Status{}, ErrNotFound
+		}
 		return Status{State: Failed, Error: errQbitFetch.Error()}, nil
 	}
-	return Status{State: Waiting}, nil
+	return Status{State: Waiting, Unconfirmed: true}, nil
 }
 
 // Status 查询任务状态，完成或做种时带上文件列表。
 func (q *Qbit) Status(ctx context.Context, handle string) (Status, error) {
 	t, err := q.find(ctx, handle)
-	if errors.Is(err, ErrNotFound) && strings.HasPrefix(handle, "tag:") {
-		return q.fetching()
+	tag, tagged := strings.CutPrefix(handle, "tag:")
+	if errors.Is(err, ErrNotFound) && tagged {
+		return q.fetching(tag)
 	}
 	if err != nil {
 		return Status{}, err
 	}
-	q.mu.Lock()
-	q.fetched = true
-	q.mu.Unlock()
+	if tagged {
+		q.watch(tag, true)
+	}
 	out := Status{Name: t.Name, Total: t.Size, Done: t.Completed, Speed: t.DLSpeed, Dir: t.SavePath}
 	switch t.State {
 	case "error", "missingFiles":
@@ -305,26 +348,24 @@ func (q *Qbit) Status(ctx context.Context, handle string) (Status, error) {
 	return out, nil
 }
 
-// justAdded 说明任务是这几秒里加的、还没有在列表里出现过。
-func (q *Qbit) justAdded() bool {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	return !q.fetched && time.Since(q.since) < 5*time.Second
+// pending 说明任务还在等待出现。取种子地址可能要几十秒，取消和查进度用同样的期限。
+func (q *Qbit) pending(tag string) bool {
+	w := q.watch(tag, false)
+	return !w.fetched && time.Since(w.since) < qbitFetchTimeout
 }
 
 // Remove 删除任务和它的标签，deleteFiles 时让 qBittorrent 一起删掉下载的文件。
 func (q *Qbit) Remove(ctx context.Context, handle string, deleteFiles bool) error {
 	hash := handle
-	if tag, ok := strings.CutPrefix(handle, "tag:"); ok {
-		// 任务没了标签还在，不删的话 qBittorrent 的标签列表会越来越长。
-		defer q.do(ctx, http.MethodPost, "/api/v2/torrents/deleteTags", []byte(url.Values{"tags": {tag}}.Encode()), "application/x-www-form-urlencoded")
+	tag, tagged := strings.CutPrefix(handle, "tag:")
+	if tagged {
 		t, err := q.find(ctx, handle)
 		// 刚加的任务过一会儿才查得到：马上取消时扑个空就走，它会在 qBittorrent 里一直下、没有人管。
-		for errors.Is(err, ErrNotFound) && q.justAdded() {
+		for delay := 100 * time.Millisecond; errors.Is(err, ErrNotFound) && q.pending(tag); delay = min(2*delay, time.Second) {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case <-time.After(100 * time.Millisecond):
+			case <-time.After(delay):
 			}
 			t, err = q.find(ctx, handle)
 		}
@@ -339,5 +380,13 @@ func (q *Qbit) Remove(ctx context.Context, handle string, deleteFiles bool) erro
 	}
 	form := url.Values{"hashes": {hash}, "deleteFiles": {del}}
 	_, err := q.do(ctx, http.MethodPost, "/api/v2/torrents/delete", []byte(form.Encode()), "application/x-www-form-urlencoded")
+	if errors.Is(err, ErrNotFound) {
+		// 刚才还查到了。删除接口的 404 可能来自反向代理，不能当作已经删除。
+		return remoteErr("qBittorrent", []byte("404"))
+	}
+	if err == nil && tagged {
+		// 标签是重试时唯一能找回任务的标识，只有删除成功后才清理。
+		_, _ = q.do(ctx, http.MethodPost, "/api/v2/torrents/deleteTags", []byte(url.Values{"tags": {tag}}.Encode()), "application/x-www-form-urlencoded")
+	}
 	return err
 }

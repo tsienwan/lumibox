@@ -294,6 +294,30 @@ func TestOfflinePlaceTogether(t *testing.T) {
 	}
 }
 
+// 目标有同名文件时，给新文件加的编号不能把它放到另有写入限制的路径。
+func TestOfflineNumberedPermissions(t *testing.T) {
+	e := newEnv(t)
+	tool := &keepTool{files: []string{"一.txt"}, states: []offline.State{offline.Done}}
+	_, tools := offlineDir(t, e, tool)
+	defer e.reboot(nil, tools)()
+	e.put("/甲", "一.txt", "原有的")
+	u, err := e.auth.CreateUser("ming", "password1", auth.RoleUser, "/")
+	noErr(t, err)
+	_, err = e.acc.SaveRule(access.Rule{SubjectKind: access.SubjectEveryone, Path: "/甲", Actions: access.AllActions, Effect: "allow"})
+	noErr(t, err)
+	deny, err := e.acc.SaveRule(access.Rule{SubjectKind: access.SubjectEveryone, Path: "/甲/一 (1).txt", Actions: access.AllActions, Effect: "deny"})
+	noErr(t, err)
+	id, err := e.tasks.Submit(transfer.KindOffline, u.ID, "离线下载", transfer.OfflineParams{V: 1, URL: "magnet:?xt=urn:btih:x", Dst: "/甲"})
+	noErr(t, err)
+	if tk := e.wait(id); tk.State != task.Failed || tk.Kept == 0 || !slices.Equal(saved(t, e), []string{"一.txt"}) {
+		t.Fatalf("应保留被挡住的下载：%+v，存下来的是 %v", tk, saved(t, e))
+	}
+	noErr(t, e.acc.DeleteRule(deny.ID), e.tasks.Retry(id))
+	if tk := e.wait(id); tk.State != task.Succeeded || e.read("/甲/一.txt") != "原有的" || e.read("/甲/一 (1).txt") != "内容：一.txt" {
+		t.Fatalf("恢复权限后重试不应覆盖原件：%+v", tk)
+	}
+}
+
 // 两个接口都收 place；写得不对的当场拒绝，一个任务都不建。令牌接口写明支持。
 func TestOfflinePlaceAPI(t *testing.T) {
 	g := newGW(t)
