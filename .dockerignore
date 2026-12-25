@@ -3,7 +3,9 @@
 .github
 .claude
 bin
-dist
+dist/*
+!dist/lumibox_linux_amd64
+!dist/lumibox_linux_arm64
 data
 backups
 web/node_modules

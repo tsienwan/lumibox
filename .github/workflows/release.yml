@@ -1,25 +1,31 @@
-# 发布：打一个 v1.2.3 这样的标签就会触发。
-#
-# 产物：
-#   - 发布页上的可执行文件 lumibox_<系统>_<架构> 和它们的签名（.sig）——自动更新下载的就是这些；
-#     Windows 版（lumibox_windows_amd64.exe）只供手动下载，不能自动更新，所以不签名；
-#   - 镜像 ghcr.io/<仓库>:<版本>（同时打上主版本号和 latest），linux/amd64 和 linux/arm64。
-#
-# 需要在仓库设置里准备两样东西（用 go run ./tools/relsign gen 生成）：
-#   - 变量 LUMIBOX_UPDATE_KEY：发布公钥，会编译进可执行文件和镜像；
-#   - 机密 LUMIBOX_RELEASE_KEY：发布私钥种子，只在这里用来签名。
-# 没有它们时照常发布，只是这一版不能自我更新。
+# 先验收和签名，再推版本镜像。发布页只在所有版本镜像成功后创建。
+# 只重跑失败的任务即可恢复，手工入口仅修复最新已发布版本的镜像。
 name: release
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 只补推最新发布版本的镜像，如 v1.2.3
+        type: string
+        required: true
 permissions:
-  contents: write
-  packages: write
+  contents: read
+concurrency:
+  group: release
+  cancel-in-progress: false
 env:
-  IMAGE: ghcr.io/${{ github.repository }}
+  TAG: ${{ inputs.tag || github.ref_name }}
+  UPDATE_KEY: ${{ vars.LUMIBOX_UPDATE_KEY }}
+
 jobs:
-  release:
+  ci:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: ci
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,75 +33,142 @@ jobs:
         with: { go-version-file: go.mod }
       - uses: actions/setup-node@v4
         with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
+      - name: 核对版本并提取发布说明
+        run: |
+          node tools/release/check.mjs "$TAG" notes.md
+          : "${UPDATE_KEY:?未配置发布公钥}"
       - name: 构建前端
         working-directory: web
-        run: npm ci && npm run build
-      - name: 测试
-        run: go test ./...
-      - name: 构建可执行文件
-        env:
-          UPDATE_KEY: ${{ vars.LUMIBOX_UPDATE_KEY }}
+        run: npm ci --ignore-scripts && npm run build
+      - name: 测试并编译发布文件
         run: |
-          mkdir -p dist
-          flags="-s -w -X main.version=${GITHUB_REF_NAME} -X main.updateRepo=${GITHUB_REPOSITORY} -X main.updateKey=${UPDATE_KEY}"
-          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
-            os=${target%/*}; arch=${target#*/}
-            out=dist/lumibox_${os}_${arch}
-            [ "$os" = windows ] && out=$out.exe
-            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "$flags" -o "$out" ./cmd/lumibox
-          done
-      - name: 签名
+          go vet ./...
+          go test -timeout 30m ./...
+          bash tools/release/build.sh
+      - name: 签名并用编入程序的公钥回验
         env:
           LUMIBOX_RELEASE_KEY: ${{ secrets.LUMIBOX_RELEASE_KEY }}
-        run: |
-          if [ -z "$LUMIBOX_RELEASE_KEY" ]; then
-            echo "::warning::没有配置发布私钥：这一版没有签名，已安装的实例不会自动更新到它"
-          else
-            go run ./tools/relsign sign dist/lumibox_linux_* dist/lumibox_darwin_*
-            # 用公钥再验一遍，免得公钥变量和私钥机密不是同一对。
-            for f in dist/lumibox_linux_* dist/lumibox_darwin_*; do
-              case "$f" in *.sig) continue ;; esac
-              go run ./tools/relsign verify "${{ vars.LUMIBOX_UPDATE_KEY }}" "$f"
-            done
-          fi
-          (cd dist && sha256sum lumibox_* > SHA256SUMS)
-      - name: 发布说明
-        run: |
-          # 只取英文更新记录（CHANGELOG.en.md）里这一版的那一节，去掉开头的空行；中文的留在仓库里。
-          v="${GITHUB_REF_NAME#v}"
-          # 按字面比较版本号：写成正则的话，gawk 会匹配到所有版本，v0.1.1 也会匹配到 v0.1.10。
-          section() { awk -v v="$v" 'index($0, "## v" v)==1 && substr($0, length("## v" v)+1, 1) !~ /[0-9.]/ {on=1; next} /^## / && on {exit} on' "$1"; }
-          section CHANGELOG.en.md | sed '/./,$!d' > notes.md
-          test -s notes.md || echo "See CHANGELOG.en.md" > notes.md
-      - name: 创建发布
+        run: bash tools/release/sign.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-release
+          path: |
+            dist/
+            notes.md
+          if-no-files-found: error
+          overwrite: true
+
+  image:
+    needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.version.outputs.image }}
+      digest: ${{ steps.standard.outputs.digest }}
+    steps:
+      - name: 核对标签，禁止覆盖已发布版本或回退最新镜像
+        id: version
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+          MAIN: ${{ github.event.repository.default_branch }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$GITHUB_REF" == "refs/heads/$MAIN" ]] || { echo "::error::请从默认分支发起补推"; exit 1; }
+            latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)
+            [[ "$latest" == "$TAG" ]] || { echo "::error::只能补推最新发布的镜像"; exit 1; }
+          fi
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || format('refs/tags/{0}', env.TAG) }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - name: 核对新版本
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/release/guard.sh
+      - name: 确认该版本支持装载已签名的程序
+        run: |
+          grep -Fxq "FROM \${BINARY_SOURCE} AS binary" Dockerfile || { echo "::error::旧标签不支持此补推流程"; exit 1; }
+      - if: github.event_name == 'push'
+        uses: actions/download-artifact@v4
+        with: { name: verified-release }
+      - name: 补推时只下载已发布的 Linux 程序和签名
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$TAG" --dir dist --pattern 'lumibox_linux_*'
       - uses: docker/setup-qemu-action@v3
+      - name: 核对两个架构的签名、程序和版本
+        run: |
+          for arch in amd64 arm64; do
+            go run ./tools/relsign verify "$UPDATE_KEY" "dist/lumibox_linux_$arch"
+            bash tools/release/verify-image.sh "dist/lumibox_linux_$arch" "$arch"
+          done
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: 镜像标签
-        id: v
-        run: |
-          v="${GITHUB_REF_NAME#v}"
-          echo "full=$v" >> "$GITHUB_OUTPUT"
-          echo "major=${v%%.*}" >> "$GITHUB_OUTPUT"
-          echo "image=$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
-      - name: 镜像
+      - name: 版本镜像
+        id: standard
         uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          build-args: |
-            VERSION=${{ github.ref_name }}
-            UPDATE_REPO=${{ github.repository }}
-            UPDATE_KEY=${{ vars.LUMIBOX_UPDATE_KEY }}
-          tags: |
-            ${{ steps.v.outputs.image }}:${{ steps.v.outputs.full }}
-            ${{ steps.v.outputs.image }}:${{ steps.v.outputs.major }}
-            ${{ steps.v.outputs.image }}:latest
+          build-args: BINARY_SOURCE=signed
+          tags: ${{ steps.version.outputs.image }}:${{ steps.version.outputs.version }}
+
+  publish:
+    needs: image
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: verified-release }
+      - name: 确认产物完整后创建发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum --check SHA256SUMS)
+          test -s notes.md
+          bash tools/release/guard.sh
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes-file notes.md --verify-tag
+
+  promote:
+    needs: [image, publish]
+    if: ${{ !cancelled() && needs.image.result == 'success' && (needs.publish.result == 'success' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: 仅把最新发布的镜像摘要标记为主版本和 latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ needs.image.outputs.image }}
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)
+          [[ "$latest" == "$TAG" ]] || exit 1
+          v="${TAG#v}"
+          docker buildx imagetools create -t "$IMAGE:${v%%.*}" -t "$IMAGE:latest" "$IMAGE@$DIGEST"

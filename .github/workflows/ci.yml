@@ -2,6 +2,7 @@ name: ci
 on:
   push: { branches: [main] }
   pull_request:
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -29,14 +30,37 @@ jobs:
         with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
       - name: 构建前端
         working-directory: web
-        run: npm ci && npm run build
+        run: npm ci --ignore-scripts && npm run build
+      - name: 核对版本、说明和发布检查用例
+        run: |
+          node --test tools/release/check.test.mjs
+          bash tools/release/guard.test.sh
+          node tools/release/check.mjs
       - name: 检查与测试
         run: |
           test -z "$(gofmt -l .)"
           go vet ./...
           go test -race -timeout 30m ./...
+      - name: 交叉编译发布目标
+        run: |
+          bash tools/release/build.sh
+          bash tools/release/verify-image.test.sh
       - name: 依赖漏洞扫描
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - name: 前端依赖审计
         working-directory: web
         run: npm audit --omit=dev --audit-level=high
+
+  native:
+    strategy:
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - name: 原生系统回归
+        env:
+          CGO_ENABLED: "0"
+        run: go test -timeout 20m ./internal/drivers/local ./internal/task ./internal/app -run "StorageDir|Prepare|Rename|Cancel|Retry|Offline"

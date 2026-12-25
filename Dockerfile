@@ -1,5 +1,6 @@
+ARG BINARY_SOURCE=build
 # Lumibox 容器镜像。
-#   docker build -t lumibox --build-arg VERSION=0.1.0 .
+#   docker build -t lumibox --build-arg VERSION=v0.6.0 .
 # 多架构：docker buildx build --platform linux/amd64,linux/arm64 -t lumibox .
 # 最终镜像只有一个静态二进制、CA 证书和空的 /data、/tmp，以非 root 用户运行。
 
@@ -7,7 +8,7 @@
 FROM --platform=$BUILDPLATFORM node:24-bookworm AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
-RUN npm ci --no-audit --no-fund
+RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY web/ ./
 RUN npm run build
 
@@ -30,12 +31,20 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
 # scratch 里没法建目录，在这里准备好空目录；权限在下面 COPY 时设置（COPY 不保留目录本身的权限）。
 RUN mkdir -p /out/data /out/tmp
 
+# 发布流程只取验过签名的程序。正常构建不依赖 dist。
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS signed
+ARG TARGETARCH
+COPY --chmod=755 dist/lumibox_linux_$TARGETARCH /out/lumibox
+RUN mkdir -p /out/data /out/tmp
+
+FROM ${BINARY_SOURCE} AS binary
+
 # ---- 运行 ----
 FROM scratch
-COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=build /out/lumibox /usr/local/bin/lumibox
-COPY --from=build --chown=65532:65532 --chmod=700 /out/data /data
-COPY --from=build --chmod=1777 /out/tmp /tmp
+COPY --from=binary /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=binary /out/lumibox /usr/local/bin/lumibox
+COPY --from=binary --chown=65532:65532 --chmod=700 /out/data /data
+COPY --from=binary --chmod=1777 /out/tmp /tmp
 USER 65532:65532
 ENV LUMIBOX_LISTEN=0.0.0.0:8650 \
     LUMIBOX_DATA=/data \
