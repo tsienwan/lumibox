@@ -8,7 +8,13 @@
 
 The name is lumi (light) + box: a box that glows.
 
-Current version: **v0.5.0** (see [CHANGELOG.en.md](CHANGELOG.en.md)). It is a young project: until it has had an external security review, run it behind HTTPS and keep regular backups of the data directory.
+Current version: **v0.6.0** (see [CHANGELOG.en.md](CHANGELOG.en.md)). It is a young project: until it has had an external security review, run it behind HTTPS and keep regular backups of the data directory.
+
+## New in 0.6
+
+**Recover offline downloads.** If your drive runs out of space, open **Tasks** to see how much data is waiting to be saved. Free some space and choose **Retry**. Lumibox saves the remaining files from the temporary folder. If you canceled the task, it downloads again and checks existing files before saving anything twice.
+
+**Organize files as they arrive.** HTTP clients can supply [naming rules](docs/api.md) for movies, series, comics and novels. The batch rename API can also rename folders and their contents together. Clients can check `offline_place` and `rename_inside` at `GET /api/v1/token` before using these features. S3 uses multipart copies for large objects, including files over 5 GiB.
 
 ## Features
 
@@ -38,12 +44,14 @@ Screenshots are taken from a demo instance.
 | ![Photos grouped by the month they were taken](docs/images/screenshots/en/photos-by-month.jpg) | ![Quick jump opened with Ctrl+K](docs/images/screenshots/en/quick-jump.jpg) |
 | **Grid view with thumbnails** | **Video from an encrypted storage** |
 | ![Grid view in the light theme](docs/images/screenshots/en/grid-light.jpg) | ![Playing a video stored encrypted](docs/images/screenshots/en/encrypted-video.jpg) |
+| **Offline download** | **Tasks and retries** |
+| ![Choosing a download tool](docs/images/screenshots/en/offline.jpg) | ![Temporary space used by an offline download and its retry action](docs/images/screenshots/en/tasks.jpg) |
 
 <p align="center"><img src="docs/images/screenshots/en/mobile.jpg" alt="Lumibox on a phone" width="300"></p>
 
 ## Quick start (Docker)
 
-Official images are published to GitHub Container Registry for linux/amd64 and linux/arm64: `ghcr.io/tsienwan/lumibox:0.5.0`. The tags `0` and `latest` always point to the newest release; pin an exact version in production if you prefer to update by hand.
+Official images are published to GitHub Container Registry for linux/amd64 and linux/arm64: `ghcr.io/tsienwan/lumibox:0.6.0`. The tags `0` and `latest` always point to the newest release; pin an exact version in production if you prefer to update by hand.
 
 ```bash
 mkdir -p ~/lumibox && cd ~/lumibox
@@ -168,6 +176,7 @@ go run ./cmd/lumibox -dev                    # development mode, loopback only
 go test ./...
 go run ./tools/hygiene                       # repository hygiene: secrets, non-reserved IPs, non-example domains
 go run ./tools/i18n                          # missing translations
+node tools/release/check.mjs                 # version and release notes
 cd web && npm run dev                        # front end with hot reload
 ```
 

@@ -4,6 +4,30 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.6.0
+
+### Offline downloads
+
+- A default download tool is now optional. Lumibox tries your preferred tool first, then chooses an enabled tool that can handle the link or torrent. It supports qBittorrent 5.3.1 and can track hybrid v1/v2 torrents.
+- After a restart, Lumibox picks up downloads in external tools. It waits up to five minutes for an unavailable tool and checks three times before restarting a missing download. Built-in HTTP downloads still start over.
+- If a download finishes but some files cannot be saved to your drive, Tasks shows how much temporary space they occupy. Fix the storage issue and choose **Retry** to save the remaining files. Deleting the task frees the temporary space.
+- Retrying a canceled task downloads it again and compares the files at their actual destinations. Lumibox skips identical files, restores missing ones and saves a separate copy if the contents differ. Verification requires read access and uses bandwidth on remote drives.
+- Canceling or deleting a task also removes it from the download tool. If cleanup fails during cancellation, Lumibox warns you and clears the old task and any files it wrote later before retrying. Changing other settings now preserves the temporary folder. Built-in downloads always use the local path.
+
+### Organizing files
+
+- HTTP clients can pass `place` when submitting an offline download. Lumibox names films, series, comics and novels by title, season, episode, volume or chapter as it saves them. Omit the rule to keep the original names.
+- The batch rename API accepts `inside` to rename a folder and its contents together. Share and upload links follow the new paths. Compatible S3 configurations can copy directly to the final location, including through aliases and encryption layers.
+- S3 now uses server-side multipart copies for large renames, moves and copies, including files over 5 GiB. If Lumibox cannot verify an existing copy after an interruption, it keeps both files for you to review.
+- When you add local storage, Lumibox can create the final folder after you confirm. It stops if the parent is missing, a storage folder has disappeared or it cannot verify the mount in a container.
+
+### Data and permissions
+
+- Offline downloads only save regular files from the task folder. Links pointing outside it are skipped. Lumibox checks permissions again when it needs a different name to avoid a collision.
+- Deleted user, group, access rule, storage and task IDs stay retired. Restoring a backup takes the previous database’s highest known IDs into account and leaves a gap of 1,000. IDs may also jump ahead by 1,000 when an upgrade cannot recover their history.
+- An interrupted backup restore continues at the next startup. Lumibox tells you when a user or group disappears while you are editing it. If a selected group no longer exists, saving the user leaves all their settings unchanged.
+- Official container images use the same Linux binaries as the release page. The build checks the signature, architecture and version of each amd64 and arm64 binary before packaging it.
+
 ## v0.5.0
 
 ### New
