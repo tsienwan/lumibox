@@ -34,7 +34,7 @@ const maxParts = 10000
 var (
 	errChanged = errors.New("复制的时候源文件被改过，请再试一次")
 	errBadCopy = errors.New("存储服务说复制好了，但新位置上的内容不完整，旧的没有删")
-	errInUse   = errors.New("新位置上有同名但不一样的文件，没有覆盖它")
+	errInUse   = errors.New("无法确认新位置上的同名文件是之前的副本，两份都已保留。请核对后重试")
 	errAdded   = errors.New("已经全部搬过去，但这期间旧文件夹里又有存进来或改过的文件，它们还留在旧文件夹里")
 )
 
@@ -79,12 +79,18 @@ func (s *S3) relocate(ctx context.Context, src, dst string, o relocation) (drive
 		return driver.Entry{}, err // 不知道那里有没有东西时不能往上写
 	}
 	placed := err == nil
+	if placed && len(o.inside) > 0 && !there.IsDir {
+		return driver.Entry{}, errInUse // 要改里面的名字，目标却被同名文件占着
+	}
 	e, err := s.Stat(ctx, driver.Ref{Path: src})
 	if errors.Is(err, driver.ErrNotFound) && placed {
 		return there, nil // 上次其实已经做完了
 	}
 	if err != nil {
 		return driver.Entry{}, err
+	}
+	if (placed && e.IsDir != there.IsDir) || (len(o.inside) > 0 && !e.IsDir) {
+		return driver.Entry{}, errInUse
 	}
 	if e.IsDir {
 		e.ModTime = time.Now()
@@ -122,6 +128,8 @@ func (s *S3) relocateFile(ctx context.Context, from, to string, o relocation) er
 	defer cancel()
 	if got, err := s.head(ctx, to); err != nil || got.Size != src.Size {
 		return driver.Partial(errBadCopy)
+	} else if had && !sameCopy(src, got) {
+		return driver.Partial(errInUse) // 重启前的副本被替换，不能再删源文件
 	}
 	switch now, err := s.head(ctx, from); {
 	case errors.Is(mapErr(err), driver.ErrNotFound):
@@ -129,6 +137,9 @@ func (s *S3) relocateFile(ctx context.Context, from, to string, o relocation) er
 	case err != nil:
 		return driver.Partial(mapErr(err)) // 不知道旧的还在不在，两边都不动
 	case now.ETag != src.ETag:
+		if had {
+			return driver.Partial(errChanged) // 旧内容可能只剩重启前那份副本，不能撤掉
+		}
 		return s.takeBack(ctx, to, errChanged)
 	}
 	if err := s.client.RemoveObject(ctx, s.cfg.Bucket, from, minio.RemoveObjectOptions{}); err != nil {
@@ -137,7 +148,7 @@ func (s *S3) relocateFile(ctx context.Context, from, to string, o relocation) er
 		if errors.Is(mapErr(still), driver.ErrNotFound) {
 			return nil
 		}
-		if still != nil {
+		if still != nil || had { // 只能撤掉本次复制出来的对象
 			return driver.Partial(mapErr(err))
 		}
 		return s.takeBack(ctx, to, mapErr(err))
@@ -145,11 +156,17 @@ func (s *S3) relocateFile(ctx context.Context, from, to string, o relocation) er
 	return nil
 }
 
+// sameCopy 判断重启后遇到的同名对象能不能当作之前的副本。只看大小可能误删同样大小的另一份内容。
+// 分段复制、服务端加密都可能让相同内容的 ETag 不同。无法确认时两份都保留。
+func sameCopy(src, dst minio.ObjectInfo) bool {
+	return src.Size == dst.Size && src.ETag != "" && src.ETag == dst.ETag
+}
+
 // resumable 报告上次被打断之前 src 是不是已经复制成 to 了；没有时清掉那时没做完的分段上传。
 func (s *S3) resumable(ctx context.Context, src minio.ObjectInfo, to string) (bool, error) {
 	got, err := s.head(ctx, to)
 	switch {
-	case err == nil && got.Size == src.Size:
+	case err == nil && sameCopy(src, got):
 		return true, nil
 	case err == nil:
 		return false, errInUse
@@ -176,7 +193,7 @@ func (s *S3) relocateDir(ctx context.Context, from, to string, marker bool, o re
 	if len(want) != len(objs) {
 		return driver.ErrExists // 两个文件改成了同一个名字
 	}
-	have := map[string]int64{}
+	have := map[string]minio.ObjectInfo{}
 	keep := false // 新位置上有旧位置没有的：上次已经删到一半，不能再撤回去
 	if o.resume {
 		there, err := s.list(ctx, to)
@@ -184,7 +201,7 @@ func (s *S3) relocateDir(ctx context.Context, from, to string, marker bool, o re
 			return err
 		}
 		for _, ob := range there {
-			have[ob.Key] = ob.Size
+			have[ob.Key] = ob
 			if _, ok := want[ob.Key]; !ok && !strings.HasSuffix(ob.Key, "/") {
 				keep = true
 			}
@@ -208,33 +225,38 @@ func (s *S3) relocateDir(ctx context.Context, from, to string, marker bool, o re
 	}
 	for _, ob := range objs {
 		key := to + o.name(strings.TrimPrefix(ob.Key, from))
-		size, had := have[key]
+		existing, had := have[key]
 		switch {
+		case had && strings.HasSuffix(ob.Key, "/"):
+			continue
 		case strings.HasSuffix(ob.Key, "/"):
 			// 目录标记不复制（有的服务把它当真目录，复制会失败），在新位置重新写一个。
 			made = append(made, key)
 			err = s.mark(ctx, key)
-		case had && size != ob.Size:
+		case had && !sameCopy(ob, existing):
 			err = errInUse
 		case had:
-			made = append(made, key)
+			continue // 重启前已有的文件不能算进这一次的回滚清单
 		default:
 			done := false
 			if o.resume {
 				done, err = s.resumable(ctx, ob, key)
+				if done {
+					have[key] = ob // 列表没有、单独查到的副本也要在删旧前再核对
+				}
 			}
 			if err == nil && !done {
 				err = s.copyKey(ctx, ob, key)
-			}
-			if err == nil {
-				made = append(made, key)
+				if err == nil {
+					made = append(made, key)
+				}
 			}
 		}
 		if err != nil {
 			return undo(err)
 		}
 	}
-	if marker {
+	if _, exists := have[to]; marker && !exists {
 		// 有的服务在递归列表里不返回目录标记，单独补一个。
 		made = append(made, to)
 		if err := s.mark(ctx, to); err != nil {
@@ -250,6 +272,11 @@ func (s *S3) relocateDir(ctx context.Context, from, to string, marker bool, o re
 	}
 	got := make(map[string]int64, len(there))
 	for _, ob := range there {
+		if previous, ok := have[ob.Key]; ok && !strings.HasSuffix(ob.Key, "/") {
+			if _, moving := want[ob.Key]; moving && !sameCopy(previous, ob) {
+				return driver.Partial(errInUse)
+			}
+		}
 		got[ob.Key] = ob.Size
 	}
 	for key, size := range want {
@@ -328,7 +355,7 @@ func (s *S3) copyKey(ctx context.Context, src minio.ObjectInfo, to string) error
 		// 连接断了或者被取消：服务端可能已经复制好了。
 		ctx, cancel := detached(ctx, time.Minute)
 		defer cancel()
-		if got, e := s.head(ctx, to); e == nil && got.Size == src.Size {
+		if got, e := s.head(ctx, to); e == nil && sameCopy(src, got) {
 			return s.takeBack(ctx, to, mapErr(err))
 		}
 	}

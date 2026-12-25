@@ -110,8 +110,9 @@ func TestRenameCaseOnly(t *testing.T) {
 
 	// 分大小写：a.txt 和 A.txt 是两个文件。
 	g.put("/甲", "a.txt", "lower")
-	g.put("/甲", "A.txt", "upper")
-	if g.read("/甲/a.txt") == "lower" { // 跑测试的硬盘不分大小写时没有两个文件可比
+	// 先查实际文件系统。Windows 上直接尝试再存一份会被正常的防覆盖检查拦下。
+	if _, err := os.Stat(filepath.Join(g.dir, "a", "A.txt")); os.IsNotExist(err) {
+		g.put("/甲", "A.txt", "upper")
 		if code, out := admin.do("POST", "/api/v1/fs/rename", map[string]string{"path": "/甲/a.txt", "name": "A.txt"}); code != 409 {
 			t.Errorf("已经有 A.txt 了，不该改得成：%d %v", code, out)
 		}
@@ -125,6 +126,13 @@ func TestRenameCaseOnly(t *testing.T) {
 		// 客户端说了要覆盖：旧的那个进回收站，不是直接没了。
 		if code := dav("MOVE", "/甲/a.txt", "/甲/A.txt", "T"); code != 204 || g.read("/甲/A.txt") != "lower" || len(g.trash(admin)) != 1 {
 			t.Fatalf("WebDAV 覆盖移动不对：%d %s", code, names("/甲"))
+		}
+	} else if err != nil {
+		t.Fatal(err)
+	} else {
+		g.rename(admin, "/甲/a.txt", "A.txt")
+		if names("/甲") != "A.txt" || g.read("/甲/A.txt") != "lower" {
+			t.Fatalf("不分大小写时应该只改写法，保留内容：%s", names("/甲"))
 		}
 	}
 	g.rename(admin, "/甲/A.txt", "a.TXT")

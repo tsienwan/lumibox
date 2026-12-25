@@ -103,10 +103,26 @@ func (m *Manager) Reload(ctx context.Context) {
 	m.cache.clear()
 	for _, mt := range old {
 		if mt.Driver != nil {
-			go func(d driver.Driver) {
-				defer func() { recover() }()
-				d.Close()
-			}(mt.Driver)
+			go closeDriver(mt.Driver)
+		}
+	}
+}
+
+func closeDriver(d driver.Driver) {
+	defer func() { recover() }()
+	d.Close()
+}
+
+// Close 在停止使用存储后关闭全部驱动，返回时本地目录不再被占用。
+func (m *Manager) Close() {
+	m.mu.Lock()
+	old := m.byID
+	m.tree, m.byID = newTree(), map[int64]*Mount{}
+	m.mu.Unlock()
+	m.cache.clear()
+	for _, mt := range old {
+		if mt.Driver != nil {
+			closeDriver(mt.Driver)
 		}
 	}
 }

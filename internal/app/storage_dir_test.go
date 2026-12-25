@@ -3,10 +3,26 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 )
+
+// 模拟硬盘没有挂上，配置仍在。Windows 不让删除驱动打开的目录，先关掉驱动，
+// 移除空目录后再按原配置加载，和硬盘缺席时启动一样。其他系统继续测运行中卸载。
+func (g *gwEnv) unplugStorage(dirs ...string) {
+	g.t.Helper()
+	if runtime.GOOS == "windows" {
+		g.fs.Close()
+		defer g.fs.Reload(g.ctx)
+	}
+	for _, dir := range dirs {
+		if err := os.Remove(dir); err != nil {
+			g.t.Fatalf("模拟硬盘未挂载失败：%v", err)
+		}
+	}
+}
 
 // 本地目录还不存在：先问，确认了才建；没确认、只改了别的设置、重新加载时都不建。
 func TestStorageDirCreatedOnlyWhenConfirmed(t *testing.T) {
@@ -47,7 +63,7 @@ func TestStorageDirCreatedOnlyWhenConfirmed(t *testing.T) {
 	id := "/api/v1/admin/storages/" + strconv.Itoa(int(out["id"].(float64)))
 
 	// 硬盘没挂上：改备注、重新加载都不能在原处建一个空的。
-	os.Remove(root)
+	g.unplugStorage(root)
 	if code, out = admin.do("PUT", id, body(root, "备注", true)); code != 200 || out["status"] != "error" || there() {
 		t.Fatalf("没改目录时照常保存，不建目录：%d %v", code, out)
 	}
@@ -82,9 +98,9 @@ func TestStorageDirCreatedOnlyWhenConfirmed(t *testing.T) {
 func TestStorageDirInUseIsNotRecreated(t *testing.T) {
 	g := newGW(t)
 	admin := g.login("admin")
-	disk := filepath.Join(g.dir, "硬盘")
-	root := filepath.Join(disk, "电影")
-	os.MkdirAll(root, 0o755)
+	disk := filepath.Join(g.dir, "Disk")
+	root := filepath.Join(disk, "Movies")
+	noErr(t, os.MkdirAll(root, 0o755))
 	body := func(mount, root string) map[string]any {
 		return map[string]any{"mount_path": mount, "driver": "local", "config": map[string]any{"root": root}, "create_dir": true}
 	}
@@ -95,17 +111,31 @@ func TestStorageDirInUseIsNotRecreated(t *testing.T) {
 	id := "/api/v1/admin/storages/" + strconv.Itoa(int(out["id"].(float64)))
 	gone := func(what, dir string) {
 		t.Helper()
-		if _, err := os.Stat(dir); err == nil {
-			t.Errorf("%s：不能在原处建目录", what)
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("%s：原处应该没有目录，实际检查结果：%v", what, err)
 		}
-		os.RemoveAll(dir)
 	}
-	os.RemoveAll(disk) // 硬盘没挂上，挂载点也不在
+	g.unplugStorage(root, disk) // 硬盘没挂上，挂载点也不在
 	admin.do("POST", "/api/v1/admin/storages", body("/戊", disk))
 	gone("新存储用它的上一级", disk)
-	os.Mkdir(disk, 0o755) // 挂载点在，里面是空的
+	if runtime.GOOS == "windows" {
+		admin.do("POST", "/api/v1/admin/storages", body("/己", filepath.Join(g.dir, "disk")))
+		gone("上级目录名只改大小写", disk)
+	}
+	noErr(t, os.Mkdir(disk, 0o755)) // 挂载点在，里面是空的
 	admin.do("POST", "/api/v1/admin/storages", body("/丁", root))
 	gone("新存储用同一个目录", root)
 	admin.do("PUT", id, body("/丙", root+"/"))
 	gone("只在后面多写了一个斜杠", root)
+	if runtime.GOOS == "windows" {
+		for _, confirm := range []bool{false, true} {
+			in := body("/丙", filepath.Join(disk, "movies"))
+			in["create_dir"] = confirm
+			code, out = admin.do("PUT", id, in)
+			if code != 200 || out["status"] != "error" {
+				t.Fatalf("目录名只改大小写时仍应报告存储失联：%d %v", code, out["status"])
+			}
+			gone("目录名只改大小写", root)
+		}
+	}
 }

@@ -184,14 +184,20 @@ func (a *Alias) Mkdir(ctx context.Context, parent driver.Ref, name string) (driv
 
 // Rename 改名（不能改引用本身的名字）。
 func (a *Alias) Rename(ctx context.Context, obj driver.Ref, name string) (driver.Entry, error) {
-	if strings.Count(strings.Trim(path.Clean("/"+obj.Path), "/"), "/") == 0 {
-		return driver.Entry{}, errors.New("引用的目录请在存储设置里改名")
-	}
-	r, err := a.writable(obj.Path)
+	r, name, err := a.MapRename(obj, name, false)
 	if err != nil {
 		return driver.Entry{}, err
 	}
 	return a.r.Rename(ctx, r, name)
+}
+
+// MapRename 引用里面的文件和目录在底层都照原来的名字。
+func (a *Alias) MapRename(obj driver.Ref, name string, _ bool) (string, string, error) {
+	if strings.Count(strings.Trim(path.Clean("/"+obj.Path), "/"), "/") == 0 {
+		return "", "", errors.New("引用的目录请在存储设置里改名")
+	}
+	r, err := a.writable(obj.Path)
+	return r, name, err
 }
 
 // Forward 实现 driver.Forwarder：要删除的对象实际在哪里（不能删引用本身）。

@@ -197,6 +197,46 @@ func TestDeleteFailureKeepsNew(t *testing.T) {
 	wantKeys(t, srv, "b.txt 新/a.txt 旧/a.txt")
 }
 
+// 重启时目标已经有一份副本。核对过程中任一边发生变化，或删除源失败，都不能撤掉它。
+func TestResumePreservesExistingCopy(t *testing.T) {
+	for _, c := range []struct {
+		name, change, source, target string
+	}{
+		{"源被替换", "a", "乙", "甲"},
+		{"目标被替换", "b", "甲", "乙"},
+		{"删除源失败", "", "甲", "甲"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv := s3test.New(t)
+			s := open(t, srv, 20, 10)
+			srv.Set("a", "甲")
+			srv.Set("b", "甲")
+			srv.After = func(op, key string) bool {
+				if c.change != "" && op == "HeadObject" && key == "b" {
+					srv.Set(c.change, "乙")
+				}
+				return false
+			}
+			srv.Fail = func(op, key string) string {
+				if c.change == "" && op == "DeleteObject" && key == "a" {
+					return "AccessDenied"
+				}
+				return ""
+			}
+			err := s.relocateFile(t.Context(), "a", "b", relocation{resume: true, move: true})
+			if !errors.Is(err, driver.ErrPartial) {
+				t.Fatalf("应该报告只做了一部分：%v", err)
+			}
+			wantKeys(t, srv, "a b")
+			a, _ := srv.Get("a")
+			b, _ := srv.Get("b")
+			if string(a.Body) != c.source || string(b.Body) != c.target || srv.Calls("CopyObject") != 0 {
+				t.Fatalf("不应改动已有内容，得到 %q 和 %q", a.Body, b.Body)
+			}
+		})
+	}
+}
+
 // 文件夹连同里面的一起改：每个文件只复制一次。
 func TestRenameInsideCopiesOnce(t *testing.T) {
 	ctx := context.Background()
@@ -276,6 +316,78 @@ func TestResume(t *testing.T) {
 		t.Fatalf("应该注明做了一半：%v", err)
 	}
 	wantKeys(t, srv, "新/a 旧/b")
+}
+
+// 目录和同名文件是两个不同的键。不能把新位置上的文件当成目录，往它下面搬完后删掉原目录。
+func TestResumeObjectKindConflict(t *testing.T) {
+	for _, keys := range [][]string{{"旧/a", "新"}, {"旧", "新/a"}, {"新"}} {
+		srv := s3test.New(t)
+		s := open(t, srv, 20, 10)
+		for _, k := range keys {
+			srv.Set(k, "内容")
+		}
+		before := srv.Keys()
+		var inside map[string]string
+		if len(keys) == 1 {
+			inside = map[string]string{"a": "b"}
+		}
+		if _, err := s.CopyRename(t.Context(), ref("/旧"), "新", inside, true); !errors.Is(err, errInUse) {
+			t.Fatalf("文件和目录不能混用，存储桶里有 %v，得到 %v", keys, err)
+		}
+		wantKeys(t, srv, before)
+	}
+}
+
+// 续做目录改名，复制第二个文件时有人换掉了第一个文件的副本，不能因为大小没变就删掉原件。
+func TestResumeDirectoryTargetReplaced(t *testing.T) {
+	srv := s3test.New(t)
+	s := open(t, srv, 20, 10)
+	srv.Set("旧/a", "甲")
+	srv.Set("新/a", "甲")
+	srv.Set("旧/b", "乙")
+	srv.After = func(op, key string) bool {
+		if op == "CopyObject" && key == "新/b" {
+			srv.Set("新/a", "丙")
+		}
+		return false
+	}
+	_, err := s.CopyRename(t.Context(), ref("/旧"), "新", nil, true)
+	if !errors.Is(err, driver.ErrPartial) || !errors.Is(err, errInUse) {
+		t.Fatalf("目标变了应该停下，保留两边：%v", err)
+	}
+	wantKeys(t, srv, "新/a 新/b 旧/a 旧/b")
+	old, _ := srv.Get("旧/a")
+	now, _ := srv.Get("新/a")
+	if string(old.Body) != "甲" || string(now.Body) != "丙" {
+		t.Fatalf("不能改动两边的内容：%q %q", old.Body, now.Body)
+	}
+}
+
+// 目录和单个文件都要核对 ETag。目标与源同样大小不代表是同一份，不能删掉任一边。
+func TestResumeEqualSizeConflict(t *testing.T) {
+	for _, folder := range []bool{false, true} {
+		srv := s3test.New(t)
+		s := open(t, srv, 20, 10)
+		from, to := "旧", "新"
+		if folder {
+			srv.Set("旧/a", "同")
+			srv.Set("新/a", "同")
+			from, to = "旧/b", "新/b"
+		}
+		srv.Set(from, "甲")
+		srv.Set(to, "乙")
+		if _, err := s.CopyRename(t.Context(), ref("/旧"), "新", nil, true); !errors.Is(err, errInUse) {
+			t.Fatalf("同名同大小、内容不同时必须停下：%v", err)
+		}
+		x, _ := srv.Get(from)
+		y, _ := srv.Get(to)
+		if string(x.Body) != "甲" || string(y.Body) != "乙" {
+			t.Fatalf("两边都应保留，读到 %q 和 %q", x.Body, y.Body)
+		}
+		if folder {
+			wantKeys(t, srv, "新/a 新/b 旧/a 旧/b")
+		}
+	}
 }
 
 func TestMoveIntoItself(t *testing.T) {

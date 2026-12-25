@@ -32,7 +32,7 @@ func (m *Manager) CopiesOnRename(p string) bool {
 }
 
 // RenameTree 把文件夹 p 改名成 newName，里面的 inside 一起改：要么全改好，要么（尽量）和没动过一样。
-// newName 可以就是原来的名字，这时只改里面的。对象存储上一次复制做完；别的存储逐个改，改不成时把改过的改回去。
+// 外层一起改时，对象存储上一次复制做完。外层不动或驱动不支持合并时逐个改，改不成时把改过的改回去。
 // 第一次做之前先调用 CheckRename。
 //
 // resume 表示上次做到一半程序就被结束了：已经改好的跳过，接着做完。只有确实记着自己开始过的才能这样调用，
@@ -47,8 +47,14 @@ func (m *Manager) RenameTree(ctx context.Context, p, newName string, inside []In
 	if err != nil {
 		return err
 	}
-	if cr, ok := mt.Driver.(driver.CopyRenamer); ok && to != p {
-		return m.copyRename(ctx, mt, cr, inner, p, to, inside, resume)
+	if to != p {
+		layers, cr, err := m.copyLayers(ctx, renameLayer{mt, inner, p, to, inside}, resume)
+		if err != nil {
+			return err
+		}
+		if cr != nil {
+			return m.copyRename(ctx, layers, cr, resume)
+		}
 	}
 	if resume && to != p && m.Settled(ctx, p, to) {
 		return nil
@@ -136,10 +142,8 @@ func (m *Manager) Settled(ctx context.Context, from, to string) bool {
 func (m *Manager) renameStep(ctx context.Context, p, newName string, resume bool) error {
 	to := path.Join(path.Dir(p), newName)
 	if resume {
-		if mt, inner, err := m.writeTarget(p, true); err == nil {
-			if cr, ok := mt.Driver.(driver.CopyRenamer); ok {
-				return m.copyRename(ctx, mt, cr, inner, p, to, nil, true)
-			}
+		if m.CopiesOnRename(p) {
+			return m.RenameTree(ctx, p, newName, nil, true)
 		}
 		if m.Settled(ctx, p, to) {
 			return nil
@@ -169,7 +173,9 @@ func (m *Manager) renameBack(ctx context.Context, p string, done []Inner, err er
 
 // copyRename 交给驱动一次复制做完。按路径存的设置当成先改文件夹、再改里面的，分两步跟过去：
 // 限制在复制之前两步都先过去，其余的等做完了再改。
-func (m *Manager) copyRename(ctx context.Context, mt *Mount, cr driver.CopyRenamer, inner, p, to string, inside []Inner, resume bool) error {
+func (m *Manager) copyRename(ctx context.Context, layers []renameLayer, cr driver.CopyRenamer, resume bool) error {
+	l := layers[0]
+	mt, inner, p, to, inside := l.mt, l.inner, l.p, l.to, l.inside
 	settle, err := m.Moving(ctx, p, to, Empty)
 	if err != nil {
 		return err
@@ -182,13 +188,7 @@ func (m *Manager) copyRename(ctx context.Context, mt *Mount, cr driver.CopyRenam
 	type step struct{ old, now string }
 	steps := make([]step, 0, len(inside))
 	for _, in := range slices.Backward(inside) {
-		dir, was := to, ""
-		if d := path.Dir(in.From); d != "." {
-			for _, n := range strings.Split(d, "/") {
-				was = path.Join(was, n)
-				dir = path.Join(dir, cmp.Or(names[was], n))
-			}
-		}
+		dir := renamedParent(to, in.From, names)
 		steps = append(steps, step{path.Join(dir, path.Base(in.From)), path.Join(dir, in.To)})
 	}
 	var early []func(follow.Result)
@@ -207,7 +207,12 @@ func (m *Manager) copyRename(ctx context.Context, mt *Mount, cr driver.CopyRenam
 		early = append(early, f)
 	}
 	id, from, track := m.tracked(ctx, p)
-	_, err = cr.CopyRename(ctx, driver.Ref{Path: inner}, path.Base(to), names, resume)
+	if len(layers) > 1 {
+		// 和组合驱动的普通改名一样，先让每一层的限制跟过去，底层做完以后各自更新链接和缓存。
+		err = m.copyRename(via(trusted(ctx), mt.ID), layers[1:], cr, resume)
+	} else {
+		_, err = cr.CopyRename(ctx, driver.Ref{Path: inner}, path.Base(to), names, resume)
+	}
 	m.invalidate(mt, path.Dir(inner))
 	if err != nil {
 		r := m.outcome(ctx, p, err)

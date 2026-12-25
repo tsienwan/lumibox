@@ -126,6 +126,12 @@ type CopyRenamer interface {
 	CopyRename(ctx context.Context, obj Ref, newName string, inside map[string]string, resume bool) (Entry, error)
 }
 
+// RenameMapper 由能把整棵子树逐项映射到下层存储的组合驱动实现。只换算名字，不操作文件。
+// 结果是下层的全局原路径和同级新名字。和 Rename 一样，遇到只读、引用本身等不能改的要拒绝。
+type RenameMapper interface {
+	MapRename(obj Ref, newName string, isDir bool) (src, name string, err error)
+}
+
 // Mover 在同一存储内移动。
 type Mover interface {
 	Move(ctx context.Context, obj, dstDir Ref) (Entry, error)

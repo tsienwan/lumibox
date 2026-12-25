@@ -219,16 +219,7 @@ func (d *Crypt) Rename(ctx context.Context, obj driver.Ref, newName string) (dri
 	if err != nil {
 		return driver.Entry{}, err
 	}
-	var src, enc string
-	if e.IsDir {
-		if src, err = d.dirPath(obj.Path); err == nil {
-			enc, err = d.c.EncryptDirName(newName)
-		}
-	} else {
-		if src, err = d.filePath(obj.Path); err == nil {
-			enc, err = d.c.EncryptName(newName)
-		}
-	}
+	src, enc, err := d.MapRename(obj, newName, e.IsDir)
 	if err != nil {
 		return driver.Entry{}, err
 	}
@@ -237,6 +228,18 @@ func (d *Crypt) Rename(ctx context.Context, obj driver.Ref, newName string) (dri
 	}
 	e.Name = newName
 	return e, nil
+}
+
+// MapRename 单个改名和整棵子树合并复制都用同一种换算。目录名可能不加密，文件名还可能有后缀。
+func (d *Crypt) MapRename(obj driver.Ref, newName string, isDir bool) (src, enc string, err error) {
+	if isDir {
+		if src, err = d.dirPath(obj.Path); err == nil {
+			enc, err = d.c.EncryptDirName(newName)
+		}
+	} else if src, err = d.filePath(obj.Path); err == nil {
+		enc, err = d.c.EncryptName(newName)
+	}
+	return src, enc, err
 }
 
 // Move 在加密层内移动（底层同一存储内）。

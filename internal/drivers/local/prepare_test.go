@@ -25,6 +25,35 @@ func isDir(p string) bool {
 	return err == nil && st.IsDir()
 }
 
+func TestPrepareStorageCase(t *testing.T) {
+	fakeMounts(t, "", false)
+	dir := t.TempDir()
+	root := filepath.Join(dir, "MediaStore")
+	config := func(p string) map[string]any { return map[string]any{"root": p} }
+	for _, used := range []string{root, filepath.Join(root, "child")} {
+		// Windows 的盘符与目录名都可能换了大小写，其他系统保留原有大小写语义。
+		candidate := filepath.Join(dir, "mediastore")
+		if runtime.GOOS == "windows" {
+			candidate = strings.ToLower(candidate)
+		}
+		err := (&Local{}).Prepare(config(candidate), []map[string]any{config(used)}, false)
+		var miss *driver.MissingDirError
+		if runtime.GOOS == "windows" {
+			if err != nil {
+				t.Fatalf("原目录或其上级不能询问新建：%v", err)
+			}
+			if err = (&Local{}).Prepare(config(candidate), []map[string]any{config(used)}, true); err != nil || isDir(candidate) {
+				t.Fatalf("不应重新创建失联的目录：%v", err)
+			}
+		} else if !errors.As(err, &miss) {
+			t.Fatalf("不同大小写的独立目录应先询问：%v", err)
+		}
+	}
+	if err := (&Local{}).Prepare(config(root), []map[string]any{config(root + "2")}, true); err != nil || !isDir(root) {
+		t.Fatalf("相同前缀不能误判为上级：%v", err)
+	}
+}
+
 func TestPrepare(t *testing.T) {
 	fakeMounts(t, "", false)
 	dir := t.TempDir()

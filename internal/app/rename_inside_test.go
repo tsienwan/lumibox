@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
 	"io"
 	"log/slog"
 	"net/http"
@@ -25,7 +26,7 @@ type m = map[string]any
 
 func bucket(e *env) *s3test.Server {
 	srv := s3test.New(e.t)
-	e.storage("/桶", "s3", m{"endpoint": srv.URL, "region": "us-east-1", "bucket": "files", "access_key": "AK", "secret_key": "SK", "path_style": true, "presign": false})
+	e.storage("/桶", "s3", m{"endpoint": srv.URL, "region": "us-east-1", "bucket": "files", "access_key": rand.Text(), "secret_key": rand.Text(), "path_style": true, "presign": false})
 	return srv
 }
 
@@ -185,11 +186,11 @@ func TestRenameInsidePermissions(t *testing.T) {
 	eventually(t, "改好", func() bool { return g.exists("/甲/片/新/b.mkv") })
 }
 
-// 目录密码、拒绝规则、分享跟着走到最后的名字上，旧名字和中间的名字上不留。
+// 目录密码、拒绝规则、收藏跟着走到最后的名字上，旧名字和中间的名字上不留。
 func TestSettingsFollowInside(t *testing.T) {
-	for _, root := range []string{"/甲", "/桶"} {
+	for _, storage := range []string{"本地", "S3", "别名", "密文", "别名套明名"} {
 		g := newGW(t)
-		bucket(g.env)
+		root, _ := renameStorage(g, storage)
 		g.user("bob", "/")
 		g.rule("/", "allow", access.List, access.Read)
 		admin := g.login("admin")

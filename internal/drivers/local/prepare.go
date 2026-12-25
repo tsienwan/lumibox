@@ -33,7 +33,9 @@ func (l *Local) Prepare(config map[string]any, used []map[string]any, create boo
 	}
 	root = filepath.Clean(root)
 	for _, u := range used {
-		if dir := filepath.Clean(text(u)); dir == root || strings.HasPrefix(dir, root+string(filepath.Separator)) {
+		// Rel 按系统规则比较盘符和每一级目录，IsLocal 排除相邻的同名前缀及上级。
+		dir := filepath.Clean(text(u))
+		if rel, err := filepath.Rel(root, dir); err == nil && filepath.IsLocal(rel) {
 			return nil // 由 Init 报目录不存在
 		}
 	}
