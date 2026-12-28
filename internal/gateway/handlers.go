@@ -786,6 +786,11 @@ func (s *Server) serveRange(w http.ResponseWriter, r *http.Request, name string,
 	h.Set("Cache-Control", "private, no-cache")
 	h.Set("Accept-Ranges", "bytes")
 	rs := &rangeSeeker{ctx: r.Context(), rr: rr, size: size, meter: s.FS.Flow}
+	// 单段请求由 ServeContent 校验 If-Range、裁剪越界后再写入响应头。
+	// 多段请求另起协程读文件，不能在那边读取仍然可能变化的响应头。
+	if span := r.Header.Get("Range"); span != "" && !strings.Contains(span, ",") {
+		rs.single = h
+	}
 	defer rs.Close()
 	http.ServeContent(w, r, "", mtime, rs)
 }
@@ -818,13 +823,14 @@ func contentType(name string, attach bool) (string, string) {
 
 // rangeSeeker 把 RangeReader 适配成 io.ReadSeeker，交给 http.ServeContent 处理条件请求和 Range。
 type rangeSeeker struct {
-	ctx   context.Context
-	rr    driver.RangeReader
-	size  int64
-	meter *flow.Meter
-	off   int64
-	cur   io.ReadCloser
-	body  io.Reader // cur 包上限速
+	ctx    context.Context
+	rr     driver.RangeReader
+	size   int64
+	single http.Header
+	meter  *flow.Meter
+	off    int64
+	cur    io.ReadCloser
+	body   io.Reader // cur 包上限速
 }
 
 func (s *rangeSeeker) Read(p []byte) (int, error) {
@@ -832,7 +838,14 @@ func (s *rangeSeeker) Read(p []byte) (int, error) {
 		return 0, io.EOF
 	}
 	if s.cur == nil {
-		rc, err := s.rr.ReadRange(s.ctx, s.off, -1)
+		// 把实际要发的长度传给网盘，避免播放器只探测开头两个字节也触发多路预取。
+		length := int64(-1)
+		if s.single.Get("Content-Range") != "" {
+			if n, err := strconv.ParseInt(s.single.Get("Content-Length"), 10, 64); err == nil && n > 0 && n <= s.size-s.off {
+				length = n
+			}
+		}
+		rc, err := s.rr.ReadRange(s.ctx, s.off, length)
 		if err != nil {
 			return 0, err
 		}

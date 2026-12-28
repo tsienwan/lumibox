@@ -14,6 +14,7 @@ import (
 
 	"github.com/tsienwan/lumibox/internal/driver"
 	"github.com/tsienwan/lumibox/internal/flow"
+	"github.com/tsienwan/lumibox/internal/vfs"
 )
 
 func TestContentType(t *testing.T) {
@@ -139,5 +140,42 @@ func TestRangeSeekerServeContent(t *testing.T) {
 	http.ServeContent(w, r, "", time.Time{}, rs)
 	if w.Code != http.StatusPartialContent || w.Body.String() != "4567" {
 		t.Fatalf("Range 响应不对：%d %q", w.Code, w.Body.String())
+	}
+}
+
+func TestServeRangeUpstreamBounds(t *testing.T) {
+	const data = "0123456789abcdef"
+	s := &Server{Deps: Deps{FS: vfs.New(nil, nil, slog.Default())}}
+	defer s.FS.Close()
+	for _, tt := range []struct {
+		name, span, ifRange, upstream string
+		code                          int
+		want                          string
+	}{
+		{"播放器探测", "bytes=0-1", "", "bytes=0-1", 206, "01"},
+		{"跳转", "bytes=4-7", "", "bytes=4-7", 206, "4567"},
+		{"截到结尾", "bytes=14-30", "", "bytes=14-15", 206, "ef"},
+		{"后缀", "bytes=-2", "", "bytes=14-15", 206, "ef"},
+		{"条件不匹配", "bytes=0-1", `"old"`, "", 200, data},
+		{"整段", "", "", "", 200, data},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if got := r.Header.Get("Range"); tt.upstream != "" && got != tt.upstream {
+					t.Errorf("上游范围 %q，期望 %q", got, tt.upstream)
+				}
+				http.ServeContent(w, r, "x.mp4", time.Time{}, strings.NewReader(data))
+			}))
+			defer cloud.Close()
+			rr := s.FS.HTTPRangeReader("/x.mp4", cloud.URL, nil)
+			r := httptest.NewRequest(http.MethodGet, "/d/x.mp4", nil)
+			r.Header.Set("Range", tt.span)
+			r.Header.Set("If-Range", tt.ifRange)
+			w := httptest.NewRecorder()
+			s.serveRange(w, r, "x.mp4", time.Time{}, int64(len(data)), rr, false)
+			if w.Code != tt.code || w.Body.String() != tt.want {
+				t.Fatalf("响应 %d %q，期望 %d %q", w.Code, w.Body.String(), tt.code, tt.want)
+			}
+		})
 	}
 }
