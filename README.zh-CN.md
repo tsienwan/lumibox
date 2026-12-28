@@ -8,13 +8,15 @@
 
 名字来自 lumi（光）和 box（盒子）：一只发光的盒子。
 
-当前版本为 **v0.7.0**，详见[变更记录](CHANGELOG.md)。项目还很年轻，在通过外部安全审查之前，请放在 HTTPS 后面使用，并定期备份数据目录。
+当前版本为 **v0.8.0**，详见[变更记录](CHANGELOG.md)。项目还很年轻，在通过外部安全审查之前，请放在 HTTPS 后面使用，并定期备份数据目录。
 
-## 0.7 版新功能
+## 0.8 版新功能
 
-**提交下载后断线，也能找回原任务。** 应用通过 [HTTP 接口](docs/api.md) 提交单个链接或种子文件时，可以带上请求编号 `Idempotency-Key`。如果没收到回复，应用可以凭编号查到原任务号和创建时间。即使 Lumibox 重启过，同一账号带上原编号重发相同请求也不会重复建任务。
+**离线下载可以暂停，稍后接着下。** 打开“任务”，在排队或下载中的任务旁点“暂停下载”。暂停后会让出下载名额，重启 Lumibox 也会保持暂停。点“继续下载”就能重新排队。文件开始存入网盘后，任务就不能再暂停了。
 
-打开“任务”就能查看下载进度，失败或取消后可以在原任务上点“重试”。应用不带请求编号时，仍然每次提交都建新任务。
+[HTTP 接口](docs/api.md) 也支持暂停和继续。使用 aria2、qBittorrent 或 Transmission 时，Lumibox 会接着执行原任务。内置 HTTP 下载会先核对已下载的部分和来源，再尝试续传。
+
+**删除已结束的任务记录**不会删除已存入网盘的文件。如果还有临时文件，Lumibox 会在清理前提醒你。“清空已结束”会保留已暂停的任务。
 
 ## 功能
 
@@ -44,14 +46,14 @@
 | ![照片视图，按拍摄月份分组](docs/images/screenshots/zh-CN/photos-by-month.jpg) | ![按 Ctrl+K 打开的快速跳转](docs/images/screenshots/zh-CN/quick-jump.jpg) |
 | **网格视图：图片缩略图** | **播放加密存储里的视频** |
 | ![浅色主题下的网格视图](docs/images/screenshots/zh-CN/grid-light.jpg) | ![播放加密保存的视频](docs/images/screenshots/zh-CN/encrypted-video.jpg) |
-| **离线下载** | **任务与重试** |
-| ![添加离线下载链接](docs/images/screenshots/zh-CN/offline.jpg) | ![查看下载进度，重试已取消的任务](docs/images/screenshots/zh-CN/tasks.jpg) |
+| **离线下载** | **下载任务管理** |
+| ![添加离线下载链接](docs/images/screenshots/zh-CN/offline.jpg) | ![暂停、继续或重试下载，删除已结束的任务记录](docs/images/screenshots/zh-CN/tasks.jpg) |
 
 <p align="center"><img src="docs/images/screenshots/zh-CN/mobile.jpg" alt="手机上的 Lumibox" width="300"></p>
 
 ## 快速开始（Docker）
 
-Lumibox 在 GitHub Container Registry 提供 linux/amd64 和 linux/arm64 镜像。想手动控制升级，可以固定使用已发布的版本，标签格式如 `ghcr.io/tsienwan/lumibox:0.7.0`。`0` 和 `latest` 两个标签会跟随最新发布版本。
+Lumibox 在 GitHub Container Registry 提供 linux/amd64 和 linux/arm64 镜像。想手动控制升级，可以固定使用已发布的版本，标签格式如 `ghcr.io/tsienwan/lumibox:0.8.0`。`0` 和 `latest` 两个标签会跟随最新发布版本。
 
 ```bash
 mkdir -p ~/lumibox && cd ~/lumibox
@@ -187,7 +189,8 @@ cd web && npm run dev                        # 前端热更新
 ## 已知限制
 
 - 网盘驱动（OneDrive、Google Drive、Dropbox、阿里云盘、百度、夸克、115、123 云盘、天翼云盘）只对模拟服务器测试过，没有对真实账号验证。
-- WebDAV 锁存在内存里，重启后会丢；内置 HTTP 离线下载重启后会从头下载。
+- WebDAV 锁存在内存里，重启后会丢。
+- 暂停或重启后，如果来源支持分段读取、文件没有变化，内置 HTTP 下载可以从已核验的断点继续。缺少可用断点或无法确认文件版本时，会从头下载。
 - 有密码的压缩包不能在线浏览和解压；PPT 只能下载。
 - 服务端只输出中文原文，界面在显示时翻译。
 

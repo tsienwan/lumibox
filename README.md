@@ -8,13 +8,15 @@
 
 The name is lumi (light) + box: a box that glows.
 
-The current version is **v0.7.0** (see the [changelog](CHANGELOG.en.md)). Until the project has had an external security review, run it behind HTTPS and keep regular backups of the data directory.
+The current version is **v0.8.0** (see the [changelog](CHANGELOG.en.md)). Until the project has had an external security review, run it behind HTTPS and keep regular backups of the data directory.
 
-## New in 0.7
+## New in 0.8
 
-**Find a download after losing the response.** Apps that submit a single link or torrent file through the [HTTP API](docs/api.md) can now attach an `Idempotency-Key`. If the connection drops, the app can look up the original task number and creation time. Sending the same request again with the same key and account returns the original task, even after Lumibox restarts.
+**Pause an offline download and pick it up later.** Open **Tasks** and choose **Pause download** while a task is queued or downloading. A paused task frees its slot and stays paused across restarts. Choose **Resume download** to put it back in the queue. Once Lumibox starts saving the files to your drive, you can no longer pause the task.
 
-Open **Tasks** to follow the download or retry a failed or canceled task. Apps that omit the key still create a new task with each submission.
+The [HTTP API](docs/api.md) supports the same controls. Lumibox can resume the original task in aria2, qBittorrent or Transmission. The built-in HTTP downloader checks the partial file and the source before resuming.
+
+**Remove finished records** to tidy up the list. Files already saved to your drive stay there. If the task still has temporary files, Lumibox asks before removing them. **Clear finished** leaves paused tasks alone.
 
 ## Features
 
@@ -44,14 +46,14 @@ Screenshots are taken from a demo instance.
 | ![Photos grouped by the month they were taken](docs/images/screenshots/en/photos-by-month.jpg) | ![Quick jump opened with Ctrl+K](docs/images/screenshots/en/quick-jump.jpg) |
 | **Grid view with thumbnails** | **Video from an encrypted storage** |
 | ![Grid view in the light theme](docs/images/screenshots/en/grid-light.jpg) | ![Playing a video stored encrypted](docs/images/screenshots/en/encrypted-video.jpg) |
-| **Offline download** | **Tasks and retries** |
-| ![Adding links for offline download](docs/images/screenshots/en/offline.jpg) | ![Download progress and a retry button for a canceled task](docs/images/screenshots/en/tasks.jpg) |
+| **Offline download** | **Download controls** |
+| ![Adding links for offline download](docs/images/screenshots/en/offline.jpg) | ![Pause, resume or retry a download and remove finished records](docs/images/screenshots/en/tasks.jpg) |
 
 <p align="center"><img src="docs/images/screenshots/en/mobile.jpg" alt="Lumibox on a phone" width="300"></p>
 
 ## Quick start (Docker)
 
-Lumibox publishes images for linux/amd64 and linux/arm64 to GitHub Container Registry. To control upgrades, pin a published version using a tag such as `ghcr.io/tsienwan/lumibox:0.7.0`. The `0` and `latest` tags track the newest release.
+Lumibox publishes images for linux/amd64 and linux/arm64 to GitHub Container Registry. To control upgrades, pin a published version using a tag such as `ghcr.io/tsienwan/lumibox:0.8.0`. The `0` and `latest` tags track the newest release.
 
 ```bash
 mkdir -p ~/lumibox && cd ~/lumibox
@@ -187,7 +189,8 @@ Releases are cut by pushing a `vX.Y.Z` tag: the [release workflow](.github/workf
 ## Known limitations
 
 - The online-drive drivers (OneDrive, Google Drive, Dropbox, Aliyun Drive, Baidu, Quark, 115, 123 Pan, Tianyi) have been tested against simulated servers, not real accounts.
-- WebDAV locks are kept in memory and are lost on restart; built-in HTTP offline downloads restart from the beginning after a restart.
+- WebDAV locks are kept in memory and are lost on restart.
+- After a pause or restart, built-in HTTP downloads can continue from a verified checkpoint if the source supports byte ranges and the file is unchanged. Without a usable checkpoint or a reliable way to identify the file version, the download starts over.
 - Password-protected archives can't be browsed or extracted online; PowerPoint files are download-only.
 - The server emits Chinese source strings only; the interface translates them for display.
 

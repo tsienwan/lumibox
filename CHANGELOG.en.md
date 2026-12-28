@@ -4,6 +4,18 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release groups the changes users will notice; the newest release is at the top.
 
+## v0.8.0 · 2026-12-28
+
+### Download tasks
+
+- Pause queued or running downloads and continue them from the task list. Built-in HTTP downloads resume from a verified offset when the source supports it and the file is unchanged. External downloaders continue the original task.
+- Remove finished entries while keeping files saved to the drive. Lumibox asks before cleaning up temporary files. Aleph v0.26.0 can also view and control these tasks.
+- Other queued tasks can use available slots while a downloader acknowledges a pause.
+
+### Video playback
+
+- Short player probes and seeks now request only the relevant range from the drive, reducing unnecessary traffic.
+
 ## v0.7.0 · 2026-12-25
 
 ### Offline download receipts
