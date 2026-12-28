@@ -2,9 +2,11 @@ package offline
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
-	"fmt"
+	"hash"
 	"io"
+	"math"
 	"mime"
 	"net"
 	"net/http"
@@ -27,7 +29,7 @@ type HTTPConfig struct {
 	MaxSize      int64 `json:"max_size" label:"单个文件大小上限（字节）" help:"0 表示不限" default:"0"`
 }
 
-// HTTP 是内置的 HTTP(S) 下载工具：在后台把文件下到指定目录。任务只保存在内存里，进程重启后就没了。
+// HTTP 是内置的 HTTP(S) 下载工具：在后台把文件下到指定目录。有可靠版本标识时，断点保存在任务目录里。
 type HTTP struct {
 	cfg    HTTPConfig
 	client *http.Client
@@ -37,9 +39,15 @@ type HTTP struct {
 }
 
 type httpTask struct {
-	cancel context.CancelFunc
-	done   chan struct{}
-	dir    *os.Root // 下载目录：一直开着，中途被换成链接也还是原来那个
+	control  sync.Mutex
+	removed  bool
+	id       string
+	src      Source
+	cp       httpCheckpoint
+	cancel   context.CancelFunc
+	done     chan struct{}
+	dir      *os.Root    // 下载期间固定目录，不能被换成链接
+	original os.FileInfo // 暂停后重新打开时核对原目录
 
 	mu       sync.Mutex
 	st       Status
@@ -55,7 +63,6 @@ var (
 	errRedirectScheme   = errors.New("只允许重定向到 http(s) 地址")
 	errHTTPOnly         = errors.New("内置下载只支持 http(s) 地址")
 	errTooLarge         = errors.New("文件超过了大小上限")
-	errCancelled        = errors.New("下载已取消")
 	errStalled          = errors.New("对方长时间没有发来数据，下载已中止")
 )
 
@@ -153,34 +160,139 @@ func blockedAddr(a netip.Addr) bool {
 }
 
 // Add 开始在后台下载。src.URL 必须是 http(s)；磁力链和种子不支持。
-func (h *HTTP) Add(_ context.Context, src Source, dir string) (string, error) {
-	if dir == "" {
-		return "", errNoDir
-	}
-	if src.URL == "" {
-		return "", ErrUnsupported
-	}
-	u, err := url.Parse(src.URL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return "", errHTTPOnly
-	}
-	root, err := OpenDir(dir)
-	if err != nil {
+func (h *HTTP) Add(ctx context.Context, src Source, dir string) (string, error) {
+	id := randomID(16)
+	if err := h.start(ctx, id, src, dir, false); err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	t := &httpTask{cancel: cancel, done: make(chan struct{}), dir: root, st: Status{State: Waiting, Name: src.Name, Dir: dir}}
-	id := randomID(12)
-	h.mu.Lock()
-	h.tasks[id] = t
-	h.mu.Unlock()
-	go h.run(ctx, t, u, src.Wrap)
 	return id, nil
 }
 
-func (h *HTTP) run(ctx context.Context, t *httpTask, u *url.URL, wrap func(io.Reader) io.Reader) {
+// Restorable 让内置工具在重启、网络故障或暂停后，使用任务原有的标识和新一轮的限速上下文接着下。
+type Restorable interface {
+	Pausable
+	Restore(ctx context.Context, handle string, src Source, dir string) error
+}
+
+func (h *HTTP) Restore(ctx context.Context, handle string, src Source, dir string) error {
+	return h.start(ctx, handle, src, dir, true)
+}
+
+func (h *HTTP) start(ctx context.Context, id string, src Source, dir string, restore bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if id == "" {
+		return ErrNotFound
+	}
+	if dir == "" {
+		return errNoDir
+	}
+	if src.URL == "" {
+		return ErrUnsupported
+	}
+	u, err := url.Parse(src.URL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return errHTTPOnly
+	}
+	t := h.task(id)
+	if t == nil {
+		root, err := OpenDir(dir)
+		if err != nil {
+			return err
+		}
+		fresh := &httpTask{id: id, src: src, dir: root, st: Status{State: Waiting, Name: src.Name, Dir: dir}}
+		fresh.original, err = root.Stat(".")
+		if err != nil {
+			root.Close()
+			return err
+		}
+		if restore && !fresh.loadCheckpoint() {
+			root.Close()
+			return ErrNotFound
+		}
+		h.mu.Lock()
+		t = h.tasks[id]
+		if t == nil {
+			h.tasks[id] = fresh
+			fresh.launch(h, src)
+			h.mu.Unlock()
+			return nil
+		}
+		h.mu.Unlock()
+		root.Close()
+	}
+	t.control.Lock()
+	defer t.control.Unlock()
+	if t.removed || t.src.URL != src.URL || t.st.Dir != dir {
+		return ErrNotFound
+	}
+	return t.resume(h, src)
+}
+
+func (t *httpTask) reopen() error {
+	if t.dir != nil {
+		return nil
+	}
+	root, err := OpenDir(t.st.Dir)
+	if err != nil {
+		return err
+	}
+	if got, err := root.Stat("."); err != nil || !os.SameFile(t.original, got) {
+		root.Close()
+		return errTaskDir
+	}
+	t.dir = root
+	return nil
+}
+
+func (t *httpTask) resume(h *HTTP, src Source) error {
+	t.mu.Lock()
+	state := t.st.State
+	t.mu.Unlock()
+	if state != Paused && state != Failed {
+		return nil
+	}
+	<-t.done
+	if err := t.reopen(); err != nil {
+		return err
+	}
+	t.launch(h, src)
+	return nil
+}
+
+// launch、stop 和删除由 control 串行化。等上一轮关闭文件，才能让下一轮写同一个断点。
+func (t *httpTask) launch(h *HTTP, src Source) {
+	ctx, cancel := context.WithCancel(context.Background())
+	t.cancel, t.done, t.src = cancel, make(chan struct{}), src
+	t.mu.Lock()
+	t.st.State, t.st.Error = Waiting, ""
+	t.mu.Unlock()
+	go h.run(ctx, t)
+}
+
+func (t *httpTask) stop(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	t.cancel()
+	select {
+	case <-t.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (h *HTTP) run(ctx context.Context, t *httpTask) {
 	defer close(t.done)
-	err := h.download(ctx, t, u, wrap)
+	defer t.cancel()
+	err := h.download(ctx, t)
+	if err != nil {
+		// 暂停、失败后，队列可能用全新的工具处理继续或取消，不能靠垃圾回收释放目录。
+		t.dir.Close()
+		t.dir = nil
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.st.Speed = 0
@@ -188,26 +300,50 @@ func (h *HTTP) run(ctx context.Context, t *httpTask, u *url.URL, wrap func(io.Re
 		t.st.State = Done
 		return
 	}
-	if t.file != "" {
-		_ = t.dir.Remove(t.file)
-		t.file = ""
+	t.st.Files = nil
+	if ctx.Err() != nil {
+		t.st.State = Paused
+		return
 	}
 	t.st.State = Failed
-	t.st.Files = nil
 	switch {
-	case ctx.Err() != nil:
-		t.st.Error = errCancelled.Error()
 	case errors.Is(err, errBlockedAddr):
 		t.st.Error = errBlockedAddr.Error()
+	case errors.Is(err, errTooManyRedirects):
+		t.st.Error = errTooManyRedirects.Error()
+	case errors.Is(err, errRedirectScheme):
+		t.st.Error = errRedirectScheme.Error()
 	default:
-		t.st.Error = err.Error()
+		// net/http 的错误会捎带整个请求地址，里面可能含临时令牌。
+		if _, ok := errors.AsType[*url.Error](err); ok {
+			t.st.Error = "下载失败"
+		} else {
+			t.st.Error = err.Error()
+		}
 	}
 }
 
 // stallTimeout 是下载中允许多久收不到数据。对方发完响应头就不再发数据时，不能让任务一直挂在“下载中”。
 var stallTimeout = 2 * time.Minute
 
-func (h *HTTP) download(ctx context.Context, t *httpTask, u *url.URL, wrap func(io.Reader) io.Reader) (err error) {
+func (h *HTTP) download(ctx context.Context, t *httpTask) (err error) {
+	var digest hash.Hash
+	var f *os.File
+	var offset int64
+	if t.cp.Done > 0 {
+		if max := h.cfg.MaxSize; max > 0 && (t.cp.Total > max || t.cp.Done > max) {
+			return errTooLarge
+		}
+		f, digest, err = t.openPartial(ctx)
+		if err != nil {
+			return err
+		}
+		if f != nil {
+			offset = t.cp.Done
+			defer f.Close()
+		}
+	}
+
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	watchdog := time.AfterFunc(stallTimeout, func() { cancel(errStalled) })
@@ -217,86 +353,119 @@ func (h *HTTP) download(ctx context.Context, t *httpTask, u *url.URL, wrap func(
 			err = errStalled
 		}
 	}()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return err
-	}
-	resp, err := h.client.Do(req)
+	resp, err := h.request(ctx, t, offset)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("服务器返回 %d", resp.StatusCode)
-	}
-	if h.cfg.MaxSize > 0 && resp.ContentLength > h.cfg.MaxSize {
+	if max := h.cfg.MaxSize; max > 0 && resp.StatusCode == http.StatusPartialContent && t.cp.Total > max {
 		return errTooLarge
 	}
-	f, name, err := createUnique(t.dir, fileNameFrom(resp))
-	if err != nil {
-		return err
+	if resp.StatusCode == http.StatusOK {
+		if f != nil {
+			f.Close()
+		}
+		if err := t.discard(); err != nil {
+			return err
+		}
+		if h.cfg.MaxSize > 0 && resp.ContentLength > h.cfg.MaxSize {
+			return errTooLarge
+		}
+		f, t.file, err = createUnique(t.dir, fileNameFrom(resp))
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		offset = 0
+		t.cp = httpCheckpoint{
+			V: 1, Name: t.file, Total: resp.ContentLength,
+			URL: sha256.Sum256([]byte(resp.Request.URL.String())), Validator: validator(resp),
+		}
+		if t.cp.Validator != "" {
+			digest = sha256.New()
+		} else {
+			digest = nil
+		}
 	}
-	defer f.Close()
 	t.mu.Lock()
-	t.file = name
 	t.st.State = Downloading
+	t.st.Name = t.src.Name
 	if t.st.Name == "" {
-		t.st.Name = name
+		t.st.Name = t.file
 	}
-	if resp.ContentLength > 0 {
-		t.st.Total = resp.ContentLength
-	}
-	t.winStart = time.Now()
+	t.st.Total, t.st.Done = max(t.cp.Total, 0), offset
+	t.winStart, t.winBytes = time.Now(), 0
 	t.mu.Unlock()
 
 	var body io.Reader = resp.Body
-	if h.cfg.MaxSize > 0 {
-		body = io.LimitReader(resp.Body, h.cfg.MaxSize+1)
+	limit := h.cfg.MaxSize
+	if t.cp.Total >= 0 && (limit <= 0 || t.cp.Total < limit) {
+		limit = t.cp.Total
 	}
-	if wrap != nil {
-		body = wrap(body)
+	if limit > 0 && limit < math.MaxInt64 {
+		body = io.LimitReader(body, limit-offset+1)
 	}
-	n, err := io.Copy(f, &progressReader{r: body, t: t, kick: func() { watchdog.Reset(stallTimeout) }})
+	if t.src.Wrap != nil {
+		body = t.src.Wrap(body)
+	}
+	out := &httpWriter{file: f, t: t, digest: digest, watchdog: watchdog}
+	n, err := io.Copy(out, body)
+	size := n + offset
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if h.cfg.MaxSize > 0 && size > h.cfg.MaxSize {
+		err = errTooLarge
+	} else if err == nil && t.cp.Total >= 0 && size != t.cp.Total {
+		err = io.ErrUnexpectedEOF
+	}
 	if err != nil {
+		// 断网、暂停或进程正常退出时，尽量保留最后写入的字节。没有可靠版本标识时重下。
+		if digest != nil && size > 0 && (t.cp.Total < 0 || size < t.cp.Total) && !errors.Is(err, errTooLarge) {
+			t.saveCheckpoint(size, digest)
+		} else if !errors.Is(context.Cause(ctx), context.Canceled) || errors.Is(err, errTooLarge) {
+			_ = t.discard()
+		}
 		return err
 	}
-	if h.cfg.MaxSize > 0 && n > h.cfg.MaxSize {
-		return errTooLarge
-	}
-	if resp.ContentLength > 0 && n != resp.ContentLength {
-		return io.ErrUnexpectedEOF
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
+	_ = t.dir.Remove(t.checkpointName())
+	t.cp = httpCheckpoint{}
 	t.mu.Lock()
-	t.st.Total, t.st.Done = n, n
-	t.st.Files = []File{{Path: name, Size: n}}
+	t.st.Total, t.st.Done = size, size
+	t.st.Files = []File{{Path: t.file, Size: size}}
 	t.mu.Unlock()
 	return nil
 }
 
-type progressReader struct {
-	r    io.Reader
-	t    *httpTask
-	kick func() // 收到数据时调用，推迟“长时间没有数据”的判定
+// httpWriter 只计入实际写进磁盘的字节，不把还在读缓冲区里的内容算作可续传。
+type httpWriter struct {
+	file     *os.File
+	t        *httpTask
+	digest   hash.Hash
+	watchdog *time.Timer
 }
 
-func (p *progressReader) Read(b []byte) (int, error) {
-	n, err := p.r.Read(b)
-	if n > 0 {
-		if p.kick != nil {
-			p.kick()
+func (w *httpWriter) Write(b []byte) (int, error) {
+	n, err := w.file.Write(b)
+	if n == 0 {
+		return n, err
+	}
+	w.watchdog.Reset(stallTimeout)
+	t := w.t
+	t.mu.Lock()
+	t.st.Done += int64(n)
+	done := t.st.Done
+	t.winBytes += int64(n)
+	if el := time.Since(t.winStart); el >= time.Second {
+		t.st.Speed = int64(float64(t.winBytes) / el.Seconds())
+		t.winStart, t.winBytes = time.Now(), 0
+	}
+	t.mu.Unlock()
+	if w.digest != nil {
+		_, _ = w.digest.Write(b[:n])
+		if (t.cp.Done == 0 || done-t.cp.Done >= 8<<20) && (t.cp.Total < 0 || done < t.cp.Total) {
+			t.saveCheckpoint(done, w.digest)
 		}
-		t := p.t
-		t.mu.Lock()
-		t.st.Done += int64(n)
-		t.winBytes += int64(n)
-		if el := time.Since(t.winStart); el >= time.Second {
-			t.st.Speed = int64(float64(t.winBytes) / el.Seconds())
-			t.winStart, t.winBytes = time.Now(), 0
-		}
-		t.mu.Unlock()
 	}
 	return n, err
 }
@@ -385,9 +554,7 @@ func createUnique(dir *os.Root, name string) (*os.File, string, error) {
 
 // Status 返回任务的当前状态。
 func (h *HTTP) Status(_ context.Context, handle string) (Status, error) {
-	h.mu.Lock()
-	t := h.tasks[handle]
-	h.mu.Unlock()
+	t := h.task(handle)
 	if t == nil {
 		return Status{}, ErrNotFound
 	}
@@ -398,33 +565,68 @@ func (h *HTTP) Status(_ context.Context, handle string) (Status, error) {
 	return st, nil
 }
 
-// Remove 取消下载并忘掉这个任务；deleteFiles 时删掉已经下完的文件（没下完的文件总是会被删掉）。
-func (h *HTTP) Remove(ctx context.Context, handle string, deleteFiles bool) error {
+func (h *HTTP) task(handle string) *httpTask {
 	h.mu.Lock()
-	t := h.tasks[handle]
-	h.mu.Unlock()
+	defer h.mu.Unlock()
+	return h.tasks[handle]
+}
+
+func (h *HTTP) Pause(ctx context.Context, handle string) error {
+	t := h.task(handle)
 	if t == nil {
 		return ErrNotFound
 	}
-	t.cancel()
-	select {
-	case <-t.done:
-	case <-ctx.Done():
-		return ctx.Err()
+	t.control.Lock()
+	defer t.control.Unlock()
+	if t.removed {
+		return ErrNotFound
+	}
+	return t.stop(ctx)
+}
+
+func (h *HTTP) Resume(ctx context.Context, handle string) error {
+	t := h.task(handle)
+	if t == nil {
+		return ErrNotFound
+	}
+	t.control.Lock()
+	defer t.control.Unlock()
+	if t.removed {
+		return ErrNotFound
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return t.resume(h, t.src)
+}
+
+// Remove 取消下载并忘掉这个任务；deleteFiles 时删掉已经下完的文件（没下完的文件总是会被删掉）。
+func (h *HTTP) Remove(ctx context.Context, handle string, deleteFiles bool) error {
+	t := h.task(handle)
+	if t == nil {
+		return ErrNotFound
+	}
+	t.control.Lock()
+	defer t.control.Unlock()
+	if t.removed {
+		return ErrNotFound
+	}
+	if err := t.stop(ctx); err != nil {
+		return err
 	}
 	h.mu.Lock()
 	delete(h.tasks, handle)
 	h.mu.Unlock()
+	t.removed = true
+	if t.dir == nil && t.file == "" {
+		return nil
+	}
+	if err := t.reopen(); err != nil {
+		return err
+	}
 	defer t.dir.Close()
-	if deleteFiles {
-		t.mu.Lock()
-		file := t.file
-		t.mu.Unlock()
-		if file != "" {
-			if err := t.dir.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
-		}
+	if deleteFiles || t.st.State != Done {
+		return t.discard()
 	}
 	return nil
 }

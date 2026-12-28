@@ -49,6 +49,9 @@ type OfflineTools func(slug string, src offline.Source) (offline.Tool, string, s
 // RegisterOffline 注册离线下载任务。
 func (s *Service) RegisterOffline(m *task.Manager, workers int, tools OfflineTools) {
 	m.OnDrop(KindOffline, func(ctx context.Context, d *task.Dropped) error { return dropOffline(ctx, d, tools) })
+	m.OnPause(KindOffline, func(ctx context.Context, id int64, checkpoint string) (string, error) {
+		return pauseWaiting(ctx, id, checkpoint, tools)
+	})
 	m.Register(KindOffline, workers, func(ctx context.Context, h *task.Handle) error { return s.runOffline(ctx, h, tools) })
 }
 
@@ -61,14 +64,14 @@ func dropOffline(ctx context.Context, d *task.Dropped, tools OfflineTools) error
 	json.Unmarshal([]byte(d.Checkpoint), &cp)
 	json.Unmarshal([]byte(d.Layout), &lay)
 	if cp.Handle != "" {
-		cp.Stray = append(cp.Stray, toolTask{Tool: cp.Tool, Handle: cp.Handle, Dir: cmp.Or(cp.Dir, lay.Dir)})
+		cp.Stray = append(cp.Stray, cp.withDir(lay.Dir))
 	}
 	err := cp.cleanup(ctx, d.ID, tools)
 	for _, dir := range []string{lay.Dir, cp.Dir} {
 		err = cmp.Or(err, cp.discardDir(d.ID, dir))
 	}
 	if d.Canceled {
-		cp.Tool, cp.Handle, cp.Dir = "", "", ""
+		cp.clearHandle()
 		lay.canceled(&cp)
 		d.Layout, d.Checkpoint = lay.encode(cp)
 		if err != nil {
@@ -80,9 +83,20 @@ func dropOffline(ctx context.Context, d *task.Dropped, tools OfflineTools) error
 
 // toolTask 是下载工具里的一个任务。
 type toolTask struct {
-	Tool   string `json:"tool"`
-	Handle string `json:"handle"`
-	Dir    string `json:"dir,omitempty"` // 提交时实际使用的本机目录，工具失联期间可能又往里面写
+	Tool     string `json:"tool"`
+	Handle   string `json:"handle"`
+	Dir      string `json:"dir,omitempty"`      // 提交时实际使用的本机目录，工具失联期间可能又往里面写
+	ToolDir  string `json:"tool_dir,omitempty"` // 工具实际收到的目录，和本机看到的目录可能不同
+	Endpoint string `json:"endpoint,omitempty"` // 标识提交的下载器实例，避免切换配置后操作另一实例的同号任务
+}
+
+func (x toolTask) withDir(dir string) toolTask {
+	x.Dir = cmp.Or(x.Dir, dir)
+	return x
+}
+
+func (x toolTask) matches(tool offline.Tool) bool {
+	return x.Endpoint == "" || x.Endpoint == offline.EndpointID(tool)
 }
 
 // removeTaskDir 只清本任务记下的绝对路径。不能用工具返回的路径，也不能按现在的设置推算旧目录。
@@ -113,7 +127,7 @@ func (cp *offlineCP) cleanup(ctx context.Context, id int64, tools OfflineTools) 
 	left := cp.Stray[:0]
 	for _, x := range cp.Stray {
 		if x.Handle != "" {
-			if err := x.remove(ctx, tools); err != nil {
+			if err := x.remove(ctx, id, tools); err != nil {
 				first = cmp.Or(first, err)
 				left = append(left, x)
 				continue
@@ -130,30 +144,44 @@ func (cp *offlineCP) cleanup(ctx context.Context, id int64, tools OfflineTools) 
 }
 
 // remove 让工具把它连同下的文件一起删掉；工具里本来就没有的算删掉了。
-func (x toolTask) remove(ctx context.Context, tools OfflineTools) error {
-	tool, _, _, err := tools(x.Tool, offline.Source{})
+func (x toolTask) remove(ctx context.Context, id int64, tools OfflineTools) error {
+	tool, localTmp, toolTmp, err := tools(x.Tool, offline.Source{})
 	if err != nil {
 		return err
 	}
+	if x.ToolDir == "" {
+		if _, x.ToolDir, err = taskDirs(id, localTmp, toolTmp); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err := tool.Remove(ctx, x.Handle, true); !errors.Is(err, offline.ErrNotFound) {
+	if err := x.removeFrom(ctx, tool, true); !errors.Is(err, offline.ErrNotFound) {
 		return err
 	}
 	return nil
+}
+
+func (x toolTask) removeFrom(ctx context.Context, tool offline.Tool, files bool) error {
+	if !x.matches(tool) {
+		return offline.ErrTaskMismatch
+	}
+	if scoped, ok := tool.(offline.ScopedRemover); ok {
+		return scoped.RemoveInDir(ctx, x.Handle, x.ToolDir, files)
+	}
+	return tool.Remove(ctx, x.Handle, files)
 }
 
 // toolPatience 是下载工具连不上时最多等多久：它可能在重启、更新，或者和 Lumibox 一起刚开机。
 const toolPatience = 5 * time.Minute
 
 type offlineCP struct {
-	Tool   string `json:"tool"` // 交给了哪个工具：重启后回到它那里找，期间改了设置也不重新选
-	Handle string `json:"handle"`
-	Dir    string `json:"dir,omitempty"`   // 正在往本机的哪个目录下
-	Sent   int    `json:"sent"`            // 放置计划里已经处理过几个文件：重启后从下一个接着存
-	Left   []int  `json:"left,omitempty"`  // 处理过、没存进去的是第几个：点“重试”时只补这些
-	Again  []int  `json:"again,omitempty"` // 这次重试里还没轮到的
-	Keep   bool   `json:"keep,omitempty"`  // Left 里有下好了、只是没存进去的：下好的文件要留着
+	toolTask       // 交给了哪个工具：重启后回到它那里找，期间改了设置也不重新选
+	Resume   bool  `json:"resume,omitempty"` // 由本任务暂停的，重新取得并发名额时才让外部工具继续
+	Sent     int   `json:"sent"`             // 放置计划里已经处理过几个文件：重启后从下一个接着存
+	Left     []int `json:"left,omitempty"`   // 处理过、没存进去的是第几个：点“重试”时只补这些
+	Again    []int `json:"again,omitempty"`  // 这次重试里还没轮到的
+	Keep     bool  `json:"keep,omitempty"`   // Left 里有下好了、只是没存进去的：下好的文件要留着
 
 	Stray []toolTask `json:"stray,omitempty"` // 不要了、当时没能从下载工具里删掉的：重新下载前、任务删掉时再删一次
 }
@@ -175,11 +203,11 @@ type placedFile struct {
 
 // askTool 问下载工具任务怎么样了。它说找不到时隔几秒再问，连着三次都没有才算：工具刚启动时可能还没读完自己的任务列表，
 // 而一旦认定没有了，就要清掉下好的文件。
-func askTool(ctx context.Context, tool offline.Tool, handle string) (offline.Status, error) {
+func (r *offlineRun) askTool(ctx context.Context) (offline.Status, error) {
 	misses := 0
 	answered := time.Now()
 	for {
-		st, err := tool.Status(ctx, handle)
+		st, err := r.tool.Status(ctx, r.cp.Handle)
 		switch {
 		case ctx.Err() != nil:
 			return st, ctx.Err()
@@ -190,7 +218,7 @@ func askTool(ctx context.Context, tool offline.Tool, handle string) (offline.Sta
 			}
 		case err != nil:
 			// 网络错误既不能算找到了，也不能算任务消失。恢复时还要留在核对旧任务的阶段。
-			if errors.Is(err, offline.ErrAuth) || time.Since(answered) > toolPatience {
+			if errors.Is(err, offline.ErrAuth) || errors.Is(err, offline.ErrTaskMismatch) || time.Since(answered) > toolPatience {
 				return st, err
 			}
 			misses = 0
@@ -201,10 +229,8 @@ func askTool(ctx context.Context, tool offline.Tool, handle string) (offline.Sta
 		default:
 			return st, err
 		}
-		select {
-		case <-ctx.Done():
-			return st, ctx.Err()
-		case <-time.After(3 * time.Second):
+		if err := r.waitTool(ctx); err != nil {
+			return st, err
 		}
 	}
 }
@@ -233,7 +259,7 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 		// 最后一项写完到工具删单之间仍可取消。先结束接收取消，再清理和统计，
 		// 避免晚到的取消把已经完成的任务改成可重试，却没有留下重新核对的计划。
 		h.FinishWork()
-		if ctx.Err() != nil && !h.Quitting() && !r.stopping {
+		if ctx.Err() != nil && !r.stopping && !errors.Is(err, task.ErrPaused) {
 			err = r.stopped(ctx, cmp.Or(r.lay.Dir, r.cp.Dir))
 		}
 		h.SetKept(r.kept())
@@ -252,11 +278,13 @@ func (s *Service) runOffline(ctx context.Context, h *task.Handle, tools OfflineT
 		r.cp.Again, r.cp.Left, r.cp.Keep = append(r.cp.Again, r.cp.Left...), nil, false
 	}
 	if len(r.lay.Files) > 0 && r.next() < 0 && !r.cp.Keep && !r.lay.Recheck { // 上次都做完了，只差记下结果时断了电
+		h.DisablePause()
 		return r.finish()
 	}
 	if r.lay.Dir != "" {
 		switch fi, err := os.Lstat(r.lay.Dir); {
 		case err == nil && fi.IsDir():
+			h.DisablePause()
 			return r.put(ctx) // 下好的还在，不用再问下载工具
 		case err != nil && !errors.Is(err, fs.ErrNotExist):
 			return err
@@ -327,11 +355,18 @@ func (r *offlineRun) pick() (localDir, toolDir string, err error) {
 	if err != nil {
 		return "", "", err
 	}
+	if r.cp.Handle != "" && !r.cp.matches(tool) {
+		return "", "", offline.ErrTaskMismatch
+	}
+	r.tool = tool
+	return taskDirs(r.h.ID, localTmp, toolTmp)
+}
+
+func taskDirs(id int64, localTmp, toolTmp string) (localDir, toolDir string, err error) {
 	if localTmp, err = filepath.Abs(localTmp); err != nil {
 		return "", "", err
 	}
-	r.tool = tool
-	sub := taskDir(r.h.ID)
+	sub := taskDir(id)
 	localDir = filepath.Join(localTmp, sub)
 	toolDir = localDir
 	if toolTmp != "" {
@@ -372,20 +407,25 @@ func (r *offlineRun) forget(files bool) {
 	}
 	var err error
 	if r.tool == nil {
-		_, _, err = r.pick()
+		var dir string
+		_, dir, err = r.pick()
+		if r.cp.ToolDir == "" {
+			r.cp.ToolDir = dir
+		}
 	}
-	if r.tool != nil {
+	x := r.cp.withDir(r.lay.Dir)
+	if r.tool != nil && err == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		err = r.tool.Remove(ctx, r.cp.Handle, files)
+		err = x.removeFrom(ctx, r.tool, files)
 	}
 	if err != nil && !errors.Is(err, offline.ErrNotFound) {
 		if !files {
 			return
 		}
-		r.cp.Stray = append(r.cp.Stray, toolTask{Tool: r.cp.Tool, Handle: r.cp.Handle, Dir: cmp.Or(r.cp.Dir, r.lay.Dir)})
+		r.cp.Stray = append(r.cp.Stray, x)
 	}
-	r.cp.Tool, r.cp.Handle, r.cp.Dir = "", "", ""
+	r.cp.clearHandle()
 }
 
 // sweep 再删一次上次没能从下载工具里删掉的。旧任务可能还在写同一个目录，没删掉就不能重新提交。
@@ -436,7 +476,14 @@ func (l *offlineLayout) canceled(cp *offlineCP) {
 // stopped 在任务被打断时用：用户取消后重试要重新下载，程序退出时保留下载现场。
 func (r *offlineRun) stopped(ctx context.Context, dir string) error {
 	r.stopping = true
-	if !r.h.Quitting() {
+	if r.h.Quitting() {
+		// 内置下载独立运行，退出时让它关掉文件。外部工具仍可继续下载。
+		if tool, ok := r.tool.(offline.Restorable); ok && r.cp.Handle != "" {
+			stop, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_ = tool.Pause(stop, r.cp.Handle)
+		}
+	} else {
 		r.lay.canceled(&r.cp)
 		if err := r.drop(dir); err != nil {
 			return &task.Leftover{N: 1, Err: err}
@@ -459,10 +506,18 @@ func (r *offlineRun) download(ctx context.Context) error {
 		// 修改设置只影响下次提交。已经在下的任务要从原目录接着存，也只能清理原目录。
 		localDir = r.cp.Dir
 	}
-	// 重启以后工具里已经没有它了（内置下载的任务只在内存里）：清掉下了一半的，从头再下。
+	src := r.source()
+	ctx = flow.At(ctx, r.FS.Bottom(path.Join(r.p.Dst, "*")))
+	src.Wrap = func(rd io.Reader) io.Reader { return r.FS.Flow.FromRemote(ctx, rd) }
+	// 重启、重试、继续都先找回原任务。内置下载用原目录的断点，外部工具认原任务号。
 	if r.cp.Handle != "" {
-		_, err = askTool(ctx, r.tool, r.cp.Handle)
+		if r.cp.ToolDir == "" {
+			r.cp.ToolDir = toolDir
+		}
+		err = r.restore(ctx, src, localDir)
 		switch {
+		case errors.Is(err, task.ErrPaused):
+			return err
 		case ctx.Err() != nil:
 			return r.stopped(ctx, localDir)
 		case errors.Is(err, offline.ErrNotFound):
@@ -488,17 +543,15 @@ func (r *offlineRun) download(ctx context.Context) error {
 	dir.Close() // 下载要很久，不一直占着；存的时候重新打开、重新核对
 	if r.cp.Handle == "" {
 		h.Restart()
-		src := r.source()
-		ctx := flow.At(ctx, r.FS.Bottom(path.Join(r.p.Dst, "*")))
-		src.Wrap = func(rd io.Reader) io.Reader { return r.FS.Flow.FromRemote(ctx, rd) }
 		// 这一步不跟着取消停下：请求可能已经送到了，不等到任务号就走，它会在工具里一直下、没有人管。
 		// 拿到以后，下面第一次问进度时就会发现已经取消，再一起清掉。
 		addCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		hd, err := r.tool.Add(addCtx, src, toolDir)
 		cancel()
+		submitted := toolTask{Tool: r.tool.Slug(), Handle: hd, Dir: localDir, ToolDir: toolDir, Endpoint: offline.EndpointID(r.tool)}
 		if err != nil {
 			if hd != "" {
-				r.cp.Stray = append(r.cp.Stray, toolTask{Tool: r.tool.Slug(), Handle: hd, Dir: localDir})
+				r.cp.Stray = append(r.cp.Stray, submitted)
 				r.save()
 				if ctx.Err() != nil {
 					return r.stopped(ctx, localDir)
@@ -509,12 +562,18 @@ func (r *offlineRun) download(ctx context.Context) error {
 			}
 			return err
 		}
-		r.cp.Tool, r.cp.Handle, r.cp.Dir = r.tool.Slug(), hd, localDir
+		r.cp.toolTask = submitted
 		r.save()
+	}
+	if _, ok := r.tool.(offline.Pausable); !ok {
+		h.DisablePause()
 	}
 	// 重启以后也从这里开始：工具可能刚启动、还在检查文件，等它说下完了才有文件列表。
 	for {
-		st, err := askTool(ctx, r.tool, r.cp.Handle)
+		st, err := r.askTool(ctx)
+		if errors.Is(err, task.ErrPaused) {
+			return err
+		}
 		if ctx.Err() != nil {
 			return r.stopped(ctx, localDir)
 		}
@@ -527,20 +586,35 @@ func (r *offlineRun) download(ctx context.Context) error {
 		}
 		h.SetTotal(-1, st.Total)
 		h.AddDone(0, st.Done-h.DoneBytes())
+		if st.State == offline.Paused {
+			// 用户在下载器里暂停，或者暂停成功但回话丢了。释放名额，等用户明确继续。
+			if !r.cp.sameDir(st.Dir) {
+				return errToolTask
+			}
+			h.FinishWork()
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			r.cp.Endpoint = offline.EndpointID(r.tool)
+			r.cp.Resume = true
+			r.save()
+			return task.ErrPaused
+		}
 		if st.State == offline.Failed {
-			r.drop(localDir)
+			if _, ok := r.tool.(offline.Restorable); !ok {
+				r.drop(localDir)
+			}
 			if st.Error == "" {
 				st.Error = "下载失败"
 			}
 			return errors.New(st.Error)
 		}
 		if st.State == offline.Done || st.State == offline.Seeding {
+			h.DisablePause()
 			return r.downloaded(localDir, st.Files)
 		}
-		select {
-		case <-ctx.Done():
-			return r.stopped(ctx, localDir)
-		case <-time.After(3 * time.Second):
+		if err := r.waitTool(ctx); err != nil {
+			return err
 		}
 	}
 }

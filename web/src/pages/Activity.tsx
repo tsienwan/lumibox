@@ -31,6 +31,7 @@ const actions = (t: T): Record<string, string> => ({
   "setting.schedule": t("保存定时任务"), "setting.schedule_delete": t("删除定时任务"), "setting.schedule_run": t("立即运行定时任务"),
   "setting.backup": t("下载备份"), "setting.restore": t("上传备份准备还原"), "setting.upgrade": t("升级程序"),
   "task.cancel": t("取消任务"), "task.retry": t("重试任务"),
+  "task.pause": t("暂停下载"), "task.resume": t("继续下载"),
 });
 
 const groups = (t: T): Record<string, { label: string; icon: ReactNode }> => ({

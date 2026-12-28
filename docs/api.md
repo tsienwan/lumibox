@@ -210,11 +210,17 @@ curl -H "Authorization: Bearer lbx_…" -o 报告.pdf "https://files.example.com
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/tasks?all=1` | **令牌**。自己的任务；管理员加 `all=1` 看全部。`[{id,kind,state,title,done_items,total_items,done_bytes,total_bytes,speed,error,created_at,started_at,finished_at,kept?}]`。`kept` 是结束了还占着多少字节的磁盘：离线下载没存进网盘的文件，重试存好或者删掉任务才清掉，不会自己删。`state`：waiting / running / succeeded / failed / canceled；`kind`：copy / move / rename / decompress / offline / index / usage / duplicates / hash |
+| GET | `/tasks?all=1` | **令牌**。自己的任务，管理员加 `all=1` 看全部。返回 `[{id,kind,state,can_pause?,title,done_items,total_items,done_bytes,total_bytes,speed,error,created_at,started_at,finished_at,kept?}]`。`kept` 是留在临时目录里的字节数。`state` 可为 waiting / running / paused / succeeded / failed / canceled。`kind` 包括 copy / move / rename / decompress / offline / index / usage / duplicates / hash |
 | GET | `/tasks/{id}` | **令牌**。同上，多一个 `failures:[{path,error}]` |
-| POST | `/tasks/{id}/cancel` / `/tasks/{id}/retry` | **令牌**。取消的返回和下面删除的一样。运行中的离线下载会在后台取消。下载工具里的任务没清掉时，已取消的任务会在 `error` 里说明。重试先清掉旧任务，再重新下载。取消前已经存好的文件会按实际存入的路径读取核对。内容相同的跳过，缺失的补回，同名但内容不同的另存。核对失败会保留下好的文件供重试 |
+| POST | `/tasks/{id}/pause` | **令牌**。暂停排队或下载中的离线任务，成功返回 `{ok:true}`。只在 `kind=offline` 且 `can_pause=true` 时显示暂停按钮。文件开始存入网盘后无法暂停。已暂停的任务再次暂停仍返回成功 |
+| POST | `/tasks/{id}/resume` | **令牌**。继续 `state=paused` 的离线任务，成功返回 `{ok:true}`。任务重新排队，有空位后开始下载。已排队或运行中的任务不会重复创建 |
+| POST | `/tasks/{id}/cancel` / `/tasks/{id}/retry` | **令牌**。取消的返回和下面删除的一样。可以取消已暂停的任务。运行中的离线下载会在后台取消。下载工具里的任务没清掉时，已取消的任务会在 `error` 里说明。失败后重试会尽量沿用已有进度。取消后重试会先清理旧任务，再重新下载。取消前已经存好的文件会按实际存入的路径读取核对。内容相同的跳过，缺失的补回，同名但内容不同的另存。核对失败会保留下好的文件供重试 |
 | DELETE | `/tasks/{id}` | **令牌**。删除已结束的任务 → `{ok, warning?}`。离线下载的，下载工具里的那个和没存进网盘的文件一起删；任务删掉了、下载工具里的没删掉（例如连不上）时带 `warning`，是给人看的一句话，这时要自己去下载工具里删 |
 | POST | `/tasks/clear` | **令牌**。清掉自己已结束的任务（管理员加 `?all=1`）；限定了目录的令牌只清掉它看得到的。返回同上 |
+
+暂停和继续都要求目标目录在令牌范围内，并具备离线下载和写入权限。两个请求都无需请求体。下载器未及时确认时，重新查询 `GET /tasks/{id}` 核实状态。已暂停的任务不占下载名额，重启后仍保持暂停，也不会被清空。若要删除它的记录，先取消，等状态变为 `canceled` 后再删除。删除记录不会删除已存入网盘的文件。
+
+aria2、qBittorrent 和 Transmission 会尝试继续原下载任务。内置 HTTP 下载会核验本地断点、已下载的内容和来源版本。来源需要支持分段读取，并提供强 ETag 或可用于校验的 Last-Modified。断点不可用、文件变化或对方忽略范围请求时，会从头下载。
 
 ## 分享
 

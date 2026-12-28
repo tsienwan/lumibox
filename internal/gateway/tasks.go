@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/tsienwan/lumibox/internal/access"
 	"github.com/tsienwan/lumibox/internal/auth"
 	"github.com/tsienwan/lumibox/internal/search"
 	"github.com/tsienwan/lumibox/internal/task"
@@ -151,6 +152,37 @@ func (s *Server) handleTaskCancel(w http.ResponseWriter, r *http.Request, u *aut
 	return writeJSON(w, doneBut(warn))
 }
 
+func (s *Server) handleTaskPause(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	return s.controlDownload(w, r, u, s.Tasks.Pause)
+}
+
+func (s *Server) handleTaskResume(w http.ResponseWriter, r *http.Request, u *auth.User) error {
+	return s.controlDownload(w, r, u, s.Tasks.Resume)
+}
+
+// 任务暂停期间，用户权限和令牌允许的目录都可能有变化。
+func (s *Server) controlDownload(w http.ResponseWriter, r *http.Request, u *auth.User, act func(int64) error) error {
+	t, err := s.ownTask(u, r)
+	if err != nil {
+		return err
+	}
+	dst := paramsOf[transfer.OfflineParams](t).Dst
+	if t.Kind != transfer.KindOffline || dst == "" {
+		return task.ErrNotFound
+	}
+	noteTask(r, t)
+	if err := s.Access.Decide(u, dst, access.Offline); err != nil {
+		return err
+	}
+	if err := s.Access.Decide(u, dst, access.Write); err != nil {
+		return err
+	}
+	if err := act(t.ID); err != nil {
+		return badRequest(err.Error())
+	}
+	return writeJSON(w, doneBut(""))
+}
+
 func (s *Server) handleTaskRetry(w http.ResponseWriter, r *http.Request, u *auth.User) error {
 	t, err := s.ownTask(u, r)
 	if err != nil {
@@ -194,7 +226,7 @@ func (s *Server) handleTaskClear(w http.ResponseWriter, r *http.Request, u *auth
 	}
 	var ids []int64
 	for _, t := range list {
-		if ended := t.State != task.Waiting && t.State != task.Running; ended && taskAllowed(u, t) {
+		if (t.State == task.Succeeded || t.State == task.Failed || t.State == task.Canceled) && taskAllowed(u, t) {
 			ids = append(ids, t.ID)
 		}
 	}

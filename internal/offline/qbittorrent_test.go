@@ -100,6 +100,174 @@ func (f *fakeQbit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func TestQbitPauseResume(t *testing.T) {
+	for _, tc := range []struct {
+		version, stopped string
+		want             []string
+	}{
+		{"5", "stoppedDL", []string{"stop", "start"}},
+		{"4", "pausedDL", []string{"stop", "pause", "start", "resume"}},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			tag := qbitTag + "-" + randomID(8) + "-" + strconv.FormatInt(time.Now().UnixMilli(), 10)
+			handle := "tag:" + tag
+			hash := randomID(20)
+			var calls []string
+			state, next := "downloading", ""
+			var mu sync.Mutex
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				if r.URL.Path == "/api/v2/auth/login" {
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				action := strings.TrimPrefix(r.URL.Path, "/api/v2/torrents/")
+				if action == "info" {
+					if r.URL.Query().Get("tag") != tag {
+						t.Errorf("应按添加时的唯一标签查找：%s", r.URL)
+					}
+					_ = json.NewEncoder(w).Encode([]qbitTorrent{{Hash: hash, State: state, Tags: "lumibox, " + tag, Size: 10, Completed: 4}})
+					// 返回一次旧状态，模拟停止和恢复是异步操作。
+					if next != "" {
+						state, next = next, ""
+					}
+					return
+				}
+				if r.Method != http.MethodPost || r.FormValue("hashes") != hash || len(r.PostForm) != 1 {
+					t.Errorf("只应处理命中的一项：%s %v", r.Method, r.PostForm)
+				}
+				calls = append(calls, action)
+				if tc.version == "4" && (action == "stop" || action == "start") {
+					http.NotFound(w, r)
+					return
+				}
+				switch action {
+				case "stop", "pause":
+					next = tc.stopped
+				case "start", "resume":
+					next = "queuedDL"
+				default:
+					t.Errorf("不应请求 %s", action)
+				}
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			defer srv.Close()
+			q, err := NewQbit(QbitConfig{URL: srv.URL}, srv.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := t.Context()
+			for range 2 {
+				if err := q.Pause(ctx, handle); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if st, err := q.Status(ctx, handle); err != nil || st.State != Paused || st.Done != 4 {
+				t.Fatalf("暂停后应保留进度：%+v %v", st, err)
+			}
+			for range 2 {
+				if err := q.Resume(ctx, handle); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if st, err := q.Status(ctx, handle); err != nil || st.State != Waiting || st.Done != 4 {
+				t.Fatalf("继续后应回到队列：%+v %v", st, err)
+			}
+			mu.Lock()
+			state = "checkingResumeData"
+			mu.Unlock()
+			if _, err := q.Status(ctx, handle); !errors.Is(err, errNotConfirmed) {
+				t.Fatalf("启动时未确认断点状态应稍后再查：%v", err)
+			}
+			mu.Lock()
+			state = "stoppedUP"
+			mu.Unlock()
+			if err := q.Resume(ctx, handle); err != nil {
+				t.Fatal(err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !slices.Equal(calls, tc.want) {
+				t.Fatalf("控制操作不对：%v", calls)
+			}
+		})
+	}
+}
+
+func TestQbitControlRefusesAmbiguousTargets(t *testing.T) {
+	tag := qbitTag + "-" + randomID(8)
+	hash := randomID(20)
+	dir := t.TempDir()
+	item := qbitTorrent{Hash: hash, Tags: tag, State: "downloading"}
+	for _, tc := range []struct {
+		handle string
+		list   []qbitTorrent
+	}{
+		{"all", nil},
+		{hash + "|" + randomID(20), nil},
+		{"tag:lumibox", nil},
+		{randomID(20), []qbitTorrent{item}},
+		{"tag:" + tag, []qbitTorrent{item, item}},
+		{"tag:" + tag, []qbitTorrent{{Hash: "all", Tags: tag, State: "downloading"}}},
+		{"tag:" + tag, []qbitTorrent{{Hash: hash, Tags: tag + "abc", State: "downloading"}}},
+		{"tag:" + tag, []qbitTorrent{{Hash: hash, SavePath: dir, State: "downloading"}}},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v2/auth/login":
+			case "/api/v2/torrents/info":
+				_ = json.NewEncoder(w).Encode(tc.list)
+			default:
+				t.Errorf("错误的标识不得控制任务：%s", r.URL)
+			}
+		}))
+		q, _ := NewQbit(QbitConfig{URL: srv.URL}, srv.Client())
+		err := q.Pause(t.Context(), tc.handle)
+		// 反代丢掉查询参数时，即使只返回一个无标签任务，也不能删除它。
+		drop := q.RemoveInDir(t.Context(), tc.handle, dir, true)
+		srv.Close()
+		if !errors.Is(err, ErrTaskMismatch) || !errors.Is(drop, ErrTaskMismatch) {
+			t.Fatalf("错误的任务未拒绝：%s 暂停 %v，删除 %v", tc.handle, err, drop)
+		}
+	}
+}
+
+func TestQbitControlFailure(t *testing.T) {
+	hash, secret := randomID(20), randomID(12)
+	for _, code := range []int{http.StatusOK, http.StatusUnauthorized, http.StatusBadGateway, http.StatusNotFound} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v2/auth/login":
+			case "/api/v2/torrents/info":
+				_ = json.NewEncoder(w).Encode([]qbitTorrent{{Hash: hash, State: "downloading"}})
+			case "/api/v2/torrents/stop":
+				http.Error(w, secret, code)
+			case "/api/v2/torrents/pause":
+				if code != http.StatusNotFound {
+					t.Errorf("不能在返回 %d 时改用另一种接口重复操作", code)
+				}
+				http.NotFound(w, r)
+			}
+		}))
+		q, _ := NewQbit(QbitConfig{URL: srv.URL}, srv.Client())
+		ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+		err := q.Pause(ctx, hash)
+		cancel()
+		srv.Close()
+		want := errNotConfirmed
+		switch code {
+		case http.StatusOK:
+			want = context.DeadlineExceeded
+		case http.StatusUnauthorized:
+			want = ErrAuth
+		}
+		if !errors.Is(err, want) || strings.Contains(err.Error(), secret) {
+			t.Fatalf("返回 %d，错误信息应安全且准确：%v", code, err)
+		}
+	}
+}
+
 func TestQbitRestoredTags(t *testing.T) {
 	ctx := t.Context()
 	f := &fakeQbit{t: t, password: randomID(8), torrents: map[string]map[string]any{}}
@@ -213,7 +381,10 @@ func TestQbit(t *testing.T) {
 	}
 
 	// 删除。
-	if err := q.Remove(ctx, h, true); err != nil {
+	if err := q.RemoveInDir(ctx, h, t.TempDir(), true); !errors.Is(err, ErrTaskMismatch) {
+		t.Fatalf("不能删除其他下载目录中的任务：%v", err)
+	}
+	if err := q.RemoveInDir(ctx, h, dir, true); err != nil {
 		t.Fatal(err)
 	}
 	if fake.deleted[hash] != "true" || !slices.Equal(fake.tagsGone, []string{tag1}) {
@@ -314,7 +485,7 @@ func TestQbit53(t *testing.T) {
 			}
 		case "/api/v2/torrents/info":
 			if tag := r.URL.Query().Get("tag"); tag != "" && tag == added {
-				_, _ = io.WriteString(w, `[{"hash":"h","name":"demo","state":"downloading","size":10,"completed":4}]`)
+				_ = json.NewEncoder(w).Encode([]qbitTorrent{{Hash: "h", Tags: tag, Name: "demo", State: "downloading", Size: 10, Completed: 4}})
 				return
 			}
 			_, _ = io.WriteString(w, "[]")

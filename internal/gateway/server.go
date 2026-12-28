@@ -344,6 +344,8 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/tasks", s.apiT(s.handleTasks, loggedIn, withToken))
 	m.HandleFunc("GET /api/v1/tasks/{id}", s.apiT(s.handleTask, loggedIn, withToken))
 	m.HandleFunc("POST /api/v1/tasks/{id}/cancel", s.apiT(s.logged("task.cancel", s.handleTaskCancel), loggedIn, withToken))
+	m.HandleFunc("POST /api/v1/tasks/{id}/pause", s.apiT(s.logged("task.pause", s.handleTaskPause), loggedIn, withToken))
+	m.HandleFunc("POST /api/v1/tasks/{id}/resume", s.apiT(s.logged("task.resume", s.handleTaskResume), loggedIn, withToken))
 	m.HandleFunc("POST /api/v1/tasks/{id}/retry", s.apiT(s.logged("task.retry", s.handleTaskRetry), loggedIn, withToken))
 	m.HandleFunc("DELETE /api/v1/tasks/{id}", s.apiT(s.handleTaskDelete, loggedIn, withToken))
 	m.HandleFunc("POST /api/v1/tasks/clear", s.apiT(s.handleTaskClear, loggedIn, withToken))

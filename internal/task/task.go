@@ -20,6 +20,7 @@ import (
 const (
 	Waiting   = "waiting"
 	Running   = "running"
+	Paused    = "paused"
 	Succeeded = "succeeded"
 	Failed    = "failed"
 	Canceled  = "canceled"
@@ -30,6 +31,7 @@ type Task struct {
 	ID         int64           `json:"id"`
 	Kind       string          `json:"kind"`
 	State      string          `json:"state"`
+	CanPause   bool            `json:"can_pause,omitempty"`
 	CreatorID  int64           `json:"creator_id"`
 	Title      string          `json:"title"`
 	Params     json.RawMessage `json:"params"`
@@ -64,6 +66,7 @@ type Handle struct {
 	params     json.RawMessage
 	checkpoint string
 	layout     string
+	pause      chan context.Context
 
 	mu        sync.Mutex
 	doneItems int64
@@ -235,6 +238,8 @@ type Manager struct {
 	running map[int64]*running
 	wake    map[string]chan struct{}
 	drops   map[string]func(context.Context, *Dropped) error
+	pauses  map[string]PauseFunc
+	pausing map[int64]*pauseRequest
 	ctx     context.Context
 
 	dropping sync.Mutex // 排队的任务取消了、正在清它留在别处的东西：这时不能重试，不然会清掉刚开始的那一次
@@ -245,6 +250,8 @@ type Manager struct {
 
 type running struct {
 	finishing bool // 正在结算，仍占用并发名额，但不再接受取消
+	canPause  bool
+	canceled  bool
 	kind      string
 	cancel    context.CancelFunc
 	h         *Handle
@@ -397,6 +404,7 @@ func (m *Manager) loop(kind string, wake chan struct{}) {
 }
 
 func (m *Manager) schedule(kind string) {
+	var after int64
 	for {
 		m.mu.Lock()
 		n := 0
@@ -411,10 +419,13 @@ func (m *Manager) schedule(kind string) {
 			return
 		}
 		var id int64
-		if err := m.db.QueryRow(`SELECT id FROM tasks WHERE kind = ? AND state = ? ORDER BY id LIMIT 1`, kind, Waiting).Scan(&id); err != nil {
+		if err := m.db.QueryRow(`SELECT id FROM tasks WHERE kind = ? AND state = ? AND id > ? ORDER BY id LIMIT 1`, kind, Waiting, after).Scan(&id); err != nil {
 			return
 		}
-		if err := m.start(kind, id); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		if err := m.start(kind, id); errors.Is(err, errPausing) {
+			// 外部工具还没确认暂停，本轮跳过它，空位留给后面的任务。
+			after = id
+		} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return
 		}
 	}
@@ -424,6 +435,9 @@ func (m *Manager) start(kind string, id int64) error {
 	// 选中以后可能已取消又重试。认领时才取检查点，且到登记好取消函数为止不让 Cancel 看到中间状态。
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.pausing[id] != nil {
+		return errPausing
+	}
 	h := &Handle{m: m, ID: id}
 	var raw string
 	err := m.db.QueryRow(`UPDATE tasks SET state = ?, started_at = ?, error = '', kept = 0 WHERE id = ? AND state = ?
@@ -436,7 +450,10 @@ func (m *Manager) start(kind string, id int64) error {
 	h.params = json.RawMessage(raw)
 	creator, params := h.CreatorID, h.params
 	ctx, cancel := context.WithCancel(flow.With(m.ctx, flow.Tag{User: creator, Source: flow.Task}))
-	m.running[id] = &running{kind: kind, cancel: cancel, h: h}
+	if m.pauses[kind] != nil {
+		h.pause = make(chan context.Context, 1)
+	}
+	m.running[id] = &running{kind: kind, cancel: cancel, h: h, canPause: h.pause != nil}
 	r := m.runners[kind]
 	go func() {
 		defer cancel()
@@ -453,6 +470,15 @@ func (m *Manager) start(kind string, id int64) error {
 		h.flush(true)
 		// 和取消信号互斥。结束状态一写进数据库就可以重试，不能让旧的取消函数留到下一次运行。
 		m.mu.Lock()
+		if errors.Is(err, ErrPaused) {
+			if err = m.commitPause(id, h); err == nil {
+				delete(m.running, id)
+				m.mu.Unlock()
+				m.poke(kind)
+				return
+			}
+		}
+		m.finishPause(id, errCannotPause)
 		state, msg := Succeeded, ""
 		switch {
 		case ctx.Err() != nil && m.ctx.Err() != nil:
@@ -542,6 +568,10 @@ func (m *Manager) cancelRunning(id int64) (bool, error) {
 	if r.finishing {
 		return true, errors.New("任务已经结束")
 	}
+	if m.pausing[id] != nil {
+		return true, errPausing
+	}
+	r.canceled = true
 	r.cancel()
 	return true, nil
 }
@@ -555,9 +585,15 @@ func (m *Manager) Cancel(id int64) error {
 	defer m.dropping.Unlock()
 	d := Dropped{ID: id, Canceled: true}
 	var params string
-	err := m.db.QueryRow(`UPDATE tasks SET state = ?, finished_at = ?, kept = 0 WHERE id = ? AND state = ?
-		RETURNING kind, params, checkpoint, layout`, Canceled, time.Now().Unix(), id, Waiting).
+	m.mu.Lock()
+	if m.pausing[id] != nil {
+		m.mu.Unlock()
+		return errPausing
+	}
+	err := m.db.QueryRow(`UPDATE tasks SET state = ?, finished_at = ?, kept = 0 WHERE id = ? AND state IN (?, ?)
+		RETURNING kind, params, checkpoint, layout`, Canceled, time.Now().Unix(), id, Waiting, Paused).
 		Scan(&d.Kind, &params, &d.Checkpoint, &d.Layout)
+	m.mu.Unlock()
 	if errors.Is(err, sql.ErrNoRows) {
 		// 第一次查到它还没运行以后，调度器可能已经把它领走了。
 		if found, err := m.cancelRunning(id); found {
@@ -622,7 +658,7 @@ func (m *Manager) Retry(id int64) error {
 // Delete 删除已结束的任务。删掉了、但留在别处的东西没清掉时，错误是 *Leftover。
 func (m *Manager) Delete(ids ...int64) error {
 	list, _ := json.Marshal(ids)
-	n, err := m.drop(`DELETE FROM tasks WHERE id IN (SELECT value FROM json_each(?)) AND state NOT IN (?, ?)`, string(list), Waiting, Running)
+	n, err := m.drop(`DELETE FROM tasks WHERE id IN (SELECT value FROM json_each(?)) AND state IN (?, ?, ?)`, string(list), Succeeded, Failed, Canceled)
 	if err != nil {
 		return err
 	}
@@ -663,12 +699,13 @@ func (m *Manager) Get(id int64) (*Task, error) {
 	return t, nil
 }
 
-// List 列出任务；creator 为 0 表示全部。
+// List 列出任务；creator 为 0 表示全部。先选未结束的任务，不能让长期暂停的下载被历史记录挤掉。
 func (m *Manager) List(creator int64) ([]*Task, error) {
+	const order = `ORDER BY state IN (?, ?, ?) DESC, id DESC LIMIT 500`
 	if creator == 0 {
-		return m.query(`ORDER BY id DESC LIMIT 500`)
+		return m.query(order, Waiting, Running, Paused)
 	}
-	return m.query(`WHERE creator_id = ? ORDER BY id DESC LIMIT 500`, creator)
+	return m.query(`WHERE creator_id = ? `+order, creator, Waiting, Running, Paused)
 }
 
 func (m *Manager) query(where string, args ...any) ([]*Task, error) {
@@ -687,7 +724,9 @@ func (m *Manager) query(where string, args ...any) ([]*Task, error) {
 	}
 	m.mu.Lock()
 	for _, t := range out {
+		t.CanPause = t.State == Waiting && m.pauses[t.Kind] != nil && m.pausing[t.ID] == nil
 		if r := m.running[t.ID]; r != nil {
+			t.CanPause = r.canPause && !r.finishing && !r.canceled && m.pausing[t.ID] == nil
 			r.h.mu.Lock()
 			t.DoneItems, t.TotalItems, t.DoneBytes, t.TotalBytes, t.Speed = r.h.doneItems, r.h.total, r.h.doneBytes, r.h.totBytes, r.h.speed
 			r.h.mu.Unlock()

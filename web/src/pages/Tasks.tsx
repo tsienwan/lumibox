@@ -1,6 +1,6 @@
 // 任务：复制、移动、批量重命名、解压、离线下载、建索引。每 2 秒刷新一次，页面不可见时停止。
-import { useCallback, useEffect, useState } from "react";
-import { ChevronDown, ChevronUp, HardDrive, CircleAlert, CircleCheck, CircleSlash, Clock, ListChecks, LoaderCircle, RotateCw, Trash2, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronDown, ChevronUp, HardDrive, CircleAlert, CircleCheck, CirclePause, CircleSlash, Clock, ListChecks, LoaderCircle, Pause, Play, RotateCw, Trash2, X } from "lucide-react";
 import { api, type Task, type TaskDone } from "../api";
 import { useT } from "../i18n";
 import { Confirm, Empty, PageHead, Pills, fmtSize, fmtSpeed, fmtUnix, toast, toastErr, useVisibleInterval } from "../components/ui";
@@ -11,25 +11,41 @@ export const taskKinds = (t: (s: string) => string): Record<string, string> => (
   usage: t("占用分析"), duplicates: t("找重复文件"), hash: t("算校验值"),
 });
 
-const active = (s: Task["state"]) => s === "waiting" || s === "running";
+const active = (s: Task["state"]) => s === "waiting" || s === "running" || s === "paused";
 
 export function Tasks({ admin }: { admin: boolean }) {
-  const t = useT();
   const [all, setAll] = useState(false);
+  return <TaskList key={admin && all ? "all" : "mine"} admin={admin} all={admin && all} setAll={setAll} />;
+}
+
+// 切换查看范围后丢弃上个列表的请求和确认框，防止旧请求覆盖新列表。
+function TaskList({ admin, all, setAll }: { admin: boolean; all: boolean; setAll: (v: boolean) => void }) {
+  const t = useT();
   const [list, setList] = useState<Task[] | null>(null);
   const [err, setErr] = useState("");
   const [clearing, setClearing] = useState(false);
 
-  const reload = useCallback(() => {
-    api.tasks(admin && all).then((l) => { setList(l ?? []); setErr(""); }, (e) => setErr((e as Error).message));
-  }, [admin, all]);
-  useEffect(() => { setList(null); reload(); }, [reload]);
-  useVisibleInterval(reload, 2000);
+  const version = useRef(0);
+  const reading = useRef(false);
+  const reload = useCallback(async () => {
+    reading.current = true;
+    const current = ++version.current;
+    try {
+      const l = await api.tasks(all);
+      if (current === version.current) { setList(l ?? []); setErr(""); }
+    } catch (e) {
+      if (current === version.current) setErr((e as Error).message);
+    } finally {
+      if (current === version.current) reading.current = false;
+    }
+  }, [all]);
+  useEffect(() => { void reload(); }, [reload]);
+  useVisibleInterval(() => { if (!reading.current) void reload(); }, 2000);
 
   const running = (list ?? []).filter((x) => active(x.state));
   const finished = (list ?? []).filter((x) => !active(x.state));
   const kept = finished.reduce((n, x) => n + (x.kept ?? 0), 0);
-  const act = async (f: () => Promise<unknown>) => { try { await f(); reload(); } catch (e) { toastErr(e); } };
+  const act = async (f: () => Promise<unknown>) => { try { await f(); } catch (e) { toastErr(e); } await reload(); };
   const warn = (r: TaskDone) => { if (r.warning) toast(t(r.warning), "err"); };
   const cancel = (x: Task) => act(() => api.cancelTask(x.id).then(warn));
   const drop = async (x: Task) => { warn(await api.deleteTask(x.id)); reload(); };
@@ -62,7 +78,7 @@ export function Tasks({ admin }: { admin: boolean }) {
   );
 }
 
-interface Acts { act: (f: () => Promise<unknown>) => void; cancel: (x: Task) => void; drop: (x: Task) => Promise<void>; showCreator: boolean }
+interface Acts { act: (f: () => Promise<unknown>) => Promise<void>; cancel: (x: Task) => Promise<void>; drop: (x: Task) => Promise<void>; showCreator: boolean }
 
 function TaskGroup({ title, tasks, ...acts }: Acts & { title: string; tasks: Task[] }) {
   const t = useT();
@@ -83,11 +99,19 @@ function TaskRow({ task, act, cancel, drop, showCreator }: Acts & { task: Task }
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<Task | null>(null);
   const [dropping, setDropping] = useState(false);
+  const [canceling, setCanceling] = useState(false);
+  const [pending, setPending] = useState(false);
+  const change = async (f: () => Promise<void>) => {
+    if (pending) return;
+    setPending(true);
+    try { await f(); } finally { setPending(false); }
+  };
   const kept = active(task.state) ? 0 : task.kept ?? 0;
   const kinds = taskKinds(t);
   const states: Record<string, { label: string; cls: string; icon: React.ReactNode }> = {
     waiting: { label: t("等待中"), cls: "off", icon: <Clock /> },
     running: { label: t("进行中"), cls: "run", icon: <LoaderCircle className="spin" /> },
+    paused: { label: t("已暂停"), cls: "off", icon: <CirclePause /> },
     succeeded: { label: t("已完成"), cls: "ok", icon: <CircleCheck /> },
     failed: { label: t("失败"), cls: "crit", icon: <CircleAlert /> },
     canceled: { label: t("已取消"), cls: "off", icon: <CircleSlash /> },
@@ -99,7 +123,7 @@ function TaskRow({ task, act, cancel, drop, showCreator }: Acts & { task: Task }
   const busy = active(task.state);
   const total = task.total_bytes > 0 ? task.total_bytes : Math.max(0, task.total_items);
   const done = task.total_bytes > 0 ? task.done_bytes : task.done_items;
-  const pct = task.state === "waiting" || !total ? 0 : Math.min(100, Math.max(0, Math.floor(done / total * 100)));
+  const pct = !total ? 0 : Math.min(100, Math.max(0, Math.floor(done / total * 100)));
   const canRetry = task.state === "failed" || task.state === "canceled";
   const hasFailures = task.state === "failed" || !!task.error || !!task.failures?.length;
   const failures = (detail ?? task).failures ?? [];
@@ -125,9 +149,14 @@ function TaskRow({ task, act, cancel, drop, showCreator }: Acts & { task: Task }
           <span className={"task-state " + st.cls}>{st.icon}{st.label}</span>
         </div>
         <div className="task-actions">
-          {busy && <button className="icon-btn sm" onClick={() => cancel(task)} aria-label={t("取消")} title={t("取消")}><X /></button>}
-          {canRetry && <button className="btn sm task-retry" onClick={() => act(() => api.retryTask(task.id))}><RotateCw />{t("重试")}</button>}
-          {!busy && !kept && <button className="icon-btn sm" onClick={() => drop(task).catch(toastErr)} aria-label={t("删除")} title={t("删除")}><Trash2 /></button>}
+          {task.kind === "offline" && (task.state === "paused" ? (
+            <button className="icon-btn sm" disabled={pending} onClick={() => change(() => act(() => api.resumeTask(task.id)))} aria-label={t("继续下载")} title={t("继续下载")}><Play /></button>
+          ) : task.can_pause && (
+            <button className="icon-btn sm" disabled={pending} onClick={() => change(() => act(() => api.pauseTask(task.id)))} aria-label={t("暂停下载")} title={t("暂停下载")}><Pause /></button>
+          ))}
+          {busy && <button className="icon-btn sm" disabled={pending} onClick={() => task.kind === "offline" ? setCanceling(true) : change(() => cancel(task))} aria-label={t("取消")} title={t("取消")}><X /></button>}
+          {canRetry && <button className="btn sm task-retry" disabled={pending} onClick={() => change(() => act(() => api.retryTask(task.id)))}><RotateCw />{t("重试")}</button>}
+          {!busy && !kept && <button className="icon-btn sm" disabled={pending} onClick={() => setDropping(true)} aria-label={t("删除记录")} title={t("删除记录")}><Trash2 /></button>}
         </div>
         <div className="task-meta num">
           {name && name !== kind && <span>{kind}</span>}
@@ -183,11 +212,20 @@ function TaskRow({ task, act, cancel, drop, showCreator }: Acts & { task: Task }
           )}
         </div>
       )}
-      {dropping && (
+      {canceling && busy && (
+        <Confirm title={t("取消下载")} action={t("取消下载")} danger onClose={() => setCanceling(false)} onConfirm={() => change(() => cancel(task))}>
+          <p>{t("取消后会清理下载进度，已经保存的文件不受影响。")}</p>
+        </Confirm>
+      )}
+      {dropping && !busy && (kept ? (
         <Confirm title={t("不要这些文件了？")} action={t("删掉")} danger onClose={() => setDropping(false)} onConfirm={() => drop(task)}>
           <p>{t("没存进网盘的 {size} 会删掉，任务也从列表里去掉。以后还要的话，得重新下载。", { size: fmtSize(kept) })}</p>
         </Confirm>
-      )}
+      ) : (
+        <Confirm title={t("删除记录")} action={t("删除记录")} danger onClose={() => setDropping(false)} onConfirm={() => drop(task)}>
+          <p>{t("只删除任务记录，已经保存的文件不受影响。")}</p>
+        </Confirm>
+      ))}
     </li>
   );
 }

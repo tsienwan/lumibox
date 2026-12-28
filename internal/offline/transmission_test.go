@@ -24,7 +24,10 @@ type fakeTransmission struct {
 	torrents  map[string]map[string]any
 	lastAdd   map[string]any
 	removed   map[string]bool // hash → delete-local-data
+	controls  []string
 }
+
+const transmissionDuplicate = "abc0000000000000000000000000000000000000"
 
 func (f *fakeTransmission) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
@@ -67,12 +70,12 @@ func (f *fakeTransmission) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "torrent-add":
 		f.lastAdd = req.Arguments
 		if _, ok := req.Arguments["metainfo"]; ok {
-			reply(map[string]any{"torrent-duplicate": map[string]any{"id": 2, "hashString": "dup0000000000000000000000000000000000000"}})
+			reply(map[string]any{"torrent-duplicate": map[string]any{"id": 2, "hashString": transmissionDuplicate}})
 			return
 		}
 		reply(map[string]any{"torrent-added": map[string]any{"id": 1, "name": "demo", "hashString": "0123456789abcdef0123456789abcdef01234567"}})
 	case "torrent-get":
-		var list []map[string]any
+		list := []map[string]any{}
 		for _, id := range ids() {
 			if t, ok := f.torrents[id]; ok {
 				list = append(list, t)
@@ -84,6 +87,20 @@ func (f *fakeTransmission) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.removed[id] = req.Arguments["delete-local-data"].(bool)
 			delete(f.torrents, id)
 		}
+		reply(map[string]any{})
+	case "torrent-stop", "torrent-start":
+		hashes := ids()
+		if len(hashes) != 1 || f.torrents[hashes[0]] == nil {
+			f.t.Errorf("必须指定单个任务：%v", hashes)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		f.controls = append(f.controls, req.Method)
+		status := 0
+		if req.Method == "torrent-start" {
+			status = 3
+		}
+		f.torrents[hashes[0]]["status"] = status
 		reply(map[string]any{})
 	default:
 		_ = json.NewEncoder(w).Encode(map[string]any{"result": "method name not recognized"})
@@ -168,7 +185,10 @@ func TestTransmission(t *testing.T) {
 		t.Fatalf("出错的状态：%+v", st)
 	}
 
-	if err := tr.Remove(ctx, h, true); err != nil {
+	if err := tr.RemoveInDir(ctx, h, t.TempDir(), true); !errors.Is(err, ErrTaskMismatch) {
+		t.Fatalf("不能删除其他下载目录中的同名种子：%v", err)
+	}
+	if err := tr.RemoveInDir(ctx, h, dir+"/", true); err != nil {
 		t.Fatal(err)
 	}
 	if !fake.removed[h] {
@@ -178,13 +198,19 @@ func TestTransmission(t *testing.T) {
 		t.Fatalf("删除后应该找不到，得到 %v", err)
 	}
 
-	// 种子文件用 metainfo；重复的任务也返回 hash。
+	// 种子文件用 metainfo；重复的任务只能复用同一目录下的。
+	fake.mu.Lock()
+	fake.torrents[transmissionDuplicate] = map[string]any{"hashString": transmissionDuplicate, "downloadDir": dir}
+	fake.mu.Unlock()
 	h2, err := tr.Add(ctx, Source{Torrent: testTorrent()}, dir)
-	if err != nil || h2 == "" {
+	if err != nil || h2 != transmissionDuplicate {
 		t.Fatalf("metainfo：%s %v", h2, err)
 	}
 	if b, _ := base64.StdEncoding.DecodeString(fake.lastAdd["metainfo"].(string)); string(b) != string(testTorrent()) {
 		t.Fatal("种子内容不对")
+	}
+	if h, err := tr.Add(ctx, Source{Torrent: testTorrent()}, t.TempDir()); h != "" || !errors.Is(err, ErrTaskMismatch) {
+		t.Fatalf("不能接管其他任务：%s %v", h, err)
 	}
 
 	// 会话号一直对不上：不能无限重试。
@@ -203,6 +229,82 @@ func TestTransmission(t *testing.T) {
 	bad, _ := NewTransmission(TransmissionConfig{URL: srv.URL, Username: "admin", Password: "wrong"}, srv.Client())
 	if err := bad.Ready(ctx); !errors.Is(err, ErrAuth) {
 		t.Fatalf("密码不对应该是 ErrAuth，得到 %v", err)
+	}
+}
+
+func TestTransmissionPauseResume(t *testing.T) {
+	hash := randomID(20)
+	item := map[string]any{"hashString": hash, "status": 4, "sizeWhenDone": 10, "leftUntilDone": 6}
+	f := &fakeTransmission{t: t, user: "admin", password: randomID(8), session: randomID(8),
+		torrents: map[string]map[string]any{hash: item}}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	tr, err := NewTransmission(TransmissionConfig{URL: srv.URL, Username: f.user, Password: f.password}, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	for range 2 {
+		if err := tr.Pause(ctx, hash); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if st, err := tr.Status(ctx, hash); err != nil || st.State != Paused || st.Done != 4 {
+		t.Fatalf("暂停后进度不对：%+v %v", st, err)
+	}
+	for range 2 {
+		if err := tr.Resume(ctx, hash); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if st, err := tr.Status(ctx, hash); err != nil || st.State != Waiting || st.Done != 4 {
+		t.Fatalf("继续应回到下载队列：%+v %v", st, err)
+	}
+	f.mu.Lock()
+	item["status"], item["percentDone"] = 0, 1.0
+	f.mu.Unlock()
+	if err := tr.Resume(ctx, hash); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	item["hashString"] = randomID(20)
+	f.mu.Unlock()
+	for _, bad := range []string{"", "recently-active", hash[:16], hash} {
+		if err := tr.Pause(ctx, bad); !errors.Is(err, ErrTaskMismatch) {
+			t.Fatalf("任务不符 %q：%v", bad, err)
+		}
+	}
+	if err := tr.Resume(ctx, randomID(20)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("任务消失：%v", err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.controls) != 2 || f.controls[0] != "torrent-stop" || f.controls[1] != "torrent-start" {
+		t.Fatalf("不应重复或额外控制任务：%v", f.controls)
+	}
+}
+
+// 只比较工具类型和实际服务地址。凭据轮换、默认 RPC 路径补全后，应找回同一个实例。
+func TestDownloadEndpointID(t *testing.T) {
+	newClient := func(raw string) *Transmission {
+		tr, err := NewTransmission(TransmissionConfig{URL: raw, Username: randomID(6), Password: randomID(12)}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tr
+	}
+	const base = "https://example.com:9091"
+	first := EndpointID(newClient(base))
+	if !hexID(first, 64) || first != EndpointID(newClient("https://EXAMPLE.COM:9091/transmission/rpc/")) {
+		t.Fatal("同一实例更改凭据不应丢失断点")
+	}
+	const rpc = base + "/transmission/rpc"
+	q, _ := NewQbit(QbitConfig{URL: rpc}, nil)
+	a, _ := NewAria2(Aria2Config{URL: rpc}, nil)
+	for _, other := range []Tool{newClient(base + "/other"), newClient("https://example.com:9092"), q, a} {
+		if id := EndpointID(other); id == first || !hexID(id, 64) {
+			t.Fatal("不能跨工具、端口或路径复用任务")
+		}
 	}
 }
 

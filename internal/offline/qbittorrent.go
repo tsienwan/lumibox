@@ -52,6 +52,8 @@ func NewQbit(cfg QbitConfig, client *http.Client) (*Qbit, error) {
 
 func (q *Qbit) Slug() string { return "qbittorrent" }
 
+func (q *Qbit) EndpointID() string { return endpointID(q.Slug(), q.base) }
+
 var (
 	errQbitBanned  = errors.New("qBittorrent 拒绝登录：失败次数太多，这个 IP 被暂时封禁了")
 	errQbitRefused = errors.New("qBittorrent 没有接受这个任务（可能已经存在，或者种子无效）")
@@ -226,6 +228,7 @@ func (q *Qbit) Add(ctx context.Context, src Source, dir string) (string, error) 
 
 type qbitTorrent struct {
 	Hash      string  `json:"hash"`
+	Tags      string  `json:"tags"`
 	Name      string  `json:"name"`
 	State     string  `json:"state"`
 	Size      int64   `json:"size"`
@@ -251,13 +254,33 @@ func (q *Qbit) find(ctx context.Context, handle string) (qbitTorrent, error) {
 		return qbitTorrent{}, err
 	}
 	var list []qbitTorrent
-	if err := json.Unmarshal(data, &list); err != nil {
+	if err := json.Unmarshal(data, &list); err != nil || list == nil {
 		return qbitTorrent{}, remoteErr("qBittorrent", data)
 	}
 	if len(list) == 0 {
 		return qbitTorrent{}, ErrNotFound
 	}
+	// 代理可能忽略查询条件。多条结果、标签/哈希不符时不能取第一条。
+	if len(list) != 1 {
+		return qbitTorrent{}, ErrTaskMismatch
+	}
+	if tag, ok := strings.CutPrefix(handle, "tag:"); ok {
+		if !list[0].hasTag(tag) {
+			return qbitTorrent{}, ErrTaskMismatch
+		}
+	} else if !strings.EqualFold(handle, list[0].Hash) {
+		return qbitTorrent{}, ErrTaskMismatch
+	}
 	return list[0], nil
+}
+
+func (t qbitTorrent) hasTag(tag string) bool {
+	for s := range strings.SplitSeq(t.Tags, ",") {
+		if strings.TrimSpace(s) == tag {
+			return true
+		}
+	}
+	return false
 }
 
 // watch 重启后从标签里的提交时间接着等。时间不明或在未来时，从第一次查询开始留足等待期。
@@ -309,18 +332,15 @@ func (q *Qbit) Status(ctx context.Context, handle string) (Status, error) {
 	if tagged {
 		q.watch(tag, true)
 	}
-	out := Status{Name: t.Name, Total: t.Size, Done: t.Completed, Speed: t.DLSpeed, Dir: t.SavePath}
-	switch t.State {
-	case "error", "missingFiles":
-		out.State = Failed
+	if t.State == "checkingResumeData" {
+		// 启动时仍在读断点，暂时看不出本来是否暂停。留给队列稍后再查。
+		return Status{}, errNotConfirmed
+	}
+	out := Status{State: t.state(), Name: t.Name, Total: t.Size, Done: t.Completed, Speed: t.DLSpeed, Dir: t.SavePath}
+	if out.State == Failed {
 		out.Error = "qBittorrent 报告任务出错：" + t.State
-	case "uploading", "stalledUP", "queuedUP", "forcedUP", "checkingUP":
-		out.State = Seeding
-	case "pausedUP", "stoppedUP":
-		out.State = Done
-	case "downloading", "metaDL", "forcedMetaDL", "stalledDL", "forcedDL", "checkingDL", "allocating", "moving":
-		out.State = Downloading
-	default:
+	}
+	if out.State == "" {
 		out.State = Waiting
 	}
 	if out.State == Done || out.State == Seeding {
@@ -348,6 +368,83 @@ func (q *Qbit) Status(ctx context.Context, handle string) (Status, error) {
 	return out, nil
 }
 
+func (t qbitTorrent) state() State {
+	switch t.State {
+	case "error", "missingFiles":
+		return Failed
+	case "uploading", "stalledUP", "queuedUP", "forcedUP", "checkingUP":
+		return Seeding
+	case "pausedUP", "stoppedUP":
+		return Done
+	case "pausedDL", "stoppedDL":
+		return Paused
+	case "queuedDL":
+		return Waiting
+	case "downloading", "metaDL", "forcedMetaDL", "stalledDL", "forcedDL", "checkingDL", "allocating", "moving":
+		return Downloading
+	default:
+		return ""
+	}
+}
+
+func (q *Qbit) Pause(ctx context.Context, handle string) error {
+	return q.setPaused(ctx, handle, true)
+}
+
+func (q *Qbit) Resume(ctx context.Context, handle string) error {
+	return q.setPaused(ctx, handle, false)
+}
+
+func (q *Qbit) setPaused(ctx context.Context, handle string, pause bool) error {
+	tag, tagged := strings.CutPrefix(handle, "tag:")
+	if tagged {
+		suffix, ok := strings.CutPrefix(tag, qbitTag+"-")
+		key, stamp, dated := strings.Cut(suffix, "-")
+		if !ok || !hexID(key, 16) {
+			return ErrTaskMismatch
+		}
+		if dated {
+			if _, err := strconv.ParseUint(stamp, 10, 64); err != nil {
+				return ErrTaskMismatch
+			}
+		}
+	} else if !hexID(handle, 40) && !hexID(handle, 64) {
+		return ErrTaskMismatch
+	}
+	return changePaused(ctx, pause, func(ctx context.Context) (string, State, error) {
+		t, err := q.find(ctx, handle)
+		if err != nil {
+			if errors.Is(err, ErrNotFound) && tagged && q.pending(tag) {
+				err = errNotConfirmed
+			}
+			return "", "", err
+		}
+		if !hexID(t.Hash, 40) && !hexID(t.Hash, 64) {
+			return "", "", ErrTaskMismatch
+		}
+		return t.Hash, t.state(), nil
+	}, func(ctx context.Context, hash string) error {
+		action, legacy := "start", "resume"
+		if pause {
+			action, legacy = "stop", "pause"
+		}
+		form := []byte(url.Values{"hashes": {hash}}.Encode())
+		post := func(method string) error {
+			_, err := q.do(ctx, http.MethodPost, "/api/v2/torrents/"+method, form, "application/x-www-form-urlencoded")
+			return err
+		}
+		// 5.x 改了方法名。只有端点明确不存在时才回退到 4.x。
+		err := post(action)
+		if errors.Is(err, ErrNotFound) {
+			err = post(legacy)
+			if errors.Is(err, ErrNotFound) {
+				return errNotConfirmed
+			}
+		}
+		return err
+	})
+}
+
 // pending 说明任务还在等待出现。取种子地址可能要几十秒，取消和查进度用同样的期限。
 func (q *Qbit) pending(tag string) bool {
 	w := q.watch(tag, false)
@@ -356,12 +453,29 @@ func (q *Qbit) pending(tag string) bool {
 
 // Remove 删除任务和它的标签，deleteFiles 时让 qBittorrent 一起删掉下载的文件。
 func (q *Qbit) Remove(ctx context.Context, handle string, deleteFiles bool) error {
+	return q.remove(ctx, handle, "", deleteFiles)
+}
+
+func (q *Qbit) RemoveInDir(ctx context.Context, handle, dir string, deleteFiles bool) error {
+	if dir == "" {
+		return ErrTaskMismatch
+	}
+	return q.remove(ctx, handle, dir, deleteFiles)
+}
+
+func (q *Qbit) remove(ctx context.Context, handle, dir string, deleteFiles bool) error {
 	hash := handle
 	tag, tagged := strings.CutPrefix(handle, "tag:")
-	if tagged {
+	if tagged && (!strings.HasPrefix(tag, qbitTag+"-") || strings.ContainsAny(tag, ",| \t\r\n")) {
+		return ErrTaskMismatch
+	}
+	if !tagged && !hexID(hash, 40) && !hexID(hash, 64) {
+		return ErrTaskMismatch
+	}
+	if tagged || dir != "" {
 		t, err := q.find(ctx, handle)
 		// 刚加的任务过一会儿才查得到：马上取消时扑个空就走，它会在 qBittorrent 里一直下、没有人管。
-		for delay := 100 * time.Millisecond; errors.Is(err, ErrNotFound) && q.pending(tag); delay = min(2*delay, time.Second) {
+		for delay := 100 * time.Millisecond; tagged && errors.Is(err, ErrNotFound) && q.pending(tag); delay = min(2*delay, time.Second) {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
@@ -372,7 +486,13 @@ func (q *Qbit) Remove(ctx context.Context, handle string, deleteFiles bool) erro
 		if err != nil {
 			return err
 		}
+		if dir != "" && !sameToolDir(t.SavePath, dir) {
+			return ErrTaskMismatch
+		}
 		hash = t.Hash
+	}
+	if hash == "" || strings.EqualFold(hash, "all") || strings.ContainsAny(hash, "| \t\r\n") {
+		return ErrTaskMismatch
 	}
 	del := "false"
 	if deleteFiles {

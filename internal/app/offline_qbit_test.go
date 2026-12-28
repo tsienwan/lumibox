@@ -43,7 +43,7 @@ func restoreQbitTag(t *testing.T, scenario string) {
 						w.WriteHeader(http.StatusServiceUnavailable)
 						return
 					case "找回后手动删除":
-						_, _ = io.WriteString(w, `[{"hash":"old","state":"downloading"}]`)
+						_ = json.NewEncoder(w).Encode([]map[string]any{{"hash": "old", "tags": old, "state": "downloading"}})
 						return
 					}
 				}
@@ -53,7 +53,7 @@ func restoreQbitTag(t *testing.T, scenario string) {
 				_, _ = io.WriteString(w, "[]")
 				return
 			}
-			_ = json.NewEncoder(w).Encode([]map[string]any{{"hash": "new", "state": "uploading", "save_path": dir, "size": 1, "completed": 1}})
+			_ = json.NewEncoder(w).Encode([]map[string]any{{"hash": "new", "tags": r.URL.Query().Get("tag"), "state": "uploading", "save_path": dir, "size": 1, "completed": 1}})
 		case "/api/v2/torrents/add":
 			if added.Add(1) != 1 || absent.Load() < 3 || !gone(part) || r.FormValue("savepath") != dir {
 				t.Errorf("旧任务核对或目录清理不对：查询 %d 次，提交 %d 次", queried.Load(), added.Load())

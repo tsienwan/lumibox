@@ -131,7 +131,7 @@ export interface SearchHit { path: string; name: string; is_dir: boolean; size: 
 export interface SearchReply { hits: SearchHit[]; more: boolean; dirs: Record<string, { write: boolean; perms: string[]; delete?: DeleteMode }>; trash_days: number; indexed: number }
 export interface Tool { slug: string; name: string }
 
-export type TaskState = "waiting" | "running" | "succeeded" | "failed" | "canceled";
+export type TaskState = "waiting" | "running" | "paused" | "succeeded" | "failed" | "canceled";
 /** 一个文件已经知道的校验值；task 不为 0 时正在算 */
 export interface FileHashes { hashes: Record<string, string>; task: number }
 export interface FileLink { name: string; url: string; size: number; hashes?: Record<string, string> }
@@ -139,6 +139,7 @@ export interface FileLinks { files: FileLink[]; expires_at: number; skipped: num
 
 export interface Task {
   id: number; kind: string; state: TaskState; title: string;
+  can_pause?: boolean;
   done_items: number; total_items: number; done_bytes: number; total_bytes: number; speed?: number;
   error?: string; created_at: number; started_at: number; finished_at: number;
   failures?: { path: string; error: string }[] | null;
@@ -511,6 +512,8 @@ export const api = {
   links: (paths: string[]) => call<FileLinks>("POST", V + "/fs/links", { paths }),
   task: (id: number) => call<Task>("GET", V + "/tasks/" + id),
   cancelTask: (id: number) => call<TaskDone>("POST", V + "/tasks/" + id + "/cancel"),
+  pauseTask: (id: number) => call<TaskDone>("POST", V + "/tasks/" + id + "/pause"),
+  resumeTask: (id: number) => call<TaskDone>("POST", V + "/tasks/" + id + "/resume"),
   retryTask: (id: number) => call<unknown>("POST", V + "/tasks/" + id + "/retry"),
   deleteTask: (id: number) => call<TaskDone>("DELETE", V + "/tasks/" + id),
   clearTasks: (all = false) => call<TaskDone>("POST", V + "/tasks/clear" + (all ? "?all=1" : "")),

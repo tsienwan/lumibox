@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 )
 
@@ -43,6 +44,8 @@ func NewTransmission(cfg TransmissionConfig, client *http.Client) (*Transmission
 }
 
 func (t *Transmission) Slug() string { return "transmission" }
+
+func (t *Transmission) EndpointID() string { return endpointID(t.Slug(), t.url) }
 
 const transmissionSessionHeader = "X-Transmission-Session-Id"
 
@@ -135,10 +138,19 @@ func (t *Transmission) Add(ctx context.Context, src Source, dir string) (string,
 		return "", err
 	}
 	switch {
-	case r.Added != nil && r.Added.HashString != "":
+	case r.Added != nil && hexID(r.Added.HashString, 40):
 		return r.Added.HashString, nil
-	case r.Duplicate != nil && r.Duplicate.HashString != "":
-		return r.Duplicate.HashString, nil
+	case r.Duplicate != nil:
+		// 重复种子可能是其他人添加的，不能接管，然后暂停或删掉它。
+		hash := r.Duplicate.HashString
+		tt, err := t.find(ctx, hash, []string{"hashString", "downloadDir"})
+		if err != nil {
+			return "", controlErr(ctx, err)
+		}
+		if !sameToolDir(tt.DownloadDir, dir) {
+			return "", ErrTaskMismatch
+		}
+		return hash, nil
 	}
 	return "", errors.New("Transmission 没有返回新任务的信息")
 }
@@ -149,7 +161,7 @@ var transmissionFields = []string{"hashString", "name", "status", "error", "erro
 type transmissionTorrent struct {
 	HashString    string  `json:"hashString"`
 	Name          string  `json:"name"`
-	Status        int     `json:"status"`
+	Status        *int    `json:"status"`
 	Error         int     `json:"error"`
 	ErrorString   string  `json:"errorString"`
 	SizeWhenDone  int64   `json:"sizeWhenDone"`
@@ -164,39 +176,68 @@ type transmissionTorrent struct {
 	Wanted []json.RawMessage `json:"wanted"` // 不同版本是布尔或 0/1
 }
 
-// Status 查询任务状态，完成或做种时带上文件列表。
-func (t *Transmission) Status(ctx context.Context, handle string) (Status, error) {
+func (t *Transmission) find(ctx context.Context, handle string, fields []string) (transmissionTorrent, error) {
+	if !hexID(handle, 40) {
+		return transmissionTorrent{}, ErrTaskMismatch
+	}
 	var r struct {
 		Torrents []transmissionTorrent `json:"torrents"`
 	}
-	if err := t.call(ctx, "torrent-get", map[string]any{"ids": []string{handle}, "fields": transmissionFields}, &r); err != nil {
-		return Status{}, err
+	if err := t.call(ctx, "torrent-get", map[string]any{"ids": []string{handle}, "fields": fields}, &r); err != nil {
+		return transmissionTorrent{}, err
+	}
+	if r.Torrents == nil {
+		return transmissionTorrent{}, errNotConfirmed
 	}
 	if len(r.Torrents) == 0 {
-		return Status{}, ErrNotFound
+		return transmissionTorrent{}, ErrNotFound
 	}
-	tt := r.Torrents[0]
-	out := Status{
-		Name: tt.Name, Total: tt.SizeWhenDone, Done: tt.SizeWhenDone - tt.LeftUntilDone,
-		Speed: tt.RateDownload, Dir: tt.DownloadDir,
+	if len(r.Torrents) != 1 || !strings.EqualFold(r.Torrents[0].HashString, handle) {
+		return transmissionTorrent{}, ErrTaskMismatch
 	}
-	finished := tt.PercentDone >= 1 && tt.SizeWhenDone > 0
-	switch tt.Status {
-	case 4: // 下载中
-		out.State = Downloading
-	case 5, 6: // 等待做种、做种中
-		out.State = Seeding
-	case 0: // 已停止
-		out.State = Waiting
-		if finished {
-			out.State = Done
-		}
-	default: // 1、2 校验，3 排队下载
-		out.State = Waiting
-	}
+	return r.Torrents[0], nil
+}
+
+func (tt transmissionTorrent) state() State {
 	// error 3 是本地错误（磁盘满、没权限等），1、2 只是 tracker 的警告，不影响下载。
 	if tt.Error == 3 {
-		out.State = Failed
+		return Failed
+	}
+	if tt.Status == nil {
+		return ""
+	}
+	switch *tt.Status {
+	case 4:
+		return Downloading
+	case 5, 6:
+		return Seeding
+	case 0:
+		if tt.PercentDone >= 1 && tt.SizeWhenDone > 0 {
+			return Done
+		}
+		return Paused
+	case 1, 2, 3:
+		return Waiting
+	default:
+		return ""
+	}
+}
+
+// Status 查询任务状态，完成或做种时带上文件列表。
+func (t *Transmission) Status(ctx context.Context, handle string) (Status, error) {
+	tt, err := t.find(ctx, handle, transmissionFields)
+	if err != nil {
+		return Status{}, err
+	}
+	out := Status{
+		State: tt.state(),
+		Name:  tt.Name, Total: tt.SizeWhenDone, Done: tt.SizeWhenDone - tt.LeftUntilDone,
+		Speed: tt.RateDownload, Dir: tt.DownloadDir,
+	}
+	if out.State == "" {
+		return Status{}, errNotConfirmed
+	}
+	if out.State == Failed {
 		out.Error = tt.ErrorString
 		if out.Error == "" {
 			out.Error = "Transmission 报告本地错误"
@@ -217,7 +258,43 @@ func (t *Transmission) Status(ctx context.Context, handle string) (Status, error
 	return out, nil
 }
 
+func (t *Transmission) Pause(ctx context.Context, handle string) error {
+	return t.setPaused(ctx, handle, true)
+}
+
+func (t *Transmission) Resume(ctx context.Context, handle string) error {
+	return t.setPaused(ctx, handle, false)
+}
+
+func (t *Transmission) setPaused(ctx context.Context, handle string, pause bool) error {
+	fields := []string{"hashString", "status", "error", "percentDone", "sizeWhenDone"}
+	return changePaused(ctx, pause, func(ctx context.Context) (string, State, error) {
+		tt, err := t.find(ctx, handle, fields)
+		return handle, tt.state(), err
+	}, func(ctx context.Context, hash string) error {
+		method := "torrent-start"
+		if pause {
+			method = "torrent-stop"
+		}
+		return t.call(ctx, method, map[string]any{"ids": []string{hash}}, nil)
+	})
+}
+
+func (t *Transmission) RemoveInDir(ctx context.Context, handle, dir string, deleteFiles bool) error {
+	tt, err := t.find(ctx, handle, []string{"hashString", "downloadDir"})
+	if err != nil {
+		return controlErr(ctx, err)
+	}
+	if !sameToolDir(tt.DownloadDir, dir) {
+		return ErrTaskMismatch
+	}
+	return t.Remove(ctx, handle, deleteFiles)
+}
+
 // Remove 删除任务，deleteFiles 时让 Transmission 一起删掉下载的文件。
 func (t *Transmission) Remove(ctx context.Context, handle string, deleteFiles bool) error {
+	if !hexID(handle, 40) {
+		return ErrTaskMismatch
+	}
 	return t.call(ctx, "torrent-remove", map[string]any{"ids": []string{handle}, "delete-local-data": deleteFiles}, nil)
 }

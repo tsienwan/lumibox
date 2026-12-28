@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -33,6 +34,7 @@ type State string
 
 const (
 	Waiting     State = "waiting"
+	Paused      State = "paused"
 	Downloading State = "downloading"
 	Seeding     State = "seeding"
 	Done        State = "done"
@@ -68,6 +70,110 @@ type Tool interface {
 	// Remove 删除任务。deleteFiles 只是请工具把它下的文件一起删掉（aria2 没有这个功能），清空任务目录由调用方自己做：
 	// 不能按工具报告的路径在本机删文件，它说的不一定是真的。
 	Remove(ctx context.Context, handle string, deleteFiles bool) error
+}
+
+// Pausable 可在保留任务和已下载数据的情况下暂停、继续同一项下载。
+type Pausable interface {
+	Pause(ctx context.Context, handle string) error
+	Resume(ctx context.Context, handle string) error
+}
+
+// ScopedRemover 清理外部任务前核对提交时的下载目录。等待、暂停期间可能换过下载器，
+// 尤其是相同的种子，在新旧实例里可以有完全一样的标识。
+type ScopedRemover interface {
+	RemoveInDir(ctx context.Context, handle, dir string, deleteFiles bool) error
+}
+
+// Identified 用于识别外部下载器实例。检查点不包含地址、用户名、密码或密钥。
+type Identified interface {
+	EndpointID() string
+}
+
+func EndpointID(tool Tool) string {
+	if t, ok := tool.(Identified); ok {
+		return t.EndpointID()
+	}
+	return ""
+}
+
+// raw 已经由 baseURL 校验过，保留端口和反向代理路径，换密码不影响原任务。
+func endpointID(slug, raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	u.User = nil
+	u.Host = strings.ToLower(u.Host)
+	sum := sha256.Sum256([]byte(slug + "\n" + u.String()))
+	return hex.EncodeToString(sum[:])
+}
+
+func sameToolDir(got, expected string) bool {
+	clean := func(s string) string { return path.Clean(strings.ReplaceAll(s, `\`, "/")) }
+	return got != "" && expected != "" && clean(got) == clean(expected)
+}
+
+var (
+	ErrTaskMismatch = errors.New("下载工具返回的任务与当前任务不符，已停止操作")
+	errNotConfirmed = errors.New("下载工具未确认状态变更，请检查后重试")
+)
+
+// changePaused 先核对单个任务，再等下载器真正切换状态。接口成功时它可能还在停止，
+// 也可能根本没认出这个任务。已完成的交给原来的搬运流程，不要恢复做种。
+func changePaused(ctx context.Context, pause bool, read func(context.Context) (string, State, error), change func(context.Context, string) error) error {
+	check, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	requested := false
+	for delay := 50 * time.Millisecond; ; delay = min(2*delay, time.Second) {
+		id, state, err := read(check)
+		if err != nil {
+			return controlErr(ctx, err)
+		}
+		switch state {
+		case Done, Seeding:
+			return nil
+		case Downloading, Waiting, Paused:
+			if (state == Paused) == pause {
+				return nil
+			}
+		default:
+			return errNotConfirmed
+		}
+		if !requested {
+			if err := change(check, id); err != nil {
+				return controlErr(ctx, err)
+			}
+			requested = true
+			continue
+		}
+		select {
+		case <-check.Done():
+			return controlErr(ctx, check.Err())
+		case <-time.After(delay):
+		}
+	}
+}
+
+// 代理可能把请求参数、密钥或下载地址写进报错，控制任务时只返回可公开的错误。
+func controlErr(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	for _, known := range []error{ErrAuth, ErrNotFound, ErrTaskMismatch} {
+		if errors.Is(err, known) {
+			return known
+		}
+	}
+	return errNotConfirmed
+}
+
+// 防止把前缀、批量选择符或 all 当成一个任务的标识。
+func hexID(s string, length int) bool {
+	if len(s) != length {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
 }
 
 // Info 是工具的静态声明。Config 是配置结构体的零值，标签风格和 internal/driver 一样，设置页据此生成表单。

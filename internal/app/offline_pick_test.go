@@ -44,7 +44,7 @@ func (q *qbitStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		q.dir = r.FormValue("savepath")
 		os.WriteFile(filepath.Join(q.dir, "影片.mkv"), []byte("BT:"+src), 0o644)
 	case "/api/v2/torrents/info":
-		json.NewEncoder(w).Encode([]map[string]any{{"hash": "h", "name": "影片", "state": "stalledUP", "size": 1, "completed": 1, "save_path": q.dir}})
+		json.NewEncoder(w).Encode([]map[string]any{{"hash": "h", "tags": r.URL.Query().Get("tag"), "name": "影片", "state": "stalledUP", "size": 1, "completed": 1, "save_path": q.dir}})
 	case "/api/v2/torrents/files":
 		json.NewEncoder(w).Encode([]map[string]any{{"name": "影片.mkv", "size": 1, "priority": 1}})
 	}
